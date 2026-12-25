@@ -16,6 +16,8 @@ Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the 
 
 For the end-to-end handoff check, run `cargo build --locked` followed by `node tests/endurance.mjs ./target/debug/agora`. The default runs three rounds including a forced restart. Append a duration in minutes (for example `120`) to exercise the service over time. The driver creates and removes its own workspace, starts only loopback services and uses simulated ledger entries. It never uses an installed workspace or paid providers.
 
+Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/to/chromium`. Use a standalone Chromium test binary, or omit the last argument if the matching Playwright browser is already installed. This opens a temporary headless profile and disposable service. CI uses the Linux runner's Chrome and checks desktop and mobile layouts without any account credentials.
+
 ## Service contract
 
 `GET /health` reports the package version without authentication. All operations use `POST /api/{op}` with `Authorization: Bearer TOKEN`, `Content-Type: application/json` and a JSON object. The CLI's `api` command is a convenient client. Use `snapshot` to find participant and thread IDs. Most commands require `thread`; an enrolled actor cannot switch threads. Failures use HTTP status codes, with an `error` field for command errors. Timestamps are Unix milliseconds. Budget amounts are integer USD microdollars.

@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { service } from '../tests/service.mjs';
+
+const [, , binary, executablePath] = process.argv;
+assert(binary, 'Usage: node web/dashboard.e2e.mjs PATH_TO_AGORA [PATH_TO_CHROMIUM]');
+const server = await service(binary);
+const { call, owner } = server;
+let browser;
+try {
+  const { id: thread } = await call(owner, 'create_thread', { title: 'Release' });
+  const scoped = (op, data) => call(owner, op, { ...data, thread });
+  const policy = { limit_micros: 0, max_actions: 7, max_parallel: 1, expires_at: Date.now() + 3600000 };
+  await scoped('budget', policy);
+  await call(owner, 'workspace_budget', policy);
+  const announcement = await scoped('send', { kind: 'event', topic: 'review.done', body: 'Release approved' });
+  const peer = await scoped('enroll', { name: 'Reviewer', topics: [] });
+  const dm = await call(peer, 'send', { kind: 'direct', topic: 'private.review', to: 'owner', body: 'Confidential findings' });
+
+  browser = await chromium.launch({ executablePath });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog');
+  const field = name => dialog.getByRole('textbox', { name, exact: true });
+  const save = async name => {
+    await button(name, dialog).click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  await page.goto(server.url);
+  await page.getByLabel('Owner token').fill(owner.token);
+  await button('Connect').click();
+  await page.getByRole('article').filter({ hasText: announcement.body }).getByText('Save to Knowledge').click();
+  await field('Key').fill('decision');
+  await save('Save fact');
+  await button('Knowledge').click();
+  await button('Open conversation').click();
+  await dialog.getByText(announcement.body, { exact: true }).waitFor();
+  await button('Close', dialog).click();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: /^Inbox/ }).click();
+  await button('Save to Knowledge').click();
+  assert.equal(await field('Public summary').inputValue(), '');
+  assert(!(await dialog.innerText()).includes(dm.body));
+  await field('Key').fill('assessment');
+  await field('Public summary').fill('Ready');
+  const confirm = dialog.getByRole('checkbox');
+  await confirm.check();
+  await field('Public summary').fill('Owner approved');
+  assert(await button('Share summary').isDisabled());
+  await confirm.check();
+  await save('Share summary');
+  assert.deepEqual((await scoped('inbox')).messages.map(m => m.id), [dm.id]);
+  const { facts } = await call(peer, 'context');
+  assert.deepEqual(facts.map(f => [f.key, f.value, f.source]), [
+    ['assessment', 'Owner approved', null],
+    ['decision', announcement.body, `agora:message:${announcement.id}`],
+  ]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await button('Budget').click();
+  for (const workspace of [false, true]) {
+    const edit = workspace ? 'Edit workspace limits' : 'Edit limits';
+    const resume = workspace ? 'Resume workspace' : 'Resume';
+    const pause = workspace ? 'Pause all budgets' : 'Pause';
+    const pauseAgain = () => workspace ? call(owner, 'pause_all') : scoped('pause');
+    const read = async () => workspace ? (await call(owner, 'workspace')).budget : (await scoped('snapshot')).budget;
+    await button(edit).click();
+    await dialog.getByRole('spinbutton', { name: 'Maximum actions' }).fill('100');
+    await pauseAgain();
+    await button('Save limits', dialog).click();
+    await dialog.getByText(/Budget changed/).waitFor();
+    assert.equal((await read()).max_actions, 7);
+    await button('Cancel', dialog).click();
+    await button(resume).click();
+    await pauseAgain();
+    await button(resume, dialog).click();
+    await dialog.getByText(/Budget changed/).waitFor();
+    assert.equal((await read()).paused, true);
+    await button('Cancel', dialog).click();
+    await button(resume).click();
+    assert(!(await dialog.innerText()).includes('Budget changed'));
+    await save(resume);
+    await button(pause).waitFor();
+    assert.equal((await read()).paused, false);
+  }
+  console.log('passed: source conversation, private consent, unread delivery, mobile layout and stale owner approvals');
+} finally {
+  await Promise.all([browser?.close(), server.close()]);
+}

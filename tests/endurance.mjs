@@ -1,10 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { service } from './service.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [, , binary, minutes = '0'] = process.argv;
@@ -12,38 +7,13 @@ assert(binary && /^\d+$/.test(minutes) && Number(minutes) <= 1440,
   'Usage: node tests/endurance.mjs PATH_TO_AGORA [minutes, 0 to 1440]');
 const duration = Number(minutes) * 60_000;
 const rounds = duration ? duration / 10_000 : 3;
-const home = await mkdtemp(join(tmpdir(), 'agora-test-'));
+const server = await service(binary);
+const { owner } = server;
 const stats = { rounds: 0, restarts: 0, settledMicros: 0, requests: 0 };
-let daemon, url, owner;
 
-async function start() {
-  daemon = spawn(binary, ['serve', '--port', '0', '--home', home], {
-    env: { HOME: home }, stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  const lines = createInterface({ input: daemon.stderr });
-  const [banner] = await once(lines, 'line', { signal: AbortSignal.timeout(10000) });
-  const match = /^Agora listening on (http:\/\/127\.0\.0\.1:\d+)$/.exec(banner);
-  assert(match, 'Expected a private loopback service');
-  url = match[1];
-  owner = { token: (await readFile(join(home, 'owner.token'), 'utf8')).trim() };
-}
-
-async function stop() {
-  if (!daemon?.pid || daemon.exitCode !== null || daemon.signalCode) return;
-  const done = once(daemon, 'exit');
-  daemon.kill('SIGKILL');
-  await done;
-}
-
-async function call(actor, op, args = {}, expected = 200) {
-  const response = await fetch(`${url}/api/${op}`, {
-    method: 'POST', signal: AbortSignal.timeout(10000),
-    headers: { authorization: `Bearer ${actor.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ thread: actor.thread, nonce: crypto.randomUUID(), ...args }),
-  });
+async function call(...args) {
+  const result = await server.call(...args);
   stats.requests++;
-  const result = await response.json();
-  assert([expected].flat().includes(response.status), `${op}: ${response.status} ${result.error ?? ''}`);
   return result;
 }
 
@@ -62,7 +32,6 @@ async function attach(agent) {
 
 const started = performance.now();
 try {
-  await start();
   const policy = { limit_micros: 100 * rounds, max_actions: rounds, max_parallel: 1,
     expires_at: Date.now() + duration + 120000 };
   await call(owner, 'workspace_budget', policy);
@@ -88,8 +57,7 @@ try {
     const [worker, claim] = await compete(team, 'claim', { id });
     const [payer, hold] = await compete(teams.map(t => t[0]), 'reserve', { amount_micros: 100, label: 'Synthetic' });
     if (n % 30 === 1) {
-      await stop();
-      await start();
+      await server.restart();
       stats.restarts++;
       assert.equal((await call(owner, 'workspace')).budget.reserved_micros, 100);
       assert.equal((await call(owner, 'message', { thread, id })).message.status, 'uncertain');
@@ -122,6 +90,5 @@ try {
   for (const [member] of teams) assert.deepEqual((await call(member, 'queue')).requests, []);
   console.log('passed', JSON.stringify({ ...stats, elapsedMs: Math.round(performance.now() - started) }));
 } finally {
-  await stop();
-  await rm(home, { recursive: true, force: true });
+  await server.close();
 }

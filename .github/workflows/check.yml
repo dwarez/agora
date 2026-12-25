@@ -51,3 +51,5 @@ jobs:
           cargo build --locked
       - name: Race live clients and recover after a crash
         run: node tests/endurance.mjs ./target/debug/agora
+      - name: Check browser consent, citations and stale approvals
+        run: node web/dashboard.e2e.mjs ./target/debug/agora "$(command -v google-chrome)"
