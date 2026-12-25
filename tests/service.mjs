@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 export async function service(binary) {
@@ -20,8 +20,8 @@ export async function service(binary) {
     await rm(home, { recursive: true, force: true });
   }
   async function start() {
-    daemon = spawn(binary, ['serve', '--port', '0', '--home', home], {
-      env: { HOME: home }, stdio: ['ignore', 'ignore', 'pipe'],
+    daemon = spawn(resolve(binary), ['serve', '--port', '0', '--home', home], {
+      cwd: home, env: { HOME: home, PATH: '' }, stdio: ['ignore', 'ignore', 'pipe'],
     });
     const lines = createInterface({ input: daemon.stderr });
     const [banner] = await Promise.race([
@@ -47,6 +47,7 @@ export async function service(binary) {
   try {
     await start();
     return {
+      home,
       get url() { return url; },
       get owner() { return owner; },
       call, close,

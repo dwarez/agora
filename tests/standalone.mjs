@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { service } from './service.mjs';
+
+assert(process.argv[2], 'Usage: node tests/standalone.mjs PATH_TO_AGORA');
+const binary = resolve(process.argv[2]);
+const workspace = await service(binary);
+try {
+  const env = { HOME: workspace.home, PATH: '', AGORA_HOME: workspace.home, AGORA_URL: workspace.url };
+  const options = { env, cwd: workspace.home, timeout: 10000, encoding: 'utf8' };
+  const cli = (...args) => JSON.parse(execFileSync(binary, args, options));
+  const { id: thread } = cli('create-thread', 'Release');
+  env.AGORA_THREAD = thread;
+  const { token } = cli('enroll', 'Reviewer', '--topic', 'review.#');
+  const { id } = cli('send', 'review.client', 'Check the client', '--request');
+  const tool = (id, name, args) => ({ id, method: 'tools/call', params: { name, arguments: args } });
+  const frames = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'review', version: '1' } } },
+    { method: 'notifications/initialized' },
+    tool(2, 'agora_claim', { id }),
+    tool(3, 'agora_finish', { id, body: 'Ready to try' }),
+    tool(4, 'agora_trail', { id }),
+  ];
+  const replies = execFileSync(binary, ['mcp'], {
+    ...options, env: { ...env, AGORA_TOKEN: token },
+    input: frames.map(frame => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
+  }).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(replies.map(r => r.id), [1, 2, 3, 4]);
+  const [claim, finish, trail] = replies.slice(1).map(({ result }) => {
+    assert.equal(result.isError, false);
+    return JSON.parse(result.content[0].text);
+  });
+  assert.equal(claim.status, 'claimed');
+  assert.equal(finish.status, 'acked');
+  assert.deepEqual(trail.messages.map(item => item.id), [id, finish.reply_id]);
+  await workspace.restart();
+  env.AGORA_URL = workspace.url;
+  const inbox = cli('inbox', '--reply-to', id);
+  assert.deepEqual(inbox.messages.map(m => [m.id, m.body]), [[finish.reply_id, 'Ready to try']]);
+  assert.deepEqual(cli('queue').requests, []);
+  console.log('passed: standalone owner CLI, enrolled MCP, claim, private finish, work trail and restart');
+} finally {
+  await workspace.close();
+}

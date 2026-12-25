@@ -14,9 +14,25 @@ cargo test --lib archive::tests::age_roundtrip -- --ignored
 
 Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the embedded UI against a new `AGORA_HOME` rather than your own workspace. No production service or Hub credentials are required for local tests.
 
+After `cargo build --locked`, `node tests/standalone.mjs ./target/debug/agora` uses the binary in a fresh working directory with an empty PATH. It enrolls an MCP reviewer, claims a request, delivers a private result and checks that the owner can still read it after a restart.
+
 For the end-to-end handoff check, run `cargo build --locked` followed by `node tests/endurance.mjs ./target/debug/agora`. The default runs three rounds including a forced restart. Append a duration in minutes (for example `120`) to exercise the service over time. The driver creates and removes its own workspace, starts only loopback services and uses simulated ledger entries. It never uses an installed workspace or paid providers.
 
 Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/to/chromium`. Use a standalone Chromium test binary, or omit the last argument if the matching Playwright browser is already installed. This opens a temporary headless profile and disposable service. CI uses the Linux runner's Chrome and checks desktop and mobile layouts without any account credentials.
+
+## Private Linux preview
+
+In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository only, this packages a Linux x86-64 release binary on Ubuntu 24.04 and runs the live checks on the extracted copy. Only a passing run retains the archive and checksum for one day. Normal checks never upload a build. No tag, release or deployment is created.
+
+Download and unzip the artifact from that run on a compatible Linux system. Check the digest against the build log, then run in a fresh directory:
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf agora-linux-x86_64.tar.gz
+./agora serve
+```
+
+Use `./agora open` in a second terminal. The dashboard and omp adapter are embedded. The external `omp`, `age` and `hf` programs are needed only for their respective integrations.
 
 ## Service contract
 
