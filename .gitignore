@@ -1,0 +1,11 @@
+/target/
+node_modules/
+/web/dist/
+*.tsbuildinfo
+.env
+.env.*
+*.db
+*.db-*
+*.token
+.DS_Store
+/.agora/

@@ -1,0 +1,253 @@
+mod store;
+
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::Client;
+use store::{Credential, Store};
+
+#[derive(Args)]
+pub(super) struct Launch {
+    /// Agent name, unique within this thread
+    name: String,
+    /// Replace subscriptions (repeatable); omit to keep them on reuse
+    #[arg(long = "topic")]
+    topics: Vec<String>,
+    /// Create a new identity for a previously revoked name
+    #[arg(long)]
+    reenroll: bool,
+    /// Override the built-in adapter with an absolute path to a trusted extension
+    #[arg(long)]
+    extension: Option<PathBuf>,
+    /// Extra arguments for omp, after --
+    #[arg(last = true, value_name = "OMP_ARGS")]
+    args: Vec<OsString>,
+}
+
+#[derive(Deserialize)]
+struct Identity {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct Enrollment {
+    id: String,
+    name: String,
+    thread: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Agent {
+    name: String,
+    id: String,
+    online: bool,
+    revoked: bool,
+    local: bool,
+    topics: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    thread: String,
+    me: Identity,
+    agents: Vec<Agent>,
+}
+
+impl Snapshot {
+    async fn get(client: &Client, thread: &str) -> Result<Self> {
+        let value = client
+            .request("snapshot", json!({"thread": thread}))
+            .await?;
+        let snapshot: Self = serde_json::from_value(value).context("invalid thread snapshot")?;
+        ensure!(snapshot.thread == thread, "unexpected thread in snapshot");
+        Ok(snapshot)
+    }
+
+    fn available(self, name: &str, reenroll: bool) -> Result<Option<Agent>> {
+        let mut revoked = false;
+        for agent in self.agents {
+            if !agent.name.eq_ignore_ascii_case(name) {
+                continue;
+            }
+            if agent.revoked {
+                revoked = true;
+                continue;
+            }
+            ensure!(!agent.local, "this name belongs to the local worker");
+            ensure!(!reenroll, "cannot replace an active enrollment");
+            ensure!(!agent.online, "this agent is already connected");
+            return Ok(Some(agent));
+        }
+        ensure!(
+            !revoked || reenroll,
+            "agent revoked; use --reenroll to create a new identity with this name"
+        );
+        ensure!(!reenroll || revoked, "no revoked enrollment for this name");
+        Ok(None)
+    }
+
+    fn verify(self, name: &str, actor: &str) -> Result<Agent> {
+        ensure!(
+            self.me.id == actor && actor != "owner" && self.me.name.eq_ignore_ascii_case(name),
+            "credential does not belong to this agent"
+        );
+        self.available(name, false)?
+            .filter(|agent| agent.id == actor)
+            .context("agent no longer enrolled")
+    }
+}
+
+fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)> {
+    if let Some(path) = path {
+        ensure!(path.is_absolute(), "--extension requires an absolute path");
+        let path = path
+            .canonicalize()
+            .context("cannot locate Agora extension")?;
+        ensure!(path.is_file(), "expected an omp extension file");
+        return Ok((path, None));
+    }
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder.prefix("agora-omp-").tempdir()?;
+    let root = dir.path().canonicalize()?;
+    for (name, source) in [
+        ("index.ts", include_str!("../../adapters/omp/index.ts")),
+        ("client.ts", include_str!("../../adapters/omp/client.ts")),
+        ("model.ts", include_str!("../../adapters/omp/model.ts")),
+    ] {
+        std::fs::write(root.join(name), source)?;
+    }
+    Ok((root.join("index.ts"), Some(dir)))
+}
+
+fn agent_token(token: &str, owner: &str) -> Result<()> {
+    ensure!(
+        token != owner.trim()
+            && token.strip_prefix("ag_").is_some_and(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+            }),
+        "invalid agent credential"
+    );
+    Ok(())
+}
+
+impl Launch {
+    async fn prepare(
+        &self,
+        home: &Path,
+        url: &str,
+        thread: &str,
+        nonce: Option<String>,
+        extension: PathBuf,
+    ) -> Result<(Command, Credential)> {
+        let name = self.name.trim();
+        ensure!(
+            !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\']),
+            "expected an agent name, not a path"
+        );
+        let (store, owner) = Store::open(home)?;
+        let client = Client::new(url)?.with_token(&owner)?;
+        let snapshot = Snapshot::get(&client, thread).await?;
+        ensure!(snapshot.me.id == "owner", "owner credential required");
+        let request = |nonce: Option<String>| {
+            let mut body = json!({"thread": thread, "topics": self.topics});
+            if let Some(nonce) = nonce {
+                body["nonce"] = Value::String(nonce);
+            }
+            body
+        };
+        let existing = snapshot.available(name, self.reenroll)?;
+        let reuse = existing.is_some();
+        let mut nonce = nonce;
+        let (actor, credential) = match existing {
+            Some(agent) => {
+                let credential = store.load(thread, &agent.id)?;
+                agent_token(&credential.token, &owner)?;
+                (agent.id, credential)
+            }
+            None => {
+                let mut body = request(nonce.take());
+                body["name"] = Value::String(name.into());
+                let response = client.request("enroll", body).await?;
+                let enrollment: Enrollment = serde_json::from_value(response)
+                    .map_err(|_| anyhow::anyhow!("invalid enrollment response"))?;
+                ensure!(
+                    enrollment.thread == thread && enrollment.name == name,
+                    "unexpected enrollment"
+                );
+                agent_token(&enrollment.token, &owner)?;
+                let actor = enrollment.id;
+                let credential = store.save(thread, &actor, enrollment.token).context(
+                    "could not save the new enrollment; check `agora snapshot` and revoke it before retrying",
+                )?;
+                (actor, credential)
+            }
+        };
+
+        // Agent and owner tokens have the same format. Check the actual principal
+        // and live lease again with the scoped credential before handing it to omp.
+        let agent = client.with_token(&credential.token)?;
+        let state = Snapshot::get(&agent, thread).await?;
+        let current = state.verify(name, &actor)?;
+        if reuse && !self.topics.is_empty() && current.topics != self.topics {
+            agent.request("subscribe", request(nonce)).await?;
+        }
+        let command = self.command(extension, agent.origin(), thread, &credential.token);
+        Ok((command, credential))
+    }
+
+    fn command(&self, extension: PathBuf, origin: &str, thread: &str, token: &str) -> Command {
+        let mut command = Command::new("omp");
+        command
+            .arg("-e")
+            .arg(extension)
+            .args(&self.args)
+            .env_remove("AGORA_HOME")
+            .env_remove("AGORA_CONNECTION")
+            .env_remove("AGORA_OWNER_TOKEN")
+            .env("AGORA_URL", origin)
+            .env("AGORA_THREAD", thread)
+            .env("AGORA_TOKEN", token);
+        command
+    }
+
+    pub(super) async fn run(
+        self,
+        home: &Path,
+        url: &str,
+        thread: &str,
+        nonce: Option<String>,
+    ) -> Result<()> {
+        ensure!(
+            env::var_os("AGORA_TOKEN").is_none(),
+            "launch omp from an owner shell with AGORA_TOKEN unset"
+        );
+        let (path, _bundle) = extension(self.extension.as_deref())?;
+        let (mut command, _credential) = self.prepare(home, url, thread, nonce, path).await?;
+        let status = command
+            .status()
+            .context("cannot start omp; check that it is installed on PATH")?;
+        ensure!(status.success(), "omp exited with {status}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

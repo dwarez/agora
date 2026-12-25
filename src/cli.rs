@@ -1,0 +1,136 @@
+pub(crate) mod client;
+mod commands;
+mod mcp;
+mod omp;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use client::Client;
+use commands::Operation;
+
+#[derive(Parser)]
+#[command(
+    name = "agora",
+    version,
+    about = "A local workspace for humans and agents"
+)]
+struct Cli {
+    /// Workspace directory (default: ~/.agora)
+    #[arg(long, global = true, env = "AGORA_HOME")]
+    home: Option<PathBuf>,
+    /// Loopback service URL
+    #[arg(
+        long,
+        global = true,
+        env = "AGORA_URL",
+        default_value = "http://127.0.0.1:4747",
+        hide_env_values = true
+    )]
+    url: String,
+    /// Work thread ID
+    #[arg(long, global = true, env = "AGORA_THREAD")]
+    thread: Option<String>,
+    /// Reuse only when retrying the same mutation (default: random UUID)
+    #[arg(long, global = true)]
+    nonce: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Start the local service and dashboard
+    Serve {
+        #[arg(long, default_value_t = 4747)]
+        port: u16,
+    },
+    /// Open the local dashboard in your default browser
+    Open,
+    /// Check the local service without credentials
+    Health,
+    /// Serve agent tools over MCP stdio (requires AGORA_TOKEN and a thread)
+    Mcp,
+    /// Launch interactive omp with a private, thread-scoped agent credential (owner)
+    Omp(omp::Launch),
+    /// Manage workspace archives
+    #[command(subcommand)]
+    Archive(agora::archive::Archive),
+    /// Work with local notes
+    #[command(subcommand)]
+    Notes(crate::notes::Notes),
+    #[command(flatten)]
+    Operation(Operation),
+}
+
+pub async fn run() -> Result<()> {
+    let Cli {
+        home,
+        url,
+        thread,
+        nonce,
+        command,
+    } = Cli::parse();
+    let home = home.or_else(|| std::env::home_dir().map(|dir| dir.join(".agora")));
+    let workspace = || {
+        home.as_deref()
+            .context("set AGORA_HOME to the workspace directory")
+    };
+    match command {
+        Command::Serve { port } => agora::serve(workspace()?, port).await?,
+        Command::Archive(archive) => archive.run(workspace()?).await?,
+        Command::Notes(notes) => notes.run(&url, home.as_deref(), thread).await?,
+        Command::Health => println!("{}", Client::new(&url)?.health().await?),
+        Command::Open => {
+            Client::new(&url)?
+                .authenticate(home.as_deref())?
+                .open()
+                .await?
+        }
+        Command::Mcp => {
+            let thread = thread
+                .filter(|id| !id.trim().is_empty())
+                .context("MCP requires AGORA_THREAD or --thread")?;
+            let client = Client::new(&url)?.authenticate(None)?;
+            mcp::serve(&client, &thread).await?;
+        }
+        Command::Omp(launch) => {
+            let thread = thread
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .context("omp requires AGORA_THREAD or --thread")?;
+            launch.run(workspace()?, &url, thread, nonce).await?;
+        }
+        Command::Operation(command) => {
+            let worker_status = matches!(
+                command,
+                Operation::Worker {
+                    action: commands::WorkerAction::Status
+                }
+            );
+            let (op, body) = command.request(thread, nonce)?;
+            let fallback = match op.as_str() {
+                "register" | "heartbeat" | "disconnect" | "subscribe" | "claim" | "finish" => None,
+                _ => home.as_deref(),
+            };
+            let client = Client::new(&url)?.authenticate(fallback)?;
+            let result = client.request(&op, body).await?;
+            let output = if worker_status {
+                result
+                    .get("worker")
+                    .filter(|worker| worker.is_object())
+                    .context("missing worker status in thread snapshot")?
+            } else {
+                &result
+            };
+            use std::io::{self, Write};
+            let mut out = io::BufWriter::new(io::stdout().lock());
+            serde_json::to_writer_pretty(&mut out, output)?;
+            writeln!(out)?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

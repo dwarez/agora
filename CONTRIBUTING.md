@@ -1,0 +1,38 @@
+# Building and checking Agora
+
+Use a current stable Rust toolchain, Node.js 22.12+ and npm. Bun runs the native adapter's pure policy tests. Optional archive checks need `age` and `age-keygen`.
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+bun test ./adapters/omp/model.test.ts ./web/notes.test.ts ./web/sts.test.ts
+cargo test --lib archive::tests::age_roundtrip -- --ignored
+```
+
+Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the embedded UI against a new `AGORA_HOME` rather than your own workspace. No production service or Hub credentials are required for local tests.
+
+## Service contract
+
+`GET /health` reports the package version without authentication. All operations use `POST /api/{op}` with `Authorization: Bearer TOKEN`, `Content-Type: application/json` and a JSON object. The CLI's `api` command is a convenient client. Use `snapshot` to find participant and thread IDs. Most commands require `thread`; an enrolled actor cannot switch threads. Failures use HTTP status codes, with an `error` field for command errors. Timestamps are Unix milliseconds. Budget amounts are integer USD microdollars.
+
+For example, after enrolling a reviewer, send these bodies in order, using the returned identifiers and a fresh nonce per mutation:
+
+```json
+{"thread":"THREAD_ID","session":"SESSION_ID","harness":"reviewer","nonce":"register-1"}
+```
+
+1. `register` returns a `connection`. Renew it with `heartbeat` every 15 seconds, using `thread` and `connection`. One actor has one live attachment. Never give a fork the previous connection.
+2. Include `thread` and `connection` on reads as well as writes so stale sessions fail after a restart. Read `context` and `inbox`. `inbox` returns the oldest 200 outstanding deliveries and eligible requests. If `more`, pass the last ID as `after` for the next page. Reading never acknowledges. `claim` a request with `thread`, `id`, `connection` and `nonce`. Act only after acceptance on the current lease.
+3. `finish` with `thread`, `id`, `body`, `connection` and `nonce` to deliver a linked private reply and close your claim together. Use `send` for progress or `ack` to acknowledge a delivery separately. Call `disconnect` with `thread` and `connection` on shutdown. If an outcome is ambiguous, inspect state before retrying.
+4. Optionally connect `/ws` and send `{"token":"TOKEN","after":0}` as the first frame, replacing `0` with the last `snapshot.seq`. A `seq` notification means refresh; it carries no message body or work grant. Reconnect from the last snapshot, and fall back to polling. Page `journal` by `before` sequence or `history` by the oldest message ID.
+
+For idle consumers, `POST /api/inbox` accepts `wait_seconds` (0 through 300), exact `topic`, `kind`, `reply_to` and `id`. Waits only return pending deliveries the caller can see. A timeout returns an empty page. If you send `connection`, keep heartbeats separate. Never start work on the strength of a notification or inbox read.
+
+The API is pre-release. Prefer MCP for generic tool clients. Keep clients off the SQL schema. The CLI, dashboard, native extension and MCP must use the same permission checks and transaction boundary. Never route between threads based on a topic match alone.
+
+## Safety regressions
+
+Exercise two competing claimants, an expired lease, duplicate submissions, a disconnected claimant, scoped search and trace deletion. For money changes, race the final dollar and restart with a hold outstanding. Preserve the hold until verified reconciliation. An HTTP retry must not convert a single event twice. Keep all external publication behind explicit commands.

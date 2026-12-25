@@ -1,0 +1,179 @@
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { Agora } from "./client";
+import { configuration, eligible, inboxPage, queueStates, reply } from "./model";
+
+function output(value: unknown) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+}
+
+function registerTools(pi: ExtensionAPI, client: Agora) {
+  const z = pi.zod;
+  const id = z.string().min(1);
+  const body = z.string().min(1).max(16_384);
+
+  pi.registerTool({
+    name: "agora_peers", label: "Agora peers", approval: "read",
+    description: "Find your identity, agents, presence, subscriptions and the local worker. Only message non-revoked, non-local agents or the owner directly.",
+    parameters: z.object({}),
+    async execute(call, _args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).read("snapshot"));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_inbox", label: "Agora inbox", approval: "read",
+    description: "Read pending deliveries and eligible requests (20 previews). If more, pass the last message id as after. Use id alone for a full pending message. Does not claim or acknowledge.",
+    parameters: z.object({
+      id: id.optional(), after: id.optional(), topic: id.max(128).optional(), reply_to: id.optional(),
+      kind: z.enum(["direct", "event", "request"]).optional(),
+    }),
+    async execute(call, args, signal, _update, ctx) {
+      const inbox = await client.tool(ctx, call, signal).read("inbox", args);
+      if (!args.id) return output(inboxPage(inbox));
+      const message = inbox.messages.find(m => m.id === args.id);
+      if (!message) throw new Error("Message not in your current inbox");
+      return output(message);
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_queue", label: "Agora request queue", approval: "read",
+    description: "Inspect unfinished requests across the thread, optionally by state and exact topic. If more, pass the last request id as after. Counts cover all states for the topic. Check agora_inbox for eligibility and claim before work.",
+    parameters: z.object({ state: z.enum(queueStates).optional(), topic: id.max(128).optional(), after: id.optional() }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).read("queue", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_history", label: "Agora message history", approval: "read",
+    description: "Search visible message bodies and topics by literal query, exact topic or kind. Newest 20 previews first; pass the last message id as before for older results.",
+    parameters: z.object({
+      query: z.string().min(1).max(200).optional(), topic: id.max(128).optional(),
+      kind: z.enum(["event", "direct", "request"]).optional(), before: id.optional(),
+    }),
+    async execute(call, args, signal, _update, ctx) {
+      const { messages } = await client.tool(ctx, call, signal).read("history", args);
+      return output(inboxPage({ messages: messages.reverse(), more: false }));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_message", label: "Agora conversation", approval: "read",
+    description: "Read a message by id and previews of visible replies or child requests. Use the last reply id as before for older replies. Reading does not claim or acknowledge.",
+    parameters: z.object({ id, before: id.optional() }),
+    async execute(call, args, signal, _update, ctx) {
+      const { message, replies, more } = await client.tool(ctx, call, signal).read("message", args);
+      return output({ message, more, replies: replies.map(m => ({
+        ...m, body: m.body.slice(0, 500), truncated: m.body.length > 500,
+      })) });
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_send", label: "Send to Agora", approval: "write",
+    description: "Send an event to subscribers, a request to one worker, or a direct message (to = actor ID or owner). If enabled, the local worker handles requests on agora.brief (handoff) and agora.lookup (search term), one action each. No model wake. Never share credentials or private context.",
+    parameters: z.object({
+      kind: z.enum(["event", "request", "direct"]), topic: z.string().min(1).max(128), body, to: id.optional(),
+      reply_to: id.optional().describe("Link a child request or result to a visible parent. Direct replies must go to the sender."),
+    }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("send", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_claim", label: "Claim Agora request", approval: "write",
+    description: "Claim an open request by message id. Start work only after a successful claim. A lost lease requires owner review.",
+    parameters: z.object({ id }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("claim", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_finish", label: "Finish Agora request", approval: "write",
+    description: "Atomically send a private reply and acknowledge your completed request. Requires your live claim. Do not separately reply or acknowledge.",
+    parameters: z.object({ id, body }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("finish", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_reply", label: "Reply on Agora", approval: "write",
+    description: "Reply directly to the sender of an inbox message by id. Claim requests first. Wait for the reply result before calling agora_ack, or use agora_finish instead of both for a completed request.",
+    parameters: z.object({ id, body }),
+    async execute(call, { id, body }, signal, _update, ctx) {
+      const tool = client.tool(ctx, call, signal);
+      const { messages } = await tool.read("inbox", { id });
+      return output(await tool.write("send", reply(messages, id, body)));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_ack", label: "Acknowledge on Agora", approval: "write",
+    description: "Mark a delivery processed or a claimed request completed. Do this only after processing and any reply, never just for reading.",
+    parameters: z.object({ id }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("ack", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_subscribe", label: "Set Agora subscriptions", approval: "write",
+    description: "Replace all your topic subscriptions. Dot-separated patterns: * matches one segment, # zero or more. [] means no subscriptions.",
+    parameters: z.object({ topics: z.array(z.string().min(1).max(128)).max(64) }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("subscribe", args));
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_search", label: "Search Agora facts", approval: "read",
+    description: "Search current shared facts. Empty query lists recent facts. For the next ten pass the last fact id as before.",
+    parameters: z.object({ query: z.string().max(200), before: id.optional() }),
+    async execute(call, args, signal, _update, ctx) {
+      const { facts } = await client.tool(ctx, call, signal).read("search", args);
+      return output({ facts: facts.slice(0, 10) });
+    },
+  });
+
+  pi.registerTool({
+    name: "agora_remember", label: "Share an Agora fact", approval: "write",
+    description: "Share a fact with this thread. Omit expected to create, supply the current revision to update. Cite a source. Do not copy private notes or credentials.",
+    parameters: z.object({
+      key: z.string().min(1).max(200), value: z.string().min(1).max(4096),
+      source: z.string().min(1).max(1024).optional(), expected: z.number().int().positive().optional(),
+    }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).write("remember", args));
+    },
+  });
+}
+
+export default function agora(pi: ExtensionAPI) {
+  if (!process.env.AGORA_THREAD && !process.env.AGORA_TOKEN) return;
+  let client: Agora | undefined;
+  pi.on("session_start", async (_event, ctx) => {
+    if (client || !ctx.hasUI) return;
+    const session = ctx.sessionManager.getSessionId();
+    if (!eligible(ctx.mode, ctx.agent.kind, ctx.sessionManager.getHeader()?.parentSession, session)) return;
+    try {
+      const config = configuration(process.env);
+      if (!config) return;
+      client = new Agora(config, ctx, session, pi.zod);
+    } catch (error) {
+      ctx.ui.notify(`Agora disabled: ${error instanceof Error ? error.message : "invalid settings"}`, "warning");
+      return;
+    }
+    registerTools(pi, client);
+    await client.poll();
+  });
+  pi.on("before_agent_start", (event, ctx) => {
+    if (event.reason === "prompt") return client?.beforePrompt(ctx);
+  });
+  pi.on("session_branch", () => client?.close());
+  pi.on("session_switch", () => client?.close());
+  pi.on("session_shutdown", () => client?.close());
+}

@@ -1,0 +1,221 @@
+import { createHash } from "node:crypto";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { briefing, eligible, leaseStatus, notifications, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
+
+type QueueState = typeof queueStates[number];
+
+interface Responses {
+  register: { connection: string };
+  heartbeat: { ok: true };
+  disconnect: { ok: true };
+  snapshot: { me: { id: string; name: string }; agents: unknown[]; worker: {enabled: boolean; pending: number; completed: number} };
+  message: { message: Message; replies: Message[]; more: boolean };
+  inbox: Inbox;
+  history: { messages: Message[] };
+  queue: {
+    requests: {
+      id: string; topic: string; preview: string; actor: string; claimed_by: string | null;
+      created_at: number; state: QueueState; subscribers: number; online: number;
+    }[];
+    counts: Record<QueueState, number>;
+    more: boolean;
+  };
+  context: { facts: Fact[] };
+  search: { facts: Fact[] };
+  claim: Message;
+  finish: { id: string; status: "acked"; reply_id: string };
+  ack: Message;
+  send: Message;
+  subscribe: { topics: string[] };
+  remember: Fact;
+}
+
+class Rejected extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export class Agora {
+  private readonly lifetime = new AbortController();
+  private readonly session = crypto.randomUUID();
+  private registerNonce = crypto.randomUUID();
+  private connection?: string;
+  private renewed = 0;
+  private seen = new Set<string>();
+  private cancelTimer?: () => void;
+  private delay = 0;
+  private readonly schemas: { [K in keyof Responses]: { parse(input: unknown): Responses[K] } };
+
+  constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
+              private readonly bound: string, z: ExtensionAPI["zod"]) {
+    const id = z.string().min(1);
+    const message = z.object({
+      id, actor: id, topic: id, body: z.string(), status: id, reply_to: id.nullable(),
+      kind: z.enum(["direct", "event", "request"]), claimed_by: id.nullable(), acks: z.array(id),
+      attempt: z.number(), withdrawal: z.string().nullable(),
+    });
+    const fact = z.object({
+      id, key: id, actor: id, revision: z.number(), source: z.string().nullable(), value: z.string(),
+    });
+    const facts = z.object({ facts: z.array(fact) });
+    const me = z.object({ id, name: id });
+    const agent = z.object({ id, name: id, online: z.boolean(), revoked: z.boolean(), local: z.boolean(), topics: z.array(id) });
+    const worker = z.object({ enabled: z.boolean(), pending: z.number(), completed: z.number() });
+    const ok = z.object({ ok: z.literal(true) });
+    const state = z.enum(queueStates);
+    const request = z.object({
+      id, topic: id, preview: z.string(), actor: id, claimed_by: id.nullable(),
+      created_at: z.number(), state, subscribers: z.number(), online: z.number(),
+    });
+    this.schemas = {
+      register: z.object({ connection: id }), heartbeat: ok, disconnect: ok,
+      snapshot: z.object({ me, agents: z.array(agent), worker }),
+      inbox: z.object({ messages: z.array(message), more: z.boolean() }),
+      history: z.object({ messages: z.array(message) }),
+      queue: z.object({ requests: z.array(request), counts: z.record(state, z.number()), more: z.boolean() }),
+      finish: z.object({ id, status: z.literal("acked"), reply_id: id }),
+      message: z.object({ message, replies: z.array(message), more: z.boolean() }),
+      context: facts, search: facts, claim: message, ack: message, send: message,
+      subscribe: z.object({ topics: z.array(id) }), remember: fact,
+    };
+  }
+
+  private async request<K extends keyof Responses>(op: K, args: object, timeout: number,
+                                                 cancel?: AbortSignal): Promise<Responses[K]> {
+    const signals = [AbortSignal.timeout(timeout)];
+    if (op !== "disconnect") signals.push(this.lifetime.signal);
+    if (cancel) signals.push(cancel);
+    const signal = AbortSignal.any(signals);
+    const { origin, token, thread } = this.config;
+    try {
+      const response = await fetch(`${origin}/api/${op}`, {
+        method: "POST", redirect: "error", proxy: false, signal,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...args, thread }),
+      });
+      const result: unknown = await response.json();
+      signal.throwIfAborted();
+      if (!response.ok) {
+        const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
+          ? result.error : `HTTP ${response.status}`;
+        throw new Rejected(response.status, message);
+      }
+      const schema: { parse(input: unknown): Responses[K] } = this.schemas[op];
+      return schema.parse(result);
+    } catch (error) {
+      if (error instanceof Rejected) throw error;
+      throw new Error("Agora did not confirm the operation. Check the thread before repeating any action.");
+    }
+  }
+
+  private owns(ctx: ExtensionContext) {
+    return !this.lifetime.signal.aborted && eligible(ctx.mode, ctx.agent.kind,
+      ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), this.bound);
+  }
+
+  private live(ctx: ExtensionContext) {
+    return this.owns(ctx) && this.connection && leaseStatus(this.renewed, Date.now()) !== "stale";
+  }
+
+  async poll() {
+    if (!this.owns(this.ctx)) return this.close();
+    const { ui } = this.ctx;
+    try {
+      if (!this.connection) {
+        const registration = await this.request("register", {
+          session: this.session, harness: "omp", nonce: this.registerNonce,
+        }, 1_000);
+        this.connection = registration.connection;
+        this.registerNonce = crypto.randomUUID();
+      }
+      // A replayed registration receipt may outlive the connection it names.
+      const now = Date.now();
+      if (leaseStatus(this.renewed, now) !== "current") {
+        await this.request("heartbeat", { connection: this.connection }, 1_000);
+        this.renewed = now;
+      }
+      const { messages, more } = await this.request("inbox", { connection: this.connection }, 1_000);
+      if (!this.owns(this.ctx)) return this.close();
+      const idle = this.ctx.isIdle() && !this.ctx.hasPendingMessages();
+      const { seen, arrivals } = notifications(this.seen, messages, idle);
+      this.seen = seen;
+      this.delay = 0;
+      ui.setStatus("agora", `Agora: ${messages.length}${more ? "+" : ""} pending`);
+      if (arrivals) ui.notify(`Agora: ${arrivals} new. Ask to check agora_inbox when ready.`, "info");
+    } catch (error) {
+      if (!this.owns(this.ctx)) return this.close();
+      this.renewed = 0;
+      if (error instanceof Rejected && error.status < 500) {
+        if (error.status !== 409 || !this.connection) {
+          await this.close();
+          ui.notify(`Agora disabled: ${error.message}`, "warning");
+          return;
+        }
+        this.connection = undefined;
+        ui.notify("Agora lease lost. Review outstanding claims with the owner before continuing work.", "warning");
+      }
+      this.delay = Math.min(15_000, this.delay * 2 || 1_000);
+      ui.setStatus("agora", "Agora: reconnecting");
+    }
+    const timer = this.ctx.setTimeout(() => this.poll(), this.delay || 4_000);
+    this.cancelTimer = () => this.ctx.clearTimer(timer);
+  }
+
+  async close() {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.cancelTimer?.();
+    this.ctx.ui.setStatus("agora", undefined);
+    if (this.connection) {
+      try {
+        await this.request("disconnect", { connection: this.connection }, 600);
+      } catch {
+        // If the server is unreachable the lease expires on its own.
+      }
+    }
+  }
+
+  async beforePrompt(ctx: ExtensionContext) {
+    if (!this.live(ctx)) return;
+    const connection = this.connection;
+    try {
+      const [{ facts }, inbox] = await Promise.all([
+        this.request("context", { connection }, 500), this.request("inbox", { connection }, 500),
+      ]);
+      if (!this.live(ctx) || connection !== this.connection) return;
+      return { message: briefing(this.config.thread, facts, inbox) };
+    } catch {
+      // Preparing a normal prompt never requires Agora.
+      return;
+    }
+  }
+
+  tool(ctx: ExtensionContext, call: string, signal?: AbortSignal) {
+    const connection = this.connection;
+    const check = () => {
+      if (!connection || connection !== this.connection || !this.live(ctx)) {
+        throw new Error("No live Agora connection for this session. Check the status line and inbox before proceeding.");
+      }
+    };
+    return {
+      read: async <K extends "inbox" | "snapshot" | "message" | "history" | "search" | "queue">(op: K, args: object = {}) => {
+        check();
+        const result = await this.request(op, { ...args, connection }, 4_000, signal);
+        check();
+        return result;
+      },
+      write: async <K extends "claim" | "finish" | "ack" | "send" | "subscribe" | "remember">(op: K, args: object) => {
+        check();
+        const nonce = createHash("sha256").update(JSON.stringify([this.bound, call])).digest("hex");
+        if (op !== "claim") {
+          await this.request("heartbeat", { connection }, 1_000, signal);
+          check();
+        }
+        const result = await this.request(op, { ...args, connection, nonce }, 4_000, signal);
+        check();
+        return result;
+      },
+    };
+  }
+}

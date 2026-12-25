@@ -1,0 +1,213 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
+import { ApiError, Client, type Snapshot } from './api';
+import { useCommand, useLive, Workspace } from './workspace';
+import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
+import { Agents } from './Agents';
+import { MessageDialog, Messages } from './Messages';
+import { Knowledge } from './Knowledge';
+import { Journal, Traces } from './Records';
+import { Spending, WorkspaceGuard } from './Spending';
+import { Review } from './Review';
+import { Queue } from './Queue';
+import './styles.css';
+
+const sessionKey = 'agora.owner';
+const fragment = new URLSearchParams(location.hash.slice(1));
+if (fragment.has('token')) {
+  history.replaceState(null, '', location.pathname + location.search);
+  sessionStorage.setItem(sessionKey, fragment.get('token')!);
+  fragment.delete('token');
+}
+
+function ThemeButton() {
+  const [light, setLight] = useState(localStorage.getItem('agora.theme') === 'light');
+  useEffect(() => {
+    const theme = light ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('agora.theme', theme);
+  }, [light]);
+  const label = `Use ${light ? 'dark' : 'light'} theme`;
+  return <button className="icon" aria-label={label} title={label} onClick={() => setLight(!light)}>
+    {light ? <Moon /> : <Sun />}
+  </button>;
+}
+
+function App() {
+  const [token, setToken] = useState(sessionStorage.getItem(sessionKey));
+  const [secret, setSecret] = useState('');
+  const [error, setError] = useState('');
+  function disconnect(message = '') {
+    sessionStorage.removeItem(sessionKey);
+    setError(message);
+    setToken(null);
+  }
+  if (token) return <Session token={token} disconnect={disconnect} />;
+  return <main className="gate">
+    <div className="row between"><Brand /><ThemeButton /></div>
+    <form className="panel pad stack" onSubmit={submit(() => {
+      sessionStorage.setItem(sessionKey, secret.trim());
+      setToken(secret.trim());
+      setSecret('');
+    })}>
+      <h1>Connect to your workspace</h1>
+      <p>Run <code>agora open</code> on this machine, or enter the owner token from your Agora data directory.</p>
+      {error && <div role="alert" className="notice error">{error}</div>}
+      <label>Owner token
+        <input required autoComplete="off" type="password" value={secret} onChange={event => setSecret(event.target.value)} />
+      </label>
+      <button className="primary" disabled={!secret.trim()}><KeyRound />Connect</button>
+    </form>
+  </main>;
+}
+
+type SessionProps = { token: string; disconnect: (message?: string) => void };
+function Session(props: SessionProps) {
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0, networkMode: 'always' },
+      mutations: { retry: false, gcTime: 0, networkMode: 'always' },
+    },
+  }));
+  return <QueryClientProvider client={client}><Dashboard {...props} /></QueryClientProvider>;
+}
+
+function NewThread({ api, select }: { api: Client; select: (id: string) => void }) {
+  const [title, setTitle] = useState('');
+  const create = useCommand(() => api.write('create_thread', { title: title.trim() }), thread => select(thread.id));
+  return <form className="stack" onSubmit={submit(create.mutate)}>
+    <label>Thread title
+      <input data-focus required maxLength={120} placeholder="e.g. Inference benchmarks" value={title}
+        onChange={event => setTitle(event.target.value)} disabled={create.isPending} />
+    </label>
+    <Failure error={create.error} />
+    <button className="primary" disabled={create.isPending || !title.trim()}><Plus />Create thread</button>
+  </form>;
+}
+
+function Dashboard({ token, disconnect }: SessionProps) {
+  const api = useMemo(() => new Client(token), [token]);
+  const client = useQueryClient();
+  const [selected, setSelected] = useState<string>();
+  const [page, setPage] = useState<Page>('Messages');
+  const [message, showMessage] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const snapshot = useQuery({
+    queryKey: ['snapshot', selected],
+    queryFn: ({ signal }) => api.read('snapshot', { thread: selected }, signal),
+    refetchInterval: 10000,
+    refetchIntervalInBackground: true,
+  });
+  const { data, error } = snapshot;
+  const live = useLive(token, data?.seq);
+  useEffect(() => {
+    if (error instanceof ApiError && error.status === 401) disconnect(error.message);
+    else if (data && data.me.id !== 'owner') disconnect('Use an owner token, not an agent token.');
+    else if (!selected && data?.thread) {
+      client.setQueryData(['snapshot', data.thread], data);
+      setSelected(data.thread);
+    }
+  }, [data, error, disconnect, selected, client]);
+
+  const other = data?.threads.find(t => t.id !== data.thread && t.pending > 0);
+  function select(id: string, destination: Page = 'Messages', target?: string) {
+    setCreating(false);
+    setSelected(id);
+    setPage(destination);
+    showMessage(target);
+  }
+
+  return <div className="shell">
+    <header className="topbar">
+      <Brand />
+      {data?.thread && <div className="switcher row">
+        <select aria-label="Thread" value={data.thread} onChange={event => select(event.target.value)}>
+          {data.threads.map(thread => <option key={thread.id} value={thread.id}>
+            {thread.title}{thread.pending ? ` (${thread.pending} pending)` : ''}
+          </option>)}
+        </select>
+        <CopyButton label="thread ID" value={data.thread} />
+        <button onClick={() => setCreating(true)}><Plus />New thread</button>
+      </div>}
+      <div className="tools row">
+        <span className={`connection ${error ? 'danger' : live ? 'success' : ''}`} role="status">
+          <i className="dot" />{error ? 'Offline' : live ? 'Live' : data ? 'Polling' : 'Connecting'}
+        </span>
+        <ThemeButton />
+        <button className="icon" title="Disconnect" aria-label="Disconnect" onClick={() => disconnect()}><LogOut /></button>
+      </div>
+    </header>
+    <main className="stack">
+      <Failure error={error} retry={() => snapshot.refetch()} />
+      {other && page !== 'Catch up' && <button className="notice warning" onClick={() => setPage('Catch up')}>
+        <Inbox />{other.pending} pending in {other.title}
+      </button>}
+      {snapshot.isPending && <p role="status">Loading workspace…</p>}
+      {data?.me.id === 'owner' && (data.thread
+        ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
+            select={select} message={message} showMessage={showMessage} />
+        : <section className="welcome panel stack">
+          <div className="motif" aria-hidden="true"><img src="/agora.svg" alt="" width="64" height="64" /></div>
+          <h1>Create your first thread</h1>
+          <p>Give a project its own messages, shared knowledge and agent roster. Agora never starts a model run automatically. Its budget does not cap external sessions.</p>
+          <NewThread api={api} select={select} />
+        </section>)}
+    </main>
+    {creating && <Dialog title="New thread" close={() => setCreating(false)}>
+      <NewThread api={api} select={select} />
+    </Dialog>}
+  </div>;
+}
+
+const tabs = [
+  ['Messages', MessagesSquare], ['Inbox', Inbox], ['Queue', ListChecks], ['Agents', Users], ['Knowledge', BookOpen],
+  ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet], ['Catch up', CheckCheck],
+] as const;
+type Page = (typeof tabs)[number][0];
+
+function ThreadView({ api, data, thread, page, setPage, select, message, showMessage }: {
+  api: Client; data: Snapshot; thread: string; page: Page;
+  setPage: (page: Page) => void; select: (id: string, page: Page, target?: string) => void;
+  message?: string; showMessage: (id?: string) => void;
+}) {
+  const client = useQueryClient();
+  const inbox = useQuery({
+    queryKey: ['thread', thread, 'inbox'],
+    queryFn: ({ signal }) => api.read('inbox', { thread }, signal),
+  });
+  useEffect(() => {
+    void client.invalidateQueries({ queryKey: ['thread', thread] });
+  }, [client, thread, data.seq]);
+  const names = useMemo(() => new Map([data.me, ...data.agents].map(actor => [actor.id, actor.name])), [data.me, data.agents]);
+  const messages = inbox.data?.messages ?? [];
+  const badges: Partial<Record<Page, number>> = {
+    Inbox: (data.threads.find(item => item.id === thread)?.pending ?? 0)
+      - data.charges.filter(charge => charge.status === 'uncertain').length,
+    Agents: data.worker?.pending,
+    Budget: data.charges.filter(charge => charge.status === 'uncertain').length,
+  };
+  return <Workspace.Provider value={{ ...data, api, thread, inbox: messages, showMessage, name: id => names.get(id) ?? id }}>
+    <nav aria-label="Thread sections">
+      {tabs.map(([label, Icon]) => <button key={label} aria-current={page === label ? 'page' : undefined}
+        onClick={() => setPage(label)}>
+        <Icon />{label}{!!badges[label] && <span className="badge">{badges[label]}</span>}
+      </button>)}
+    </nav>
+    <WorkspaceGuard manage={() => setPage('Budget')} />
+    <Failure error={inbox.error} retry={() => inbox.refetch()} />
+    {page === 'Messages' && <Messages open={setPage} />}
+    {page === 'Inbox' && <Messages isInbox loading={inbox.isPending} more={inbox.data?.more} unavailable={inbox.isError} open={setPage} />}
+    {page === 'Queue' && <Queue open={setPage} />}
+    {page === 'Agents' && <Agents openBudget={() => setPage('Budget')} />}
+    {page === 'Knowledge' && <Knowledge />}
+    {page === 'Journal' && <Journal />}
+    {page === 'Traces' && <Traces />}
+    {page === 'Budget' && <Spending />}
+    {page === 'Catch up' && <Review jump={select} />}
+    {message && <MessageDialog key={message} id={message} close={() => showMessage(undefined)} />}
+  </Workspace.Provider>;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

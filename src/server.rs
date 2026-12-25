@@ -1,0 +1,320 @@
+use crate::{Actor, Error, Result, budget, dispatch, id, identity, open, readonly, views};
+use anyhow::{Context, ensure};
+use axum::{
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, Path as ApiPath, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use rust_embed::RustEmbed;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    net::Ipv4Addr,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{net::TcpListener, time};
+
+mod updates;
+use updates::Updates;
+
+#[derive(RustEmbed)]
+#[folder = "web/dist/"]
+struct Assets;
+
+struct Service {
+    pool: SqlitePool,
+    owner_hash: [u8; 32],
+    updates: Updates,
+    pending: tokio::sync::Notify,
+}
+type App = Arc<Service>;
+
+fn credentials(home: &Path) -> anyhow::Result<[u8; 32]> {
+    let path = home.join("owner.token");
+    if !path.try_exists()? {
+        let mut temp = tempfile::NamedTempFile::new_in(home)?;
+        writeln!(temp, "ag_{}{}", id(), id())?;
+        temp.as_file().sync_all()?;
+        temp.persist_noclobber(&path)?;
+    }
+    let token = fs::read_to_string(path)?;
+    let token = token.trim();
+    ensure!(token.len() >= 32, "Owner token too short");
+    Ok(Sha256::digest(token.as_bytes()).into())
+}
+
+pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
+    fs::create_dir_all(home)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(home)?;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            ensure!(
+                fs::read_dir(home)?.next().is_none(),
+                "Use a dedicated private directory for Agora (mode 0700): {}",
+                home.display()
+            );
+            fs::set_permissions(home, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("serve.lock"))?;
+    lock.try_lock()
+        .context("Another Agora instance is using this workspace")?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .context("Cannot bind Agora loopback listener")?;
+    let owner_hash = credentials(home)?;
+    let pool = open(&home.join("agora.db")).await?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    identity::expire(&mut tx, true).await?;
+    budget::recover(&mut tx).await?;
+    tx.commit().await?;
+    let state = Arc::new(Service {
+        pool,
+        owner_hash,
+        updates: Updates::new(),
+        pending: tokio::sync::Notify::new(),
+    });
+    let sweep = tokio::spawn(sweep(state.clone()));
+    let worker = tokio::spawn(drain(state.clone()));
+    let app = Router::new()
+        .route(
+            "/health",
+            get(async || Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")}))),
+        )
+        .route("/ws", get(socket))
+        .route(
+            "/api/trace",
+            post(trace).layer(DefaultBodyLimit::max(18 * 1024 * 1024)),
+        )
+        .route(
+            "/api/{op}",
+            post(command).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .fallback(get(asset))
+        .layer(axum::middleware::map_response(headers))
+        .with_state(state.clone());
+    eprintln!(
+        "Agora listening on http://{}\nRun `agora open` to open the dashboard.",
+        listener.local_addr()?
+    );
+    let result = axum::serve(listener, app).await;
+    sweep.abort();
+    worker.abort();
+    state.pool.close().await;
+    result?;
+    Ok(())
+}
+
+async fn headers(mut response: Response) -> Response {
+    let h = response.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    response
+}
+
+async fn asset(uri: axum::http::Uri) -> Response {
+    let file = match uri.path() {
+        "/" => "index.html",
+        s => s.trim_start_matches('/'),
+    };
+    match Assets::get(file) {
+        Some(asset) => {
+            let mime = mime_guess::from_path(file).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.as_ref())], asset.data).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn drain(state: App) {
+    loop {
+        match crate::worker::step(&state.pool).await {
+            Ok(Some(thread)) => {
+                state.updates.publish(Some(&thread));
+                tokio::task::yield_now().await;
+            }
+            Ok(None) => state.pending.notified().await,
+            Err(error) => {
+                tracing::error!(%error, "Local queue transaction failed");
+                state.pending.notified().await;
+            }
+        }
+    }
+}
+
+async fn sweep(state: App) {
+    let mut interval = time::interval(Duration::from_secs(5));
+    loop {
+        interval.tick().await;
+        let attempt: Result<bool> = async {
+            let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let changed = identity::expire(&mut tx, false).await?;
+            tx.commit().await?;
+            Ok(changed)
+        }
+        .await;
+        match attempt {
+            Ok(true) => {
+                state.updates.publish(None);
+            }
+            Ok(false) => {}
+            Err(err) => tracing::error!(%err,"Lease cleanup failed"),
+        }
+    }
+}
+
+async fn trace(state: State<App>, headers: HeaderMap, body: Json<Value>) -> Result<Json<Value>> {
+    command(state, headers, ApiPath("trace".into()), body).await
+}
+async fn command(
+    State(state): State<App>,
+    headers: HeaderMap,
+    ApiPath(op): ApiPath<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(Error::unauthorized)?;
+    let actor = identity::authenticate(&state.pool, &state.owner_hash, token).await?;
+    if op == "inbox" && !body["wait_seconds"].is_null() {
+        let seconds = body["wait_seconds"]
+            .as_u64()
+            .filter(|n| *n <= 300)
+            .ok_or_else(|| Error::bad("wait_seconds must be an integer from 0 to 300"))?;
+        let deadline = time::Instant::now() + Duration::from_secs(seconds);
+        let mut changes = state
+            .updates
+            .subscribe(Some(crate::text(&body, "thread", 64)?));
+        loop {
+            let result = dispatch(&state.pool, &actor, &op, &body).await?;
+            if !result["messages"].as_array().is_some_and(Vec::is_empty)
+                || time::Instant::now() >= deadline
+            {
+                return Ok(Json(result));
+            }
+            if time::timeout_at(deadline, changes.changed()).await.is_err() {
+                return Ok(Json(dispatch(&state.pool, &actor, &op, &body).await?));
+            }
+        }
+    }
+    let result = dispatch(&state.pool, &actor, &op, &body).await?;
+    if matches!(
+        op.as_str(),
+        "send" | "budget" | "resume" | "settle" | "worker" | "resume_all" | "workspace_budget"
+    ) {
+        state.pending.notify_one();
+    }
+    if !readonly(&op) && op != "heartbeat" {
+        // Registration can retire expired connections in other threads.
+        let thread = match op.as_str() {
+            "register" | "create_thread" => None,
+            _ => body["thread"].as_str().map(str::trim),
+        };
+        state.updates.publish(thread);
+    }
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct Join {
+    token: String,
+    #[serde(default)]
+    after: i64,
+}
+
+async fn socket(
+    ws: WebSocketUpgrade,
+    State(state): State<App>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let host = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if origin.as_bytes() != format!("http://{host}").as_bytes() {
+            return Err(Error::forbidden("Wrong origin"));
+        }
+    }
+    Ok(ws
+        .max_message_size(1024)
+        .on_upgrade(move |mut stream| async move {
+            let Ok(Some(Ok(Message::Text(msg)))) =
+                time::timeout(Duration::from_secs(5), stream.recv()).await
+            else {
+                return;
+            };
+            let Ok(join) = serde_json::from_str::<Join>(&msg) else {
+                return;
+            };
+            if let Ok(actor) =
+                identity::authenticate(&state.pool, &state.owner_hash, &join.token).await
+            {
+                let _ = listen(&state, actor, &mut stream, join.after).await;
+            }
+        }))
+}
+
+async fn listen(state: &App, a: Actor, stream: &mut WebSocket, mut after: i64) -> Result<()> {
+    let mut changes = state.updates.subscribe(a.thread.as_deref());
+    loop {
+        let seq = {
+            let mut db = state.pool.acquire().await?;
+            if !a.owner() {
+                let revoked: bool = sqlx::query_scalar("SELECT revoked FROM actors WHERE id=?")
+                    .bind(&a.id)
+                    .fetch_one(&mut *db)
+                    .await?;
+                if revoked {
+                    return Ok(());
+                }
+            }
+            views::sequence(&mut db, &a).await?
+        };
+        if seq != after {
+            let payload = Message::Text(json!({"seq":seq}).to_string().into());
+            if !matches!(
+                time::timeout(Duration::from_secs(5), stream.send(payload)).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+            after = seq;
+        }
+        tokio::select! {
+            _=changes.changed()=>{},
+            next=stream.recv()=>if !matches!(next,Some(Ok(Message::Ping(_)|Message::Pong(_)))){break},
+        }
+    }
+    Ok(())
+}

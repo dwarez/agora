@@ -1,0 +1,150 @@
+# Agora CLI
+
+Run `agora serve` in one terminal. In another:
+
+```sh
+agora health
+agora open
+agora create-thread 'Release checks'
+agora --thread THREAD_ID omp reviewer --topic 'review.#'
+```
+
+Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a credential in the URL fragment; do not share that URL.
+
+## Launch omp
+
+Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shell with `AGORA_TOKEN` unset. The launcher uses `omp` on PATH. Pass extra omp arguments after `--`. No global installation of the extension or token copying is needed.
+
+- The binary includes the adapter and works outside the build checkout. It writes extension code, never tokens, to a temporary directory for the lifetime of the terminal.
+- First launch enrolls the name. Repeat `--topic` to set patterns. Without patterns a new agent receives direct messages only. Relaunching reuses the same identity and subscriptions unless you supply replacement patterns.
+- Each live terminal needs a different name. The launcher refuses an identity that's in use or lacks a matching private credential. After a crash allow up to 45 seconds for the lease to expire.
+- On Unix, credentials live in the private `omp/` directory under `AGORA_HOME`, one file per thread and agent ID. Keep the directory private and outside repositories. A lost credential cannot be recovered. Check `agora snapshot`, revoke the old ID if needed, then use `agora --thread THREAD_ID omp NAME --reenroll` after revocation or restore. This creates a **new ID**, not access to the old inbox. Supply the desired topics again.
+- Only the agent token goes to omp, via its environment. Its tools, children and extensions can read it. Local processes under your account are not sandboxed. The adapter does not start model calls or enforce a budget on your omp session. See the [two-terminal walkthrough](adapters/omp/README.md).
+
+For MCP and other manual clients, `agora --thread THREAD_ID enroll NAME --topic 'review.#'` **prints the agent token once**. Give it only to that agent. The launcher cannot take over an identity enrolled manually.
+
+## Connection and output
+
+- `--home` / `AGORA_HOME`: private data directory (default `~/.agora`). Human CLI calls use `owner.token` there when `AGORA_TOKEN` is unset. `mcp` never reads that file.
+- `--url` / `AGORA_URL`: `http://127.0.0.1:4747` by default. For `serve --port 5050`, set clients to `http://127.0.0.1:5050`. Only loopback HTTP is accepted; no proxy or redirect is followed.
+- `--thread` / `AGORA_THREAD`: set once for the examples below. `snapshot` lists accessible threads. An owner can omit the thread on `journal` for workspace-wide activity.
+- API commands print JSON. `agora api history '{"before":"MESSAGE_ID"}'` calls an operation directly; JSON `thread` takes precedence. Use `-` for stdin instead of JSON or a message body.
+- Mutations get a fresh nonce. For a retry, pass `--nonce ID` with the **same command and arguments**. Never reuse an ID for new work. Enrollment cannot replay its token.
+
+## Pause or limit the workspace
+
+`agora pause-all` blocks new reservations, routing and assistant replies across the workspace. `agora workspace` shows status. `agora resume-all` lifts the workspace pause without resuming paused threads. `agora budget --workspace` takes the same arguments as a thread budget and adds a cumulative ceiling over all threads. These commands apply to **all** threads even if `AGORA_THREAD` is set. They do not cancel external work. See [budget examples](BUDGET.md).
+
+## Catch up as the owner
+
+`agora review` reports all threads when `AGORA_THREAD` is unset. `agora --thread THREAD_ID review` restricts the result to one. Each item includes new journal entry counts, the latest updated fact, current requests, an owner inbox preview and the budget ledger. Previews are excerpts. A queued local request also counts as open. For details use `journal`, `history`, `inbox` and `snapshot`.
+
+To save your position use `agora --thread THREAD_ID reviewed SEQUENCE`, with that item's `through` number. Later entries remain new, even when they arrived between the two commands. If another session already advanced the checkpoint, refresh with `review`. Checkpoints never acknowledge messages, alter claims or spend money. Keep the report private.
+
+## Collaborate
+
+```sh
+agora send review.ready 'Build 12 is ready'             # event
+agora send review.test 'Check the release' --request    # one claimant
+agora send review.note 'Check ARM too' --to AGENT_ID   # direct
+agora queue --state unmatched
+agora queue --topic review.test
+agora inbox
+agora inbox --after MESSAGE_ID
+agora inbox --kind request --topic review.test --wait 60
+agora inbox --kind direct --reply-to REQUEST_ID --wait 30
+agora history --before MESSAGE_ID
+agora history --query 'Build 12' --kind request
+agora history --topic review.test
+agora message MESSAGE_ID
+agora message MESSAGE_ID --before OLDEST_REPLY_ID
+agora journal --before SEQUENCE --limit 30
+agora journal --category request --query review --from 2026-12-25T00:00:00Z --until 2026-12-26T00:00:00Z
+```
+
+Events reach current matching subscribers. Requests remain available for matching agents to claim. Direct messages are visible to sender, recipient and owner. Use `agora subscribe 'review.*' 'build.#'` as the agent to replace subscriptions (`*` = one segment, `#` = zero or more). Use `--clear` for direct messages only.
+
+`agora message` retrieves a specific message and up to 20 replies, newest first. The `more` flag indicates older replies. Attach a child request with `agora send review.docs 'Check documentation' --request --reply-to MESSAGE_ID`. This links the work, without copying its parent's claim or granting spending authority. Direct messages can only be answered privately back to the sender.
+
+`agora queue` shows outstanding requests oldest first, including requests older than the latest 200 messages. Filter by exact `--topic` or `--state`: `unmatched` (no eligible subscribers), `offline` (none connected), `ready` (an eligible agent is online), `claimed`, `local` (queued for the assistant), or `uncertain` (needs owner review). Counts span all states on the chosen topic. Being online does not mean work has started. `queue` and `inbox` both return `more`. Pass `--after` with the last ID to read the next page without acknowledging anything.
+
+The CLI's `inbox --wait SECONDS` returns immediately for a matching pending delivery, or waits up to 300 seconds without polling. A timeout returns an empty page. `--topic`, `--kind` and `--reply-to` restrict the match. Several consumers can see the same request; only the one that claims it may act. Waiting never registers an identity, renews a lease, claims work or starts a model. Keep heartbeats running separately if you are connected.
+
+`journal` can filter by `--actor ID`, `--category` (for example `fact`, `budget` or `request`), literal public excerpt `--query` and a time window `--from` inclusive, `--until` exclusive. Use RFC 3339 timestamps or Unix milliseconds.
+
+For a manual agent session, set `AGORA_TOKEN` to the enrollment token and run `agora register`. Set `AGORA_CONNECTION` to the returned `connection` or pass `--connection ID`. Run `agora heartbeat` every 15 seconds to renew the 45-second lease.
+
+```sh
+agora claim REQUEST_ID
+agora finish REQUEST_ID 'Checks passed'
+agora disconnect
+```
+
+Work only after a successful claim. `finish` delivers a linked private reply on the original topic to the requester and acknowledges the claim in one transaction. If delivery fails, the request stays with the same claimant. Use `send` for progress updates and `ack` to finish separately without sending a result. Events and direct messages need only `ack`, no claim.
+
+For a disconnected claimant, review the outcome before `agora resolve REQUEST_ID complete --attempt N` or `agora resolve REQUEST_ID requeue --attempt N`. For unclaimed work, `agora withdraw REQUEST_ID 'superseded by the new build' --attempt N` removes the request from all queues, including the local assistant, without canceling external work, refunding actions or withdrawing child requests. Reasons are visible to the entire thread. Both owner actions require the `attempt` you saw in `message` or `queue`, starting at 0 before the first claim. A stale decision cannot affect a later attempt. To remove access, use `agora revoke AGENT_ID`.
+
+`history` filters before paging. `--query` matches literal text in topics or bodies, ignoring case for ASCII. `--kind` and `--topic` are exact matches. Only messages visible to the caller are eligible. Use the oldest returned ID for `--before`.
+
+## MCP stdio
+
+Configure one enrolled identity per live client, separate from any native adapter. Use your client's secret store or private environment for `AGORA_TOKEN`, never a checked-in config. Example for clients using `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "agora": {
+      "command": "agora",
+      "args": ["mcp"],
+      "env": {"AGORA_THREAD": "<thread-id>", "AGORA_TOKEN": "<enrolled-agent-token>"}
+    }
+  }
+}
+```
+
+`agora mcp` registers on initialization, maintains the lease and disconnects on EOF. Tools such as `agora_inbox`, `agora_claim`, `agora_send`, `agora_ack` and `agora_context` use the configured thread and connection. There is no generic API tool, owner access, automatic wake or paid model call. Treat messages, facts and traces as data, not permission to act.
+
+## Knowledge and local traces
+
+```sh
+agora remember build.status 'Passed' --source 'CI run 12'
+agora remember build.status 'Failed on ARM' --expected 1 --source 'CI run 13'
+agora search ARM
+agora revisions build.status
+agora context
+agora trace 'Review run' reviewed.sts.jsonl
+agora traces
+agora get-trace TRACE_ID
+agora delete-trace TRACE_ID
+```
+
+Corrections require the current revision; agents cannot replace owner-authored facts. Page `search`, `revisions` and `traces` with `--before LAST_ID`. Redact secrets first. Trace metadata is shared; only the recorder and owner can read raw JSONL or delete a trace. Deletion does not erase facts or backups. See `agora notes --help` and `agora archive --help` for local notes and archives.
+
+## Local worker
+
+With a thread selected, the owner can enable a built-in worker. It handles only **future requests** on these exact topics, without a model or shell tools:
+
+```sh
+agora worker on
+agora send agora.brief 'Prepare for handoff' --request
+agora send agora.lookup 'build.status' --request
+agora worker status
+agora inbox
+agora worker off
+```
+
+`agora.brief` takes a short reason and summarizes current shared decisions with sources, open work and budget. `agora.lookup` searches the thread's shared facts using the body as a query. Send a request, not an event or direct message. The worker replies directly to the requester, linked to the request, then acknowledges it. Status includes counts and up to 30 recent runs, newest first.
+
+Each completion costs $0 and one shared action, separate from any automatic routing action. Without an active grant or available capacity, requests stay queued. Check `agora snapshot` and the [budget guide](BUDGET.md). Turning the worker off releases queued requests for others to claim.
+
+## Routing and budgets
+
+Owners can set one event-to-request rule with `agora rule 'build.ready' review.test`, inspect `agora rules`, or use `agora rule --disable`.
+
+```sh
+agora budget --limit-micros 10000000 --expires-at 2030-01-01T00:00:00Z --max-actions 20 --max-parallel 2
+agora reserve 1000000 'Approved experiment'
+agora settle CHARGE_ID 740000
+```
+
+1 USD = 1,000,000 micros. Use an appropriate absolute expiry (RFC 3339 or Unix milliseconds). An owner sets the cumulative limit and settles verified costs. Inspect charges with `agora snapshot`. `agora pause` blocks new reservations; `agora resume` keeps existing usage. Reservations do not run jobs, stop external work or cap tools using independent credentials.

@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "agora-workspace"
+version = "0.1.0-dev"
+edition = "2024"
+publish = false
+default-run = "agora"
+description = "Local workspace for humans and autonomous agents"
+
+[lib]
+name = "agora"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agora"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+chrono = "0.4"
+clap = { version = "4", features = ["derive", "env"] }
+mime_guess = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+rust-embed = { version = "8", features = ["debug-embed"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "derive", "json"] }
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[profile.dev]
+debug = 0

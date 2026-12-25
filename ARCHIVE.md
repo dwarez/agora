@@ -1,0 +1,71 @@
+# Snapshots, recovery and trace sharing
+
+Use `agora archive` from the local owner's shell, without `AGORA_TOKEN`. Use `--home PATH` or `AGORA_HOME` to select the source workspace. These are local filesystem operations, not service requests: `--url` and `--thread` do not select a workspace or trace. Keep the workspace, backup storage and keys out of untrusted agents' filesystem access. The environment check helps avoid mistakes; it is not an OS sandbox.
+
+## Local only
+
+```sh
+agora archive snapshot ./friday
+agora archive restore ./friday ./recovered
+agora --home ./recovered serve
+```
+
+Snapshot works while Agora runs. It saves committed state, including data still in the SQLite WAL, as a portable `snapshot.sqlite` and a `manifest.json` completion record. **These files are plaintext**, including private messages, raw traces, budgets and other workspace content. Keep both together in private storage. No `owner.token`, enrollment bearer secrets, plugins or external files are packaged. Anything pasted into a message, fact or trace is workspace content, including accidental secrets.
+
+For an **encrypted local snapshot**, install [age](https://age-encryption.org/). Generate an identity once, keep it separate from the backup and store a recovery copy securely. Use its public key for snapshots:
+
+```sh
+age-keygen -o ./agora-identity.txt
+agora archive snapshot ./friday-encrypted --recipient "$(age-keygen -y ./agora-identity.txt)"
+agora archive restore ./friday-encrypted ./recovered --identity ./agora-identity.txt
+```
+
+Repeat `--recipient` for additional public keys; any one matching identity can restore. Only `snapshot.age` and `manifest.age` go into the output directory, in the same format as a private Bucket backup. Keep both files together. No Hub account or network is needed. Snapshot creation uses private temporary space on the local machine for plaintext. Restore requires `--identity` for encrypted snapshots; omit it for plaintext. A missing file, wrong key or failed encryption or verification stops the operation without falling back to another format.
+
+Restore is offline. The output directory must **not exist**, even if empty; its parent must exist. Use a filesystem that supports hard links. Agora checks the manifest, size, SHA-256, application, schema, SQLite integrity and foreign keys before installing the database. Checksums and encryption do not authenticate the sender: anyone with the public key can encrypt a replacement. Only restore a trusted snapshot. Never point `serve` at a snapshot or copy a live `agora.db` by itself.
+
+**Before switching over**, stop the old service and any external workers. A snapshot is a point in time, not a merge: later actions may already have happened outside Agora. Recovery does not disable the original workspace. On the recovered copy:
+
+- The first `serve` creates a new owner credential. Run `agora --home ./recovered open` from another terminal. Re-enroll agents and replace their tokens. Old agent identities remain in history but are revoked; a reused name is not the same identity.
+- The workspace and all thread budgets are paused. Rules and ledgers remain. Local assistants are disabled and their queued requests are released to ordinary subscribers. At startup, live leases expire and unresolved claims and reservations become uncertain. Verify outcomes and costs against external systems, then resolve and settle outstanding work. Resume only the thread budgets and assistants you want. Finally lift the workspace pause with **Resume workspace** or `agora --home ./recovered resume-all`.
+
+## Optional encrypted Hugging Face Bucket
+
+Use a current `hf` CLI with `hf cp` and JSON `info`, and install [age](https://age-encryption.org/). Authenticate with `hf auth login`. Keep the identity file **separate from the backup** and store a recovery copy securely. Use an existing private Bucket or create one explicitly:
+
+```sh
+hf buckets create me/agora-backups --private
+age-keygen -o ./agora-identity.txt
+age-keygen -y ./agora-identity.txt
+agora archive backup me/agora-backups --recipient AGE_PUBLIC_KEY
+```
+
+Replace `me` with the actual namespace and `AGE_PUBLIC_KEY` with the `age1…` public key. Repeat `--recipient` for additional recipients; any one can decrypt. No plaintext snapshot or manifest goes to the Bucket. Backup uploads a fresh encrypted generation, reads the payload back to verify it, then uploads and verifies the encrypted completion manifest. This uses temporary local disk, Hub storage and download bandwidth. It neither prunes older generations nor starts a sync job.
+
+**Save the printed generation hash somewhere trusted** alongside the date and workspace name. Use the exact hash to recover on a clean machine:
+
+```sh
+agora archive recover me/agora-backups GENERATION ./recovered --identity ./agora-identity.txt
+```
+
+Use the same switch-over procedure as local restore. Test recovery before relying on a backup. `hf buckets list me/agora-backups/agora/v1 -R` lists objects if you need to inspect generations. A generation requires both `snapshot.age` and `manifest.age`; interrupted uploads may leave partial objects. Pick an earlier known-good generation if verification fails. There is no automatic “latest” fallback. Bucket contents are mutable; anyone who has the public key can encrypt a different snapshot, so prefer a generation hash you recorded independently.
+
+## Share one reviewed STS session
+
+For a **text-only derivative**, open **Traces > Inspect > Prepare text export**. Nothing is selected initially. Pick the user and assistant messages to include and edit out private content. **Preview export** shows the exact [STS JSONL](https://huggingface.co/docs/hub/session-traces-format) and its SHA-256. The new session uses a fresh ID and `agora` as its harness. It excludes original identifiers, metadata, model names, timestamps, reasoning, system messages, tool calls and results. Selected text itself may still contain private data. Check it before downloading.
+
+The browser never publishes a session. After review, you can optionally enter an existing private dataset ID to get a command pinned to the downloaded bytes. Run it from the download directory only if you want to publish. The original trace is unchanged.
+
+For an **exact copy** instead, supply both IDs to the CLI. This includes all raw fields. The output file must be new.
+
+```sh
+agora archive export-trace THREAD_ID TRACE_ID ./review.jsonl
+```
+
+Read and redact the file, including tool inputs and outputs, reasoning, credentials, private messages and injected context. Keep it valid STS. Agora checks the format, **not** whether it is safe to share. After reviewing the final bytes, compute their SHA-256 (`shasum -a 256 ./review.jsonl` on macOS, `sha256sum ./review.jsonl` on Linux). Upload is separate, in **plaintext**, to an existing private dataset:
+
+```sh
+agora archive upload-trace ./review.jsonl me/reviewed-sessions --reviewed-sha256 REVIEWED_DIGEST
+```
+
+The digest must match the bytes uploaded. Each invocation writes one new `sessions/*.jsonl` file; no other sessions are included. Dataset history can retain previously uploaded content even after deletion. Both Hub workflows check the exact destination and private visibility before transfer. Use a destination you control and do not change its visibility during or after upload. Backing up never enables trace sharing.
