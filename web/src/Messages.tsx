@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, CheckCheck, Inbox, Mail, MessageSquare, Radio, Reply, ShieldAlert, Workflow } from 'lucide-react';
+import { ArrowRight, BookOpen, CheckCheck, Inbox, Mail, MessageSquare, Radio, Reply, ShieldAlert, Workflow } from 'lucide-react';
 import type { Message } from './api';
 import { Roster } from './Agents';
 import { Composer } from './Composer';
+import { useMessageFact } from './Knowledge';
 import { BudgetCard } from './Spending';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, More, submit, Time } from './ui';
 import { useCommand, usePages, useSpace } from './workspace';
@@ -52,7 +53,9 @@ function Recover({ message, close }: { message: Message; close: () => void }) {
   </Dialog>;
 }
 
-function Feed({ items, empty, focused }: { items: Message[]; empty: string; focused?: string }) {
+function Feed({ items, empty, focused, review }: {
+  items: Message[]; empty: string; focused?: string; review: (message: Message) => void;
+}) {
   const { api, thread, me, agents, name, worker, messages, showMessage } = useSpace();
   const [reply, setReply] = useState<Message>();
   const [resolve, setResolve] = useState<Message>();
@@ -102,6 +105,7 @@ function Feed({ items, empty, focused }: { items: Message[]; empty: string; focu
           {focused !== item.id && <button className="small quiet" onClick={() => showMessage(item.id)}><MessageSquare />Conversation</button>}
           <CopyButton label="message ID" value={item.id} />
           <div className="grow" />
+          <button className="small quiet" onClick={() => review(item)}><BookOpen />Save to Knowledge</button>
           {canReply && <button className="small quiet" onClick={() => setReply(item)}><Reply />Reply</button>}
           {canAck && <button className="small" disabled={ack.isPending} onClick={() => ack.mutate(item.id)}>
             <CheckCheck />Acknowledge
@@ -136,22 +140,27 @@ export function MessageDialog({ id, close }: { id: string; close: () => void }) 
     queryKey: ['thread', thread, 'message', id, before],
     queryFn: ({ signal }) => api.read('message', { thread, id, before }, signal),
   });
-  return <Dialog title="Conversation" close={close} wide>
-    <Failure error={error} retry={() => refetch()} />
-    {isPending && <p role="status">Loading conversation…</p>}
-    {data && <>
-      <Feed items={[data.message]} focused={id} empty="Message unavailable" />
-      <div className="row between">
-        <h2>Replies and linked requests</h2>
-        {before && <button className="small" onClick={() => setBefore(undefined)}>Newest replies</button>}
-      </div>
-      {data.replies.length ? <Feed items={data.replies} empty="No replies" /> : <p>No replies yet.</p>}
-      {data.more && <button onClick={() => setBefore(data.replies.at(-1)!.id)}>Older replies</button>}
-    </>}
-  </Dialog>;
+  const { review, editor } = useMessageFact();
+  return <>
+    <Dialog title="Conversation" close={close} wide>
+      <Failure error={error} retry={() => refetch()} />
+      {isPending && <p role="status">Loading conversation…</p>}
+      {data && <>
+        <Feed items={[data.message]} focused={id} empty="Message unavailable" review={review} />
+        <div className="row between">
+          <h2>Replies and linked requests</h2>
+          {before && <button className="small" onClick={() => setBefore(undefined)}>Newest replies</button>}
+        </div>
+        {data.replies.length ? <Feed items={data.replies} empty="No replies" review={review} /> : <p>No replies yet.</p>}
+        {data.more && <button onClick={() => setBefore(data.replies.at(-1)!.id)}>Older replies</button>}
+      </>}
+    </Dialog>
+    {editor}
+  </>;
 }
 
 function History() {
+  const { review, editor } = useMessageFact();
   const [filter, setFilter] = useState<Message['kind']>();
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
@@ -177,13 +186,15 @@ function History() {
     </form>
     <Failure error={history.error} retry={() => history.refetch()} />
     {history.isPending && <p role="status">Reading messages…</p>}
-    {history.data && <Feed items={items} empty={filter || query ? 'No matching messages' : 'No messages yet'} />}
+    {history.data && <Feed items={items} empty={filter || query ? 'No matching messages' : 'No messages yet'} review={review} />}
     <More result={history} />
+    {editor}
   </>;
 }
 
 function OwnerInbox({ loading, unavailable, more }: { loading: boolean; unavailable: boolean; more?: boolean }) {
   const { inbox, uncertain, api, thread } = useSpace();
+  const { review, editor } = useMessageFact();
   const [after, setAfter] = useState<string>();
   const page = useQuery({
     queryKey: ['thread', thread, 'inbox', after],
@@ -195,16 +206,17 @@ function OwnerInbox({ loading, unavailable, more }: { loading: boolean; unavaila
     <Header title="Inbox" />
     {uncertain.length > 0 && <>
       <h2 className="warning row"><ShieldAlert />Uncertain requests</h2>
-      <Feed items={uncertain} empty="No uncertain requests" />
+      <Feed items={uncertain} empty="No uncertain requests" review={review} />
     </>}
     <h2>Awaiting your acknowledgment</h2>
     {after && <div className="row"><button onClick={() => setAfter(undefined)}>First page</button></div>}
     <Failure error={page.error} retry={() => page.refetch()} />
     {(after ? page.isPending : loading) ? <p role="status">Checking inbox…</p> : items.length ? <>
       <p>Replying doesn’t acknowledge a message. Acknowledge it when you’re done.</p>
-      <Feed items={items} empty="No more messages" />
+      <Feed items={items} empty="No more messages" review={review} />
       {(after ? page.data?.more : more) && <button onClick={() => setAfter(items.at(-1)!.id)}>Next deliveries<ArrowRight /></button>}
     </> : !unavailable && !page.error && <Empty icon={Inbox} title={after ? 'No more messages' : 'Inbox clear'}>Direct messages to you appear here until acknowledged.</Empty>}
+    {editor}
   </>;
 }
 
