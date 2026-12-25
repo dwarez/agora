@@ -14,6 +14,8 @@ cargo test --lib archive::tests::age_roundtrip -- --ignored
 
 Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the embedded UI against a new `AGORA_HOME` rather than your own workspace. No production service or Hub credentials are required for local tests.
 
+For the end-to-end handoff check, run `cargo build --locked` followed by `node tests/endurance.mjs ./target/debug/agora`. The default runs three rounds including a forced restart. Append a duration in minutes (for example `120`) to exercise the service over time. The driver creates and removes its own workspace, starts only loopback services and uses simulated ledger entries. It never uses an installed workspace or paid providers.
+
 ## Service contract
 
 `GET /health` reports the package version without authentication. All operations use `POST /api/{op}` with `Authorization: Bearer TOKEN`, `Content-Type: application/json` and a JSON object. The CLI's `api` command is a convenient client. Use `snapshot` to find participant and thread IDs. Most commands require `thread`; an enrolled actor cannot switch threads. Failures use HTTP status codes, with an `error` field for command errors. Timestamps are Unix milliseconds. Budget amounts are integer USD microdollars.
