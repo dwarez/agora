@@ -10,6 +10,13 @@ interface Responses {
   disconnect: { ok: true };
   snapshot: { me: { id: string; name: string }; agents: unknown[]; worker: {enabled: boolean; pending: number; completed: number} };
   message: { message: Message; replies: Message[]; more: boolean };
+  trail: {
+    root: string;
+    messages: (Omit<Message, "body"> & {
+      preview: string; created_at: number; depth: number; claimed_by: string | null; attempt: number;
+    })[];
+    more: boolean;
+  };
   inbox: Inbox;
   history: { messages: Message[] };
   queue: {
@@ -76,6 +83,11 @@ export class Agora {
       queue: z.object({ requests: z.array(request), counts: z.record(state, z.number()), more: z.boolean() }),
       finish: z.object({ id, status: z.literal("acked"), reply_id: id }),
       message: z.object({ message, replies: z.array(message), more: z.boolean() }),
+      trail: z.object({ root: id, more: z.boolean(), messages: z.array(z.object({
+        id, reply_to: id.nullable(), actor: id, kind: z.enum(["direct", "event", "request"]),
+        topic: id, status: id, preview: z.string(), depth: z.number(), created_at: z.number(),
+        claimed_by: id.nullable(), attempt: z.number(),
+      })) }),
       context: facts, search: facts, claim: message, ack: message, send: message,
       subscribe: z.object({ topics: z.array(id) }), remember: fact,
     };
@@ -199,7 +211,7 @@ export class Agora {
       }
     };
     return {
-      read: async <K extends "inbox" | "snapshot" | "message" | "history" | "search" | "queue">(op: K, args: object = {}) => {
+      read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue">(op: K, args: object = {}) => {
         check();
         const result = await this.request(op, { ...args, connection }, 4_000, signal);
         check();

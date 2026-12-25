@@ -6,6 +6,8 @@ use sqlx::SqlitePool;
 mod decisions;
 #[path = "coordination/requests.rs"]
 mod requests;
+#[path = "coordination/trail.rs"]
+mod trail;
 
 struct World {
     pool: SqlitePool,

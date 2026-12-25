@@ -36,6 +36,14 @@ try {
   await button('Knowledge').click();
   await button('Open conversation').click();
   await dialog.getByText(announcement.body, { exact: true }).waitFor();
+  const child = await scoped('send', { kind: 'request', topic: 'review.cost', body: 'Check the limit', reply_to: announcement.id });
+  await call(peer, 'send', { kind: 'event', topic: 'review.result', body: 'Limit checked', reply_to: child.id });
+  await button('Work trail', dialog).click();
+  const leaf = dialog.getByRole('article').filter({ hasText: 'Limit checked' });
+  await button('Open message', leaf).click();
+  await dialog.getByText('Limit checked', { exact: true }).waitFor();
+  await button('Work trail', dialog).click();
+  await dialog.getByText(announcement.body, { exact: true }).waitFor();
   await button('Close', dialog).click();
 
   await page.setViewportSize({ width: 375, height: 812 });

@@ -76,6 +76,12 @@ pub(super) fn catalog() -> Vec<Value> {
             &["id"],
         ),
         tool(
+            "trail",
+            "Follow linked work from any visible message. Oldest first, 40 previews per page. Pass the last id as after if more. Use agora_message for full contents. No claim or acknowledgment.",
+            json!({"id":id,"after":page}),
+            &["id"],
+        ),
+        tool(
             "inbox",
             "Read outstanding messages. Pass id for a specific pending message, or after with the last message ID if more is true. Claim requests before working. Reading is not an acknowledgement.",
             json!({"after":page,"id":id,"reply_to":id,"topic":{"type":"string"},

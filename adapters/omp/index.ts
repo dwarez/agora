@@ -71,6 +71,15 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
   });
 
   pi.registerTool({
+    name: "agora_trail", label: "Agora work trail", approval: "read",
+    description: "Follow visible linked work from any message. Oldest first, 40 previews. Use the last id as after if more. Open any full entry with agora_message.",
+    parameters: z.object({ id, after: id.optional() }),
+    async execute(call, args, signal, _update, ctx) {
+      return output(await client.tool(ctx, call, signal).read("trail", args));
+    },
+  });
+
+  pi.registerTool({
     name: "agora_send", label: "Send to Agora", approval: "write",
     description: "Send an event to subscribers, a request to one worker, or a direct message (to = actor ID or owner). If enabled, the local worker handles requests on agora.brief (handoff) and agora.lookup (search term), one action each. No model wake. Never share credentials or private context.",
     parameters: z.object({

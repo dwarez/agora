@@ -149,6 +149,11 @@ type Reads = {
   review: [Partial<Scope>, { seq: number; threads: ReviewItem[] }];
   history: [Page & { kind?: Message['kind']; query?: string; topic?: string }, { messages: Message[] }];
   message: [Page & { id: string }, { message: Message; replies: Message[]; more: boolean }];
+  trail: [Scope & { id: string; after?: string }, {
+    root: string;
+    messages: (Pick<Message, 'id' | 'reply_to' | 'actor' | 'kind' | 'topic' | 'status' | 'claimed_by' | 'attempt' | 'created_at'> & { depth: number; preview: string })[];
+    more: boolean;
+  }];
   inbox: [Scope & { after?: string }, { messages: Message[]; more: boolean }];
   queue: [Scope & { state?: QueueState; topic?: string; after?: string },
     { requests: QueueItem[]; counts: Record<QueueState, number>; more: boolean }];

@@ -1,4 +1,5 @@
 mod decision;
+mod trail;
 
 use crate::{Actor, Db, Error, Result, budget, id, now, record, text};
 use serde::Serialize;
@@ -489,6 +490,7 @@ pub(crate) async fn handle(db: &mut Db, a: &Actor, t: &str, op: &str, b: &Value)
         "send" => send(db, a, t, b).await?,
         "history" => return Ok(json!({"messages":history(db,a,t,Some(b)).await?})),
         "inbox" => return inbox(db, a, t, b).await,
+        "trail" => return trail::page(db, a, t, b).await,
         _ => {
             let m = one(db, a, t, text(b, "id", 64)?).await?;
             match op {

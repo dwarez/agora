@@ -209,6 +209,7 @@ pub fn readonly(op: &str) -> bool {
             | "inbox"
             | "queue"
             | "message"
+            | "trail"
             | "history"
             | "context"
             | "search"
@@ -310,8 +311,8 @@ pub async fn dispatch(
         "create_thread" | "enroll" | "revoke" | "register" | "heartbeat" | "disconnect"
         | "subscribe" => identity::handle(&mut tx, actor, t, op, body).await?,
         "queue" => queue::page(&mut tx, t, body).await?,
-        "send" | "inbox" | "message" | "history" | "claim" | "ack" | "finish" | "resolve"
-        | "withdraw" => messaging::handle(&mut tx, actor, t, op, body).await?,
+        "send" | "inbox" | "message" | "trail" | "history" | "claim" | "ack" | "finish"
+        | "resolve" | "withdraw" => messaging::handle(&mut tx, actor, t, op, body).await?,
         "remember" | "context" | "revisions" | "search" | "trace" | "get_trace" | "traces"
         | "delete_trace" => knowledge::handle(&mut tx, actor, t, op, body).await?,
         "budget" | "reserve" | "settle" | "pause" | "resume" | "rule" | "rules" => {

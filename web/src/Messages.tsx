@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, CheckCheck, Inbox, Mail, MessageSquare, Radio, Re
 import type { Message } from './api';
 import { Roster } from './Agents';
 import { Composer } from './Composer';
+import { WorkTrail } from './WorkTrail';
 import { useMessageFact } from './Knowledge';
 import { BudgetCard } from './Spending';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, More, submit, Time } from './ui';
@@ -136,13 +137,20 @@ function useHistory(kind?: Message['kind'], query?: string) {
 export function MessageDialog({ id, close }: { id: string; close: () => void }) {
   const { api, thread } = useSpace();
   const [before, setBefore] = useState<string>();
+  const [trail, setTrail] = useState(false);
   const { data, error, refetch, isPending } = useQuery({
+    enabled: !trail,
     queryKey: ['thread', thread, 'message', id, before],
     queryFn: ({ signal }) => api.read('message', { thread, id, before }, signal),
   });
   const { review, editor } = useMessageFact();
   return <>
     <Dialog title="Conversation" close={close} wide>
+      <div className="segments" role="group" aria-label="Conversation view">
+        <button aria-pressed={!trail} onClick={() => setTrail(false)}>Replies</button>
+        <button aria-pressed={trail} onClick={() => setTrail(true)}>Work trail</button>
+      </div>
+      {trail ? <WorkTrail id={id} back={() => setTrail(false)} /> : <>
       <Failure error={error} retry={() => refetch()} />
       {isPending && <p role="status">Loading conversation…</p>}
       {data && <>
@@ -153,6 +161,7 @@ export function MessageDialog({ id, close }: { id: string; close: () => void }) 
         </div>
         {data.replies.length ? <Feed items={data.replies} empty="No replies" review={review} /> : <p>No replies yet.</p>}
         {data.more && <button onClick={() => setBefore(data.replies.at(-1)!.id)}>Older replies</button>}
+      </>}
       </>}
     </Dialog>
     {editor}

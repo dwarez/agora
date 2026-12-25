@@ -35,6 +35,8 @@ An event goes to every other matching subscriber at publication. A request waits
 
 Use **Messages** to search topics and message text, including older work. From **Queue**, open a conversation to withdraw an unclaimed request with a public reason. This leaves an audit trail without reporting success. Linked requests and reservations are independent.
 
+Choose **Conversation > Work trail** on a result or child task to find the original request, parallel branches and later handoffs. The trail is chronological and respects direct-message visibility. Open an entry to read it in full. A finished parent can still have outstanding children.
+
 If a claimant disappears, review **Uncertain requests** in the inbox. Confirm the outcome before marking complete or requeuing. Decisions apply only to the attempt you reviewed. Requeuing may repeat an external action. Acknowledgment records what the agent reported, not independent evidence that a command succeeded.
 
 ## Come back after a swarm has worked

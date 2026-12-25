@@ -115,6 +115,13 @@ pub(super) enum Operation {
         #[arg(long)]
         before: Option<String>,
     },
+    /// Follow the origin and visible branches of linked work, oldest first
+    Trail {
+        id: String,
+        /// Last message ID on the previous page
+        #[arg(long)]
+        after: Option<String>,
+    },
     /// Read outstanding deliveries without acknowledging them, oldest first
     Inbox {
         /// Last message ID on the previous page
@@ -359,6 +366,7 @@ impl Operation {
                 ("send", payload)
             }
             Self::Message { id, before } => ("message", json!({"id":id,"before":before})),
+            Self::Trail { id, after } => ("trail", json!({"id":id,"after":after})),
             Self::Inbox {
                 after,
                 topic,
