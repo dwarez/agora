@@ -19,6 +19,10 @@ Every thread still needs its own budget. Both limits must admit the same action.
 
 Workspace totals include **past** actions, settled costs and existing holds. There is no daily reset. Only the owner sees aggregate amounts or can configure the ceiling. Once set, edit it to change the limits. Restoring an archive pauses the workspace as well as each thread.
 
+The dashboard checks the revision you saw when you opened a limits or resume dialog. If another tab changes that policy, including a new pause, reopen the dialog and review it again. A new pause works even when the policy is already paused. Reservations and settlements do not change policy revisions.
+
+For the same protection in a script, pass `--expected REVISION` to `budget`, `resume` or `resume-all` (API field `expected`). Use `agora snapshot`'s `budget.revision` for thread changes, or `0` to require a new thread budget. Use `agora workspace`'s top-level `revision` for workspace changes, even before a shared limit is set. Omitting the flag applies the command to the current policy.
+
 ## Try routing with a $0 ceiling
 
 Start the service and choose a thread. In the examples, replace `THREAD` with its ID, use the owner credential, and choose a future expiry. Use a fresh thread so prior commitments don't affect the example.

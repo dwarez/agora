@@ -95,7 +95,8 @@ function localDate(ms: number) {
 
 function Limits({ close, global }: { close: () => void; global: boolean }) {
   const { thread, api, workspace, budget: local } = useSpace();
-  const budget = global ? workspace.budget : local;
+  const [budget] = useState(global ? workspace.budget : local);
+  const [expected] = useState(global ? workspace.revision : local?.revision ?? 0);
   const [limit, setLimit] = useState(dollars(budget?.limit_micros ?? 0));
   const [actions, setActions] = useState(String(budget?.max_actions ?? 1));
   const [parallel, setParallel] = useState(String(budget?.max_parallel ?? 1));
@@ -103,7 +104,7 @@ function Limits({ close, global }: { close: () => void; global: boolean }) {
   const save = useCommand(async () => {
     const expires_at = budget && localDate(budget.expires_at) === expires ? budget.expires_at : new Date(expires).getTime();
     if (!Number.isSafeInteger(expires_at) || expires_at <= Date.now()) throw new Error('Choose a future expiry in local time.');
-    const limits = { limit_micros: micros(limit), expires_at, max_actions: Number(actions), max_parallel: Number(parallel) };
+    const limits = { expected, limit_micros: micros(limit), expires_at, max_actions: Number(actions), max_parallel: Number(parallel) };
     if (global) await api.write('workspace_budget', limits);
     else await api.write('budget', { thread, ...limits });
   }, close);
@@ -132,22 +133,33 @@ function Limits({ close, global }: { close: () => void; global: boolean }) {
   </Dialog>;
 }
 
-function Toggle({ paused }: { paused: boolean }) {
+function Resume({ revision, global = false, close }: { revision: number; global?: boolean; close: () => void }) {
+  const { api, thread } = useSpace();
+  const [expected] = useState(revision);
+  const resume = useCommand(async () => {
+    if (global) await api.write('resume_all', { expected });
+    else await api.write('resume', { thread, expected });
+  }, close);
+  return <Dialog title={global ? 'Resume workspace?' : 'Resume budget?'} close={close} busy={resume.isPending}>
+    <form className="stack" onSubmit={submit(resume.mutate)}>
+      <p>{global
+        ? 'Every unpaused thread can admit new reservations, route events and process queued assistant requests within its limits. Paused threads stay paused.'
+        : 'Queued assistant requests, new reservations and automatic routing can run again within the remaining limits. Expiry and usage are unchanged.'}</p>
+      <Failure error={resume.error} />
+      <Actions close={close} busy={resume.isPending}>{global ? 'Resume workspace' : 'Resume'}</Actions>
+    </form>
+  </Dialog>;
+}
+
+function Toggle({ budget }: { budget: Budget }) {
   const { api, thread } = useSpace();
   const [confirm, setConfirm] = useState(false);
   const pause = useCommand(() => api.write('pause', { thread }));
-  const resume = useCommand(() => api.write('resume', { thread }), () => setConfirm(false));
   return <>
-    {paused ? <button onClick={() => setConfirm(true)}><CirclePlay />Resume</button>
+    {budget.paused ? <button onClick={() => setConfirm(true)}><CirclePlay />Resume</button>
       : <button className="warning" disabled={pause.isPending} onClick={() => pause.mutate()}><CirclePause />Pause</button>}
     <Failure error={pause.error} />
-    {confirm && <Dialog title="Resume budget?" close={() => setConfirm(false)} busy={resume.isPending}>
-      <form className="stack" onSubmit={submit(resume.mutate)}>
-        <p>Queued assistant requests, new reservations and automatic routing can run again within the remaining limits. Expiry and usage are unchanged.</p>
-        <Failure error={resume.error} />
-        <Actions close={() => setConfirm(false)} busy={resume.isPending}>Resume</Actions>
-      </form>
-    </Dialog>}
+    {confirm && <Resume revision={budget.revision} close={() => setConfirm(false)} />}
   </>;
 }
 
@@ -155,7 +167,6 @@ export function WorkspaceGuard({ manage }: { manage: () => void }) {
   const { api, workspace } = useSpace();
   const [confirm, setConfirm] = useState(false);
   const pause = useCommand(() => api.write('pause_all', {}));
-  const resume = useCommand(() => api.write('resume_all', {}), () => setConfirm(false));
   const status = useBudgetStatus('workspace');
   const cap = workspace.budget;
   return <div className="stack">
@@ -169,13 +180,7 @@ export function WorkspaceGuard({ manage }: { manage: () => void }) {
         : <button className="small warning" disabled={pause.isPending} onClick={() => pause.mutate()}><CirclePause />Pause all budgets</button>}
     </div>
     <Failure error={pause.error} />
-    {confirm && <Dialog title="Resume workspace?" close={() => setConfirm(false)} busy={resume.isPending}>
-      <form className="stack" onSubmit={submit(resume.mutate)}>
-        <p>Every unpaused thread can admit new reservations, route events and process queued assistant requests within its limits. Paused threads stay paused.</p>
-        <Failure error={resume.error} />
-        <Actions close={() => setConfirm(false)} busy={resume.isPending}>Resume workspace</Actions>
-      </form>
-    </Dialog>}
+    {confirm && <Resume revision={workspace.revision} global close={() => setConfirm(false)} />}
   </div>;
 }
 
@@ -303,7 +308,7 @@ export function Spending() {
   return <>
     <Header title="Thread budget">
       <div className="row">
-        {budget && <Toggle paused={budget.paused} />}
+        {budget && <Toggle budget={budget} />}
         <button className="primary" onClick={() => setEdit('thread')}><Pencil />{budget ? 'Edit limits' : 'Set budget'}</button>
       </div>
     </Header>

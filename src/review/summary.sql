@@ -31,7 +31,7 @@ SELECT a.*, w.waiting, w.claimed, w.uncertain,
             ORDER BY seq DESC LIMIT 1) END AS latest_fact,
        oldest.id AS next_request_id, oldest.topic||': '||substr(oldest.body,1,200) AS next_request,
        b.limit_micros, b.spent_micros, b.reserved_micros, b.actions, b.max_actions,
-       b.active, b.max_parallel, b.expires_at, b.paused
+       b.active, b.max_parallel, b.expires_at, b.paused, b.revision
 FROM activity a
 JOIN workload w ON w.id=a.id
 LEFT JOIN budgets b ON b.thread=a.id

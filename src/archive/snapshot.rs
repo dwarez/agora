@@ -157,7 +157,9 @@ pub(super) async fn verify(snapshot: &Path, identity: Option<&Path>) -> Result<s
     let stage = staging(&std::env::temp_dir())?;
     // Do not echo malformed manifest fields or database contents in diagnostics.
     extract(snapshot, identity, stage.path(), true).map_err(|_| {
-        anyhow::anyhow!("Cannot verify snapshot files; check the manifest, payload and age identity")
+        anyhow::anyhow!(
+            "Cannot verify snapshot files; check the manifest, payload and age identity"
+        )
     })?;
     let (mut db, version) = prepare(&stage.path().join(SNAPSHOT))
         .await
@@ -217,10 +219,10 @@ async fn prepare(data: &Path) -> Result<(Db, usize)> {
     sqlx::query("DELETE FROM candidates")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE workspace_policy SET paused=1")
+    sqlx::query("UPDATE workspace_policy SET paused=1,revision=revision+1")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE budgets SET paused=1")
+    sqlx::query("UPDATE budgets SET paused=1,revision=revision+1")
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

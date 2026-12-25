@@ -135,6 +135,7 @@ const SCHEMAS: &[&[&str]] = &[
         "CREATE INDEX IF NOT EXISTS active_requests ON messages(thread,seq) WHERE kind='request' AND status!='acked'; PRAGMA user_version=6;",
     ],
     &[include_str!("messaging/attempts.sql")],
+    &[include_str!("budget/revisions.sql")],
 ];
 
 async fn apply_schemas(db: &mut Db, versions: std::ops::Range<usize>) -> Result<()> {

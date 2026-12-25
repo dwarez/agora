@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData, type QueryKey } from '@tanstack/react-query';
-import type { Client, Message, Snapshot } from './api';
+import { ApiError, type Client, type Message, type Snapshot } from './api';
 
 export type Space = Snapshot & {
   thread: string;
@@ -21,6 +21,11 @@ export function useCommand<T, Input = void>(run: (input: Input) => Promise<T>, d
   const client = useQueryClient();
   return useMutation({
     mutationFn: run,
+    onError: async error => {
+      if (error instanceof ApiError && error.status === 409) {
+        await client.invalidateQueries({ queryKey: ['snapshot'] });
+      }
+    },
     onSuccess: result => {
       done?.(result);
       void client.invalidateQueries({ queryKey: ['snapshot'] });

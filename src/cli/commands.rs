@@ -253,12 +253,19 @@ pub(super) enum Operation {
     /// Block new reservations, routing and local replies across all threads (owner)
     PauseAll,
     /// Release only the workspace pause, preserving thread pauses (owner)
-    ResumeAll,
+    ResumeAll {
+        /// Require the workspace revision you reviewed
+        #[arg(long)]
+        expected: Option<u64>,
+    },
     /// Set a cumulative budget (owner; 1 USD = 1,000,000 micros)
     Budget {
         /// Set an additional ceiling across all current and future threads
         #[arg(long)]
         workspace: bool,
+        /// Require the policy revision you reviewed (0 for a new thread budget)
+        #[arg(long)]
+        expected: Option<u64>,
         #[arg(long)]
         limit_micros: u64,
         /// Absolute expiry as Unix milliseconds or an RFC 3339 timestamp
@@ -272,7 +279,11 @@ pub(super) enum Operation {
     /// Stop new reservations (owner)
     Pause,
     /// Allow reservations under the existing limits (owner)
-    Resume,
+    Resume {
+        /// Require the thread budget revision you reviewed
+        #[arg(long)]
+        expected: Option<u64>,
+    },
     /// Reserve a maximum cost in microdollars; does not execute work
     Reserve { amount_micros: u64, label: String },
     /// Reconcile a charge against a verified cost in microdollars (owner)
@@ -454,9 +465,10 @@ impl Operation {
             Self::DeleteTrace { id } => ("delete_trace", json!({"id": id})),
             Self::Workspace => ("workspace", json!({})),
             Self::PauseAll => ("pause_all", json!({})),
-            Self::ResumeAll => ("resume_all", json!({})),
+            Self::ResumeAll { expected } => ("resume_all", json!({"expected":expected})),
             Self::Budget {
                 workspace,
+                expected,
                 limit_micros,
                 expires_at,
                 max_actions,
@@ -469,11 +481,11 @@ impl Operation {
                 },
                 json!({
                     "limit_micros": limit_micros, "expires_at": expires_at,
-                    "max_actions": max_actions, "max_parallel": max_parallel,
+                    "max_actions": max_actions, "max_parallel": max_parallel, "expected":expected,
                 }),
             ),
             Self::Pause => ("pause", json!({})),
-            Self::Resume => ("resume", json!({})),
+            Self::Resume { expected } => ("resume", json!({"expected":expected})),
             Self::Reserve {
                 amount_micros,
                 label,

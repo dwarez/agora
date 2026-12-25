@@ -212,7 +212,9 @@ async fn restore_rejects_missing_marker_corruption_and_rehashed_schema_changes()
     fs::remove_file(&marker)?;
     snapshot::Manifest::for_file(&data)?.write(&marker)?;
     assert!(snapshot::verify(&archive, None).await.is_err());
-    let err = snapshot::restore(&archive, None, &restored).await.unwrap_err();
+    let err = snapshot::restore(&archive, None, &restored)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("schema"));
     assert!(!restored.exists());
     Ok(())

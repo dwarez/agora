@@ -15,6 +15,7 @@ const RECENT_SETTLED: i64 = 100;
 
 #[derive(FromRow, Serialize)]
 pub(crate) struct Budget {
+    revision: i64,
     limit_micros: i64,
     spent_micros: i64,
     reserved_micros: i64,
@@ -49,6 +50,31 @@ fn integer(body: &Value, key: &str, min: i64) -> Result<i64> {
         })
 }
 
+async fn check_revision(db: &mut Db, thread: Option<&str>, body: &Value) -> Result<()> {
+    if body.get("expected").is_none() {
+        return Ok(());
+    }
+    let expected = integer(body, "expected", 0)?;
+    let current: i64 = match thread {
+        Some(id) => sqlx::query_scalar("SELECT revision FROM budgets WHERE thread=?")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(0),
+        None => {
+            sqlx::query_scalar("SELECT revision FROM workspace_policy WHERE id=1")
+                .fetch_one(db)
+                .await?
+        }
+    };
+    if current != expected {
+        return Err(Error::conflict(
+            "Budget changed. Reopen the limits or resume dialog to review the latest policy.",
+        ));
+    }
+    Ok(())
+}
+
 async fn configure(db: &mut Db, actor: &Actor, thread: &str, body: &Value) -> Result<Value> {
     let limit = integer(body, "limit_micros", 0)?;
     let expires = integer(body, "expires_at", 1)?;
@@ -58,7 +84,7 @@ async fn configure(db: &mut Db, actor: &Actor, thread: &str, body: &Value) -> Re
         "INSERT INTO budgets(thread,limit_micros,expires_at,max_actions,max_parallel)
          VALUES(?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET
             limit_micros=excluded.limit_micros, expires_at=excluded.expires_at,
-            max_actions=excluded.max_actions, max_parallel=excluded.max_parallel
+            max_actions=excluded.max_actions, max_parallel=excluded.max_parallel, revision=revision+1
          WHERE spent_micros+reserved_micros <= excluded.limit_micros
            AND actions <= excluded.max_actions AND active <= excluded.max_parallel
          RETURNING *",
@@ -208,15 +234,19 @@ pub async fn handle(
     if !matches!(op, "reserve" | "rules") {
         actor.require_owner()?;
     }
+    if matches!(op, "budget" | "resume") {
+        check_revision(db, Some(thread), body).await?;
+    }
     match op {
         "budget" => configure(db, actor, thread, body).await,
         "pause" | "resume" => {
-            let budget: Budget =
-                sqlx::query_as("UPDATE budgets SET paused=? WHERE thread=? RETURNING *")
-                    .bind(op == "pause")
-                    .bind(thread)
-                    .fetch_one(&mut *db)
-                    .await?;
+            let budget: Budget = sqlx::query_as(
+                "UPDATE budgets SET paused=?,revision=revision+1 WHERE thread=? RETURNING *",
+            )
+            .bind(op == "pause")
+            .bind(thread)
+            .fetch_one(&mut *db)
+            .await?;
             let kind = if budget.paused {
                 "budget.paused"
             } else {

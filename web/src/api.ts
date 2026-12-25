@@ -54,6 +54,7 @@ export type Fact = {
 };
 export type Trace = Thread & { thread: string; actor: string };
 export type Budget = {
+  revision: number;
   limit_micros: number;
   spent_micros: number;
   reserved_micros: number;
@@ -63,8 +64,9 @@ export type Budget = {
   max_parallel: number;
   paused: boolean;
 };
-type Policy = { paused: boolean; active: number | null; budget: Budget | null };
-type Limits = Pick<Budget, 'limit_micros' | 'expires_at' | 'max_actions' | 'max_parallel'>;
+type Policy = { revision: number; paused: boolean; active: number | null; budget: Budget | null };
+type Reviewed = { expected: number };
+type Limits = Reviewed & Pick<Budget, 'limit_micros' | 'expires_at' | 'max_actions' | 'max_parallel'>;
 export type ReviewItem = {
   id: string;
   title: string;
@@ -174,9 +176,9 @@ type Writes = {
   budget: [Scope & Limits, Budget];
   workspace_budget: [Limits, Policy];
   pause_all: [Record<string, never>, Policy];
-  resume_all: [Record<string, never>, Policy];
+  resume_all: [Reviewed, Policy];
   pause: [Scope, Budget];
-  resume: [Scope, Budget];
+  resume: [Scope & Reviewed, Budget];
   settle: [Scope & { id: string; actual_micros: number }, Charge];
   reserve: [Scope & { amount_micros: number; label: string }, Charge];
   rule: [Scope & Rule, unknown];

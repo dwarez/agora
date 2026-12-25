@@ -339,6 +339,55 @@ async fn pause_and_action_limit_cover_routes_and_workers_in_future_threads() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn stale_limits_and_resume_cannot_undo_a_newer_pause() -> anyhow::Result<()> {
+    let mut w = Workspace::new().await?;
+    for (set, pause, resume) in [
+        ("budget", "pause", "resume"),
+        ("workspace_budget", "pause_all", "resume_all"),
+    ] {
+        let mut initial = policy(100, 4, 1);
+        initial["expected"] = if set == "budget" {
+            json!(0)
+        } else {
+            w.owner("workspace", json!({})).await?["revision"].clone()
+        };
+        let saved = w.owner(set, initial.clone()).await?;
+        assert_eq!(
+            w.owner(set, initial).await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        let mut lowered = policy(20, 2, 1);
+        lowered["expected"] = saved["revision"].clone();
+        let (one, two) = tokio::join!(w.owner(set, lowered.clone()), w.owner(set, lowered));
+        assert!(matches!(
+            (one, two),
+            (Ok(_), Err(Error(StatusCode::CONFLICT, _)))
+                | (Err(Error(StatusCode::CONFLICT, _)), Ok(_))
+        ));
+        let old = w.owner(pause, json!({})).await?;
+        let new = w.owner(pause, json!({})).await?;
+        w.restart().await?;
+        assert_eq!(
+            w.owner(resume, json!({"expected":old["revision"]}))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::CONFLICT
+        );
+        assert!(w.owner("reserve", hold(1)).await.is_err());
+        w.owner(resume, json!({"expected":new["revision"]})).await?;
+        assert!(w.owner("reserve", hold(21)).await.is_err());
+    }
+    let charge = w.owner("reserve", hold(5)).await?;
+    w.owner("settle", receipt(&charge, 4)).await?;
+    assert_eq!(
+        w.owner("workspace", json!({})).await?["budget"]["spent_micros"],
+        4
+    );
+    Ok(())
+}
+
 fn event(nonce: &str) -> Value {
     json!({"nonce":nonce,"topic":"build.done","kind":"event","body":"ready"})
 }
