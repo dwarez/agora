@@ -6,6 +6,7 @@ Use `agora archive` from the local owner's shell, without `AGORA_TOKEN`. Use `--
 
 ```sh
 agora archive snapshot ./friday
+agora archive verify ./friday
 agora archive restore ./friday ./recovered
 agora --home ./recovered serve
 ```
@@ -17,12 +18,17 @@ For an **encrypted local snapshot**, install [age](https://age-encryption.org/).
 ```sh
 age-keygen -o ./agora-identity.txt
 agora archive snapshot ./friday-encrypted --recipient "$(age-keygen -y ./agora-identity.txt)"
+agora archive verify ./friday-encrypted --identity ./agora-identity.txt
 agora archive restore ./friday-encrypted ./recovered --identity ./agora-identity.txt
 ```
 
 Repeat `--recipient` for additional public keys; any one matching identity can restore. Only `snapshot.age` and `manifest.age` go into the output directory, in the same format as a private Bucket backup. Keep both files together. No Hub account or network is needed. Snapshot creation uses private temporary space on the local machine for plaintext. Restore requires `--identity` for encrypted snapshots; omit it for plaintext. A missing file, wrong key or failed encryption or verification stops the operation without falling back to another format.
 
 Restore is offline. The output directory must **not exist**, even if empty; its parent must exist. Use a filesystem that supports hard links. Agora checks the manifest, size, SHA-256, application, schema, SQLite integrity and foreign keys before installing the database. Checksums and encryption do not authenticate the sender: anyone with the public key can encrypt a replacement. Only restore a trusted snapshot. Never point `serve` at a snapshot or copy a live `agora.db` by itself.
+
+`verify` runs the same offline restore checks, including actor safety checks and migrations, on a private temporary copy. It does not install a workspace or change the source. Allow temporary disk space for plaintext, migration journals and, for encrypted snapshots, a ciphertext copy. Temporary files are removed on success or error, not securely erased. Use trusted snapshots and private temporary storage.
+
+Success prints one JSON object with the original schema version and row counts (including all fact revisions), for example `{"ok":true,"schema_version":7,"threads":3,"messages":24,"facts":5,"traces":2}`. Failure exits nonzero without a report. Verification does not authenticate the source, pin a Bucket generation, test the destination filesystem or start the service. Still test a full restore.
 
 **Before switching over**, stop the old service and any external workers. A snapshot is a point in time, not a merge: later actions may already have happened outside Agora. Recovery does not disable the original workspace. On the recovered copy:
 

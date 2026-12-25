@@ -1,4 +1,4 @@
-use super::{destination_parent, private_file, publish, staging};
+use super::{destination_parent, private_file, publish, sealed, staging};
 use crate::{Db, SCHEMAS, apply_schemas};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -129,19 +129,60 @@ pub(super) async fn save(home: &Path, out: &Path) -> Result<()> {
     publish(out, &[(&data, SNAPSHOT), (&manifest, MANIFEST)])
 }
 
-pub(super) async fn restore(snapshot: &Path, out: &Path) -> Result<()> {
-    let stage = staging(&destination_parent(out)?)?;
-    let data = stage.path().join(SNAPSHOT);
+fn extract(snapshot: &Path, identity: Option<&Path>, dir: &Path, quiet: bool) -> Result<()> {
+    if let Some(identity) = identity {
+        return sealed::extract(snapshot, identity, dir, quiet);
+    }
+    ensure!(
+        !snapshot.join(sealed::MARKER).try_exists()?
+            && !snapshot.join(sealed::PAYLOAD).try_exists()?,
+        "Encrypted snapshots require --identity"
+    );
+    let data = dir.join(SNAPSHOT);
     let manifest = Manifest::read(&snapshot.join(MANIFEST))?;
     io::copy(
         &mut File::open(snapshot.join(SNAPSHOT))?,
         &mut private_file(&data)?,
     )?;
-    manifest.verify(&data)?;
-    install(&data, out).await
+    manifest.verify(&data)
+}
+
+pub(super) async fn restore(snapshot: &Path, identity: Option<&Path>, out: &Path) -> Result<()> {
+    let stage = staging(&destination_parent(out)?)?;
+    extract(snapshot, identity, stage.path(), false)?;
+    install(&stage.path().join(SNAPSHOT), out).await
+}
+
+pub(super) async fn verify(snapshot: &Path, identity: Option<&Path>) -> Result<serde_json::Value> {
+    let stage = staging(&std::env::temp_dir())?;
+    // Do not echo malformed manifest fields or database contents in diagnostics.
+    extract(snapshot, identity, stage.path(), true).map_err(|_| {
+        anyhow::anyhow!("Cannot verify snapshot files; check the manifest, payload and age identity")
+    })?;
+    let (mut db, version) = prepare(&stage.path().join(SNAPSHOT))
+        .await
+        .map_err(|_| anyhow::anyhow!("Snapshot database validation or migration failed"))?;
+    let (threads, messages, facts, traces): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM threads), (SELECT count(*) FROM messages),
+                (SELECT count(*) FROM facts), (SELECT count(*) FROM traces)",
+    )
+    .fetch_one(&mut db)
+    .await?;
+    db.close().await?;
+    stage.close()?;
+    Ok(serde_json::json!({
+        "ok": true, "schema_version": version, "threads": threads,
+        "messages": messages, "facts": facts, "traces": traces
+    }))
 }
 
 pub(super) async fn install(data: &Path, out: &Path) -> Result<()> {
+    let (db, _) = prepare(data).await?;
+    db.close().await?;
+    publish(out, &[(data, "agora.db")])
+}
+
+async fn prepare(data: &Path) -> Result<(Db, usize)> {
     let opts = SqliteConnectOptions::new()
         .filename(data)
         .pragma("trusted_schema", "OFF");
@@ -183,6 +224,5 @@ pub(super) async fn install(data: &Path, out: &Path) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    db.close().await?;
-    publish(out, &[(data, "agora.db")])
+    Ok((db, version))
 }

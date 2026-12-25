@@ -22,6 +22,39 @@ async fn workspace(home: &Path) -> Result<(sqlx::SqlitePool, Actor)> {
 }
 
 #[tokio::test]
+async fn verify_migrates_only_a_private_copy_and_reports_original_version() -> Result<()> {
+    let root = tempdir()?;
+    let source = root.path();
+    let data = source.join(snapshot::SNAPSHOT);
+    let options = SqliteConnectOptions::new()
+        .filename(&data)
+        .create_if_missing(true);
+    let mut db = crate::Db::connect_with(&options).await?;
+    crate::apply_schemas(&mut db, 0..1).await?;
+    sqlx::raw_sql(
+        "INSERT INTO threads VALUES ('t','private',1);
+         INSERT INTO messages(id,thread,actor,kind,topic,body,created_at,status)
+            VALUES ('m','t','owner','event','topic','private',1,'published');
+         INSERT INTO facts(id,thread,key,value,revision,actor,created_at)
+            VALUES ('f','t','key','private',1,'owner',1);
+         INSERT INTO traces(id,thread,title,actor,created_at,jsonl)
+            VALUES ('s','t','private','owner',1,'private');",
+    )
+    .execute(&mut db)
+    .await?;
+    db.close().await?;
+    let manifest = snapshot::Manifest::for_file(&data)?;
+    manifest.write(&source.join(snapshot::MANIFEST))?;
+    assert_eq!(
+        snapshot::verify(source, None).await?,
+        json!({"ok":true,"schema_version":1,"threads":1,"messages":1,"facts":1,"traces":1})
+    );
+    manifest.verify(&data)?;
+    assert!(!source.join("agora.db").exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn restore_preserves_committed_cutoff_but_not_access_or_spending() -> Result<()> {
     let root = tempdir()?;
     let home = root.path();
@@ -88,8 +121,8 @@ async fn restore_preserves_committed_cutoff_but_not_access_or_spending() -> Resu
     for secret in [owner_token.as_slice(), key.as_bytes()] {
         assert!(!data.windows(secret.len()).any(|bytes| bytes == secret));
     }
-    snapshot::restore(&archive, &restored).await?;
-    assert!(snapshot::restore(&archive, &restored).await.is_err());
+    snapshot::restore(&archive, None, &restored).await?;
+    assert!(snapshot::restore(&archive, None, &restored).await.is_err());
     assert!(!restored.join("owner.token").exists());
     let copy = crate::open(&restored.join("agora.db")).await?;
     assert!(
@@ -131,7 +164,7 @@ async fn restore_requires_a_credential_free_local_worker() -> Result<()> {
     let valid = home.join("valid");
     snapshot::save(home, &valid).await?;
     let restored = home.join("restored");
-    snapshot::restore(&valid, &restored).await?;
+    snapshot::restore(&valid, None, &restored).await?;
     let copy = crate::open(&restored.join("agora.db")).await?;
     let disabled: bool =
         sqlx::query_scalar("SELECT NOT enabled FROM local_workers WHERE thread='t'")
@@ -144,7 +177,8 @@ async fn restore_requires_a_credential_free_local_worker() -> Result<()> {
     let invalid = home.join("invalid");
     snapshot::save(home, &invalid).await?;
     let rejected = home.join("rejected");
-    assert!(snapshot::restore(&invalid, &rejected).await.is_err());
+    assert!(snapshot::verify(&invalid, None).await.is_err());
+    assert!(snapshot::restore(&invalid, None, &rejected).await.is_err());
     assert!(!rejected.exists());
     Ok(())
 }
@@ -161,7 +195,7 @@ async fn restore_rejects_missing_marker_corruption_and_rehashed_schema_changes()
     let data = archive.join("snapshot.sqlite");
     let original = fs::read(&marker)?;
     fs::remove_file(&marker)?;
-    assert!(snapshot::restore(&archive, &restored).await.is_err());
+    assert!(snapshot::restore(&archive, None, &restored).await.is_err());
     assert!(!restored.exists());
     fs::write(&marker, original)?;
     let options = SqliteConnectOptions::new()
@@ -172,11 +206,13 @@ async fn restore_rejects_missing_marker_corruption_and_rehashed_schema_changes()
         .execute(&mut changed)
         .await?;
     changed.close().await?;
-    assert!(snapshot::restore(&archive, &restored).await.is_err());
+    assert!(snapshot::verify(&archive, None).await.is_err());
+    assert!(snapshot::restore(&archive, None, &restored).await.is_err());
     assert!(!restored.exists());
     fs::remove_file(&marker)?;
     snapshot::Manifest::for_file(&data)?.write(&marker)?;
-    let err = snapshot::restore(&archive, &restored).await.unwrap_err();
+    assert!(snapshot::verify(&archive, None).await.is_err());
+    let err = snapshot::restore(&archive, None, &restored).await.unwrap_err();
     assert!(err.to_string().contains("schema"));
     assert!(!restored.exists());
     Ok(())
@@ -238,7 +274,16 @@ async fn age_roundtrip() -> Result<()> {
     let restored = home.join("restored");
     let payload = store.join("snapshot.age");
     let generation = snapshot::Manifest::for_file(&payload)?.sha256;
-    sealed::restore(&store, &identity, &restored).await?;
+    let wrong = home.join("wrong");
+    let generated = Command::new("age-keygen").arg("-o").arg(&wrong).output()?;
+    assert!(generated.status.success());
+    assert!(snapshot::verify(&store, Some(&wrong)).await.is_err());
+    assert!(snapshot::verify(&store, None).await.is_err());
+    assert_eq!(
+        snapshot::verify(&store, Some(&identity)).await?,
+        json!({"ok":true,"schema_version":crate::SCHEMAS.len(),"threads":1,"messages":0,"facts":0,"traces":0})
+    );
+    snapshot::restore(&store, Some(&identity), &restored).await?;
     assert!(!store.join("snapshot.sqlite").exists());
     assert!(!store.join("manifest.json").exists());
     let rejected = home.join("rejected");
@@ -257,7 +302,12 @@ async fn age_roundtrip() -> Result<()> {
         }
     }
     fs::write(&payload, "interrupted")?;
-    assert!(sealed::restore(&store, &identity, &rejected).await.is_err());
+    assert!(snapshot::verify(&store, Some(&identity)).await.is_err());
+    assert!(
+        snapshot::restore(&store, Some(&identity), &rejected)
+            .await
+            .is_err()
+    );
     assert!(!rejected.exists());
     let pool = crate::open(&restored.join("agora.db")).await?;
     let title: String = sqlx::query_scalar("SELECT title FROM threads")

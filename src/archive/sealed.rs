@@ -47,8 +47,11 @@ fn encrypt(input: &Path, output: &Path, recipients: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn decrypt(input: &Path, output: &Path, identity: &Path) -> Result<()> {
+fn decrypt(input: &Path, output: &Path, identity: &Path, quiet: bool) -> Result<()> {
     let mut command = Command::new("age");
+    if quiet {
+        command.stderr(std::process::Stdio::null());
+    }
     command
         .args(["--decrypt", "--identity"])
         .arg(identity.canonicalize()?);
@@ -85,8 +88,18 @@ pub(super) async fn unseal(
     identity: &Path,
     out: &Path,
 ) -> Result<()> {
+    decrypt_snapshot(dir, generation, identity, false)?;
+    snapshot::install(&dir.join(SNAPSHOT), out).await
+}
+
+fn decrypt_snapshot(
+    dir: &Path,
+    generation: Option<&str>,
+    identity: &Path,
+    quiet: bool,
+) -> Result<()> {
     let json = dir.join(MANIFEST);
-    decrypt(&dir.join(MARKER), &json, identity)?;
+    decrypt(&dir.join(MARKER), &json, identity, quiet)?;
     let manifest = Manifest::read(&json)?;
     if let Some(generation) = generation {
         ensure!(
@@ -96,16 +109,13 @@ pub(super) async fn unseal(
     }
     let payload = dir.join(PAYLOAD);
     manifest.verify(&payload)?;
-    let data = dir.join(SNAPSHOT);
-    decrypt(&payload, &data, identity)?;
-    snapshot::install(&data, out).await
+    decrypt(&payload, &dir.join(SNAPSHOT), identity, quiet)
 }
 
-pub(super) async fn restore(source: &Path, identity: &Path, out: &Path) -> Result<()> {
-    let stage = staging(&destination_parent(out)?)?;
-    fs::copy(source.join(MARKER), stage.path().join(MARKER))
+pub(super) fn extract(source: &Path, identity: &Path, dir: &Path, quiet: bool) -> Result<()> {
+    fs::copy(source.join(MARKER), dir.join(MARKER))
         .context("Cannot read manifest.age; omit --identity for a plaintext snapshot")?;
-    fs::copy(source.join(PAYLOAD), stage.path().join(PAYLOAD))
+    fs::copy(source.join(PAYLOAD), dir.join(PAYLOAD))
         .context("Cannot read snapshot.age; incomplete encrypted snapshot")?;
-    unseal(stage.path(), None, identity, out).await
+    decrypt_snapshot(dir, None, identity, quiet)
 }

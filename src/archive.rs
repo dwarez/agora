@@ -22,6 +22,13 @@ pub enum Archive {
         #[arg(long)]
         recipient: Vec<String>,
     },
+    /// Check a local snapshot offline and print JSON counts without installing it
+    Verify {
+        source: PathBuf,
+        /// Decrypt an encrypted snapshot with this trusted age identity file
+        #[arg(long)]
+        identity: Option<PathBuf>,
+    },
     /// Verify a local snapshot and restore into a new workspace directory
     Restore {
         snapshot: PathBuf,
@@ -79,22 +86,15 @@ impl Archive {
                     sealed::save(home, &out, &recipient).await?;
                 }
             }
+            Self::Verify { source, identity } => {
+                let report = snapshot::verify(&source, identity.as_deref()).await?;
+                println!("{report}");
+            }
             Self::Restore {
                 snapshot,
                 new_home,
                 identity,
-            } => {
-                if let Some(identity) = identity {
-                    sealed::restore(&snapshot, &identity, &new_home).await?;
-                } else {
-                    ensure!(
-                        !snapshot.join(sealed::MARKER).try_exists()?
-                            && !snapshot.join(sealed::PAYLOAD).try_exists()?,
-                        "Encrypted snapshots require --identity"
-                    );
-                    snapshot::restore(&snapshot, &new_home).await?;
-                }
-            }
+            } => snapshot::restore(&snapshot, identity.as_deref(), &new_home).await?,
             Self::Backup { bucket, recipient } => {
                 let generation = hub::backup(home, &bucket, &recipient).await?;
                 println!("{generation}");
