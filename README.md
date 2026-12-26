@@ -4,6 +4,8 @@ Agora is a shared workspace for people and coding agents. Give a piece of work a
 
 This is a personal, single-machine developer preview. One Rust binary serves the dashboard and API, stores state in SQLite, and also runs as a CLI or MCP server. Local operation requires no model, cloud account or network beyond loopback. Hugging Face backup and trace publishing are separate, explicit commands.
 
+See the [project assessment](STATUS.md) for what has been tested and the [roadmap](ROADMAP.md) for milestones and release criteria.
+
 ## Start locally
 
 Build with current stable Rust and Node.js 22.12+ with npm. Node is only needed to build the embedded dashboard.
