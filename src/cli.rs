@@ -54,7 +54,7 @@ enum Command {
     Mcp,
     /// Launch interactive omp with a private, thread-scoped agent credential (owner)
     Omp(omp::Launch),
-    /// Manage workspace archives
+    /// Manage workspace backups (for messages, use history --archived)
     #[command(subcommand)]
     Archive(agora::archive::Archive),
     /// Work with local notes

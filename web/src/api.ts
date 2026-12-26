@@ -1,3 +1,5 @@
+export const serviceUrl = `http://127.0.0.1:${location.port || '80'}`;
+
 export type Actor = { id: string; name: string };
 export type Thread = { id: string; title: string; created_at: number };
 export type Agent = Actor & {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
-import { ApiError, Client, type Snapshot } from './api';
+import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
 import { Agents } from './Agents';
@@ -41,6 +41,7 @@ function App() {
   const [error, setError] = useState('');
   function disconnect(message = '') {
     sessionStorage.removeItem(sessionKey);
+    history.replaceState(null, '');
     setError(message);
     setToken(null);
   }
@@ -53,7 +54,7 @@ function App() {
       setSecret('');
     })}>
       <h1>Connect to your workspace</h1>
-      <p>Run <code>agora open</code> on this machine, or enter the owner token from your Agora data directory.</p>
+      <p>Run <code>agora --url {serviceUrl} open</code> with the same workspace directory as the server, or enter its owner token.</p>
       {error && <div role="alert" className="notice error">{error}</div>}
       <label>Owner token
         <input required autoComplete="off" type="password" value={secret} onChange={event => setSecret(event.target.value)} />
@@ -90,9 +91,12 @@ function NewThread({ api, select }: { api: Client; select: (id: string) => void 
 function Dashboard({ token, disconnect }: SessionProps) {
   const api = useMemo(() => new Client(token), [token]);
   const client = useQueryClient();
-  const [selected, setSelected] = useState<string>();
-  const [page, setPage] = useState<Page>('Messages');
-  const [message, showMessage] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(() => history.state?.thread);
+  const [page, setPage] = useState<Page>(() => history.state?.page ?? 'Messages');
+  const [message, showMessage] = useState<string | undefined>(() => history.state?.message);
+  useEffect(() => {
+    if (selected) history.replaceState({ thread: selected, page, message }, '');
+  }, [selected, page, message]);
   const [creating, setCreating] = useState(false);
   const snapshot = useQuery({
     queryKey: ['snapshot', selected],
@@ -165,7 +169,7 @@ const tabs = [
   ['Messages', MessagesSquare], ['Inbox', Inbox], ['Queue', ListChecks], ['Agents', Users], ['Knowledge', BookOpen],
   ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet], ['Catch up', CheckCheck],
 ] as const;
-type Page = (typeof tabs)[number][0];
+type Page = (typeof tabs)[number][0] | 'Archived';
 
 function ThreadView({ api, data, thread, page, setPage, select, message, showMessage }: {
   api: Client; data: Snapshot; thread: string; page: Page;
@@ -182,6 +186,7 @@ function ThreadView({ api, data, thread, page, setPage, select, message, showMes
   }, [client, thread, data.seq]);
   const names = useMemo(() => new Map([data.me, ...data.agents].map(actor => [actor.id, actor.name])), [data.me, data.agents]);
   const messages = inbox.data?.messages ?? [];
+  const activeTab = page === 'Archived' ? 'Inbox' : page;
   const badges: Partial<Record<Page, number>> = {
     Inbox: (data.threads.find(item => item.id === thread)?.pending ?? 0)
       - data.charges.filter(charge => charge.status === 'uncertain').length,
@@ -190,15 +195,15 @@ function ThreadView({ api, data, thread, page, setPage, select, message, showMes
   };
   return <Workspace.Provider value={{ ...data, api, thread, inbox: messages, showMessage, name: id => names.get(id) ?? id }}>
     <nav aria-label="Thread sections">
-      {tabs.map(([label, Icon]) => <button key={label} aria-current={page === label ? 'page' : undefined}
+      {tabs.map(([label, Icon]) => <button key={label} aria-current={activeTab === label ? 'page' : undefined}
         onClick={() => setPage(label)}>
         <Icon />{label}{!!badges[label] && <span className="badge">{badges[label]}</span>}
       </button>)}
     </nav>
     <WorkspaceGuard manage={() => setPage('Budget')} />
     <Failure error={inbox.error} retry={() => inbox.refetch()} />
-    {page === 'Messages' && <Messages open={setPage} />}
-    {page === 'Inbox' && <Messages isInbox loading={inbox.isPending} more={inbox.data?.more} unavailable={inbox.isError} open={setPage} />}
+    {(page === 'Messages' || page === 'Inbox' || page === 'Archived') &&
+      <Messages view={page} loading={inbox.isPending} more={inbox.data?.more} unavailable={inbox.isError} open={setPage} />}
     {page === 'Queue' && <Queue open={setPage} />}
     {page === 'Agents' && <Agents openBudget={() => setPage('Budget')} />}
     {page === 'Knowledge' && <Knowledge />}

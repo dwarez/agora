@@ -110,9 +110,9 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         .fallback(get(asset))
         .layer(axum::middleware::map_response(headers))
         .with_state(state.clone());
+    let address = listener.local_addr()?;
     eprintln!(
-        "Agora listening on http://{}\nRun `agora open` to open the dashboard.",
-        listener.local_addr()?
+        "Agora listening on http://{address}\nRun `agora --url http://{address} open` with the same --home or AGORA_HOME to open the dashboard."
     );
     let result = axum::serve(listener, app).await;
     sweep.abort();

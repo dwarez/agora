@@ -206,13 +206,15 @@ function History({ archived = false }: { archived?: boolean }) {
 
 type InboxProps = { loading: boolean; unavailable: boolean; more?: boolean };
 
-function OwnerInbox(props: InboxProps) {
-  const [archived, setArchived] = useState(false);
+function OwnerInbox({ archived, open, ...props }: InboxProps & {
+  archived: boolean;
+  open: (page: 'Inbox' | 'Archived') => void;
+}) {
   return <>
     <Header title="Inbox">
       <div className="segments" role="group" aria-label="Inbox view">
-        <button aria-pressed={!archived} onClick={() => setArchived(false)}>Pending</button>
-        <button aria-pressed={archived} onClick={() => setArchived(true)}>Archived</button>
+        <button aria-pressed={!archived} onClick={() => open('Inbox')}>Pending</button>
+        <button aria-pressed={archived} onClick={() => open('Archived')}>Archived</button>
       </div>
     </Header>
     {archived ? <History archived /> : <Pending {...props} />}
@@ -246,20 +248,18 @@ function Pending({ loading, unavailable, more }: InboxProps) {
   </>;
 }
 
-export function Messages({ isInbox = false, loading = false, unavailable = false, more, open }: {
-  isInbox?: boolean;
-  more?: boolean;
-  loading?: boolean;
-  unavailable?: boolean;
-  open: (page: 'Inbox' | 'Agents' | 'Budget') => void;
+export function Messages({ view, open, ...props }: InboxProps & {
+  view: 'Messages' | 'Inbox' | 'Archived';
+  open: (page: 'Inbox' | 'Archived' | 'Agents' | 'Budget') => void;
 }) {
   const { uncertain } = useSpace();
+  const isInbox = view !== 'Messages';
   return <div className="split">
     <div className="stack">
       {!isInbox && uncertain.length > 0 && <button className="notice warning" onClick={() => open('Inbox')}>
         <ShieldAlert />Review uncertain requests ({uncertain.length})<ArrowRight />
       </button>}
-      {isInbox ? <OwnerInbox loading={loading} unavailable={unavailable} more={more} /> : <History />}
+      {isInbox ? <OwnerInbox archived={view === 'Archived'} open={open} {...props} /> : <History />}
     </div>
     <aside className="stack">
       <Roster open={() => open('Agents')} />

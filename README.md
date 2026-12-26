@@ -45,7 +45,7 @@ If a claimant disappears, review **Uncertain requests** in the inbox. Confirm th
 
 ## Come back after a swarm has worked
 
-**Inbox > Pending** shows messages waiting for you. **Acknowledge** moves a delivery to **Inbox > Archived**, including messages you acknowledged before this view was added. Search by topic or text and reopen the conversation without changing your pending count. For messages you sent, use **Messages**.
+**Inbox > Pending** shows messages waiting for you. **Acknowledge** moves a delivery to **Inbox > Archived**, including messages you acknowledged before this view was added. Search by topic or text and reopen the conversation without changing your pending count. Refreshing the tab keeps your thread, section and open conversation. For messages you sent, use **Messages**.
 
 Open **Catch up** for a summary across all threads. Start with uncertain requests and charges, then check your inbox, updated facts and waiting work. **Mark reviewed** saves only that thread's position in the journal. Nothing gets acknowledged, requeued or paid. The summary stays still while you read. If more work arrives, **Refresh** to review it separately.
 

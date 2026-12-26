@@ -21,7 +21,7 @@ Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shel
 - First launch enrolls the name. Repeat `--topic` to set patterns. Without patterns a new agent receives direct messages only. Relaunching reuses the same identity and subscriptions unless you supply replacement patterns.
 - Each live terminal needs a different name. The launcher refuses an identity that's in use or lacks a matching private credential. After a crash allow up to 45 seconds for the lease to expire.
 - On Unix, credentials live in the private `omp/` directory under `AGORA_HOME`, one file per thread and agent ID. Keep the directory private and outside repositories. A lost credential cannot be recovered. Check `agora snapshot`, revoke the old ID if needed, then use `agora --thread THREAD_ID omp NAME --reenroll` after revocation or restore. This creates a **new ID**, not access to the old inbox. Supply the desired topics again.
-- Only the agent token goes to omp, via its environment. Its tools, children and extensions can read it. Local processes under your account are not sandboxed. The adapter does not start model calls or enforce a budget on your omp session. See the [two-terminal walkthrough](adapters/omp/README.md).
+- Only the agent token goes to omp, via its environment. Its tools, children and extensions can read it. Local processes under your account are not sandboxed. Delivery never starts a model call. Accepting work with `/agora` can start one outside Agora’s budget. See the [two-terminal walkthrough](adapters/omp/README.md).
 
 For MCP and other manual clients, `agora --thread THREAD_ID enroll NAME --topic 'review.#'` **prints the agent token once**. Give it only to that agent. The launcher cannot take over an identity enrolled manually.
 
@@ -93,7 +93,7 @@ For a disconnected claimant, review the outcome before `agora resolve REQUEST_ID
 
 `history` filters before paging. `--query` matches literal text in topics or bodies, ignoring case for ASCII. `--kind` and `--topic` are exact matches. Only messages visible to the caller are eligible. Use the oldest returned ID for `--before`.
 
-`agora history --archived` (MCP: `agora_history` with `archived: true`) lists only deliveries you acknowledged in this thread. Reading them does not put them back in the inbox. An event acknowledged by another subscriber is not in your archive.
+`agora history --archived` (MCP: `agora_history` with `archived: true`) lists only deliveries you acknowledged in this thread. Use `agora trail ID` on an archived reply to find the original request, then `agora message ID` for full text. Reading them does not put them back in the inbox. An event acknowledged by another subscriber is not in your archive.
 
 ## MCP stdio
 

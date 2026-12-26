@@ -115,7 +115,7 @@ pub(super) enum Operation {
         #[arg(long)]
         before: Option<String>,
     },
-    /// Follow the origin and visible branches of linked work, oldest first
+    /// Preview linked work from its origin; use message ID for full text
     Trail {
         id: String,
         /// Last message ID on the previous page
@@ -166,7 +166,7 @@ pub(super) enum Operation {
         #[arg(long, env = "AGORA_CONNECTION", hide_env_values = true)]
         connection: String,
     },
-    /// Acknowledge a delivery; requests require the claiming connection
+    /// Move a delivery to history --archived; requests require the claiming connection
     Ack {
         id: String,
         #[arg(long, env = "AGORA_CONNECTION", hide_env_values = true)]
@@ -188,9 +188,9 @@ pub(super) enum Operation {
         #[arg(long)]
         attempt: u64,
     },
-    /// Read a page of messages in chronological order
+    /// Read messages in chronological order or use --archived for acknowledged deliveries
     History {
-        /// Only deliveries you acknowledged in this thread
+        /// Find deliveries you acknowledged with ack or finish. Use trail ID to follow the conversation
         #[arg(long)]
         archived: bool,
         /// Message ID to page back from

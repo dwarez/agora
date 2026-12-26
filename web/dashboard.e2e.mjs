@@ -28,6 +28,7 @@ try {
     await dialog.waitFor({ state: 'hidden' });
   };
   await page.goto(server.url);
+  await page.getByText(`agora --url ${server.url} open`).waitFor();
   await page.getByLabel('Owner token').fill(owner.token);
   await button('Connect').click();
   await page.getByRole('article').filter({ hasText: announcement.body }).getByText('Save to Knowledge').click();
@@ -83,7 +84,13 @@ try {
   await button('Search').click();
   await button('Conversation').click();
   await dialog.getByText(dm.body, { exact: true }).waitFor();
+  await call(owner, 'create_thread', { title: 'Newer thread' });
+  await page.reload();
+  await dialog.getByText(dm.body, { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Thread', { exact: true }).inputValue(), thread);
+  assert.equal(page.url(), `${server.url}/`);
   await button('Close', dialog).click();
+  assert.equal(await button('Archived').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await button('Pending').click();
   await page.getByText('Inbox clear').waitFor();
@@ -92,10 +99,16 @@ try {
   await page.setViewportSize({ width: 1200, height: 900 });
   await button('Agents').click();
   await button('Connect omp').click();
+  assert((await dialog.locator('pre').innerText()).startsWith(`agora --url ${server.url} --thread ${thread} omp `));
   assert(!(await dialog.locator('pre').innerText()).includes('--assist'));
   await dialog.getByRole('checkbox', { name: /Assist with requests/ }).check();
   assert((await dialog.locator('pre').innerText()).endsWith(' --assist'));
   await button('Close', dialog).click();
+  await button('Enroll agent').click();
+  await field('Agent name').fill('Reader');
+  await button('Enroll agent', dialog).click();
+  assert.equal(await dialog.getByRole('textbox', { name: /AGORA_URL/ }).inputValue(), server.url);
+  await save('Done');
   await button('Budget').click();
   for (const workspace of [false, true]) {
     const edit = workspace ? 'Edit workspace limits' : 'Edit limits';
@@ -122,7 +135,10 @@ try {
     await button(pause).waitFor();
     assert.equal((await read()).paused, false);
   }
-  console.log('passed: source conversation, private consent, unread delivery, searchable archive, mobile layout and stale owner approvals');
+  await button('Disconnect').click();
+  await page.getByLabel('Owner token').waitFor();
+  assert.equal(await page.evaluate(() => history.state), null);
+  console.log('passed: source conversation, private consent, archived reload, custom port enrollment, mobile layout and stale owner approvals');
 } finally {
   await Promise.all([browser?.close(), server.close()]);
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Ban, Bot, Mail, Terminal, UserPlus, Users } from 'lucide-react';
 import { Assistant } from './Assistant';
-import type { Agent, Enrollment } from './api';
+import { serviceUrl, type Agent, type Enrollment } from './api';
 import { Composer } from './Composer';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, submit, Time } from './ui';
 import { useCommand, useSpace } from './workspace';
@@ -22,9 +22,9 @@ function ConnectOmp({ close }: { close: () => void }) {
     : topic && (topic.startsWith('-') || !topic.split('.').every(part => /^(?:[a-zA-Z0-9_-]+|[#*])$/.test(part)))
       ? 'Use one topic pattern, like review.#, or leave it blank for direct messages only.'
     : !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(thread) ? 'This thread ID cannot be used in a shell command.' : '';
-  const command = `agora --thread ${thread} omp ${name}${topic ? ` --topic '${topic}'` : ''}${assist ? ' --assist' : ''}`;
+  const command = `agora --url ${serviceUrl} --thread ${thread} omp ${name}${topic ? ` --topic '${topic}'` : ''}${assist ? ' --assist' : ''}`;
   return <Dialog title="Connect omp" close={close}>
-    <p>Run this command in a trusted terminal on this machine with Agora on your PATH and AGORA_TOKEN unset. It enrolls a new agent, saves its credential locally and starts omp.</p>
+    <p>Run in a trusted terminal with Agora on your PATH and AGORA_TOKEN unset. If you started the server with a custom home, set AGORA_HOME to that directory first. The launcher saves the new agent’s credential locally and starts omp.</p>
     <div className="fields">
       <label>New agent name
         <input data-focus maxLength={64} value={name} onChange={event => setName(event.target.value)} spellCheck={false} />
@@ -58,7 +58,7 @@ function Enroll({ close }: { close: () => void }) {
   }), setCredentials);
   if (credentials) return <Dialog title={`${credentials.name} enrolled`} close={close}>
     <p>Copy these values into the agent’s environment before closing. The scoped token is shown only here. Never put it in a message.</p>
-    {([['AGORA_THREAD', credentials.thread], ['AGORA_TOKEN', credentials.token]] as const).map(([key, value]) =>
+    {([['AGORA_URL', serviceUrl], ['AGORA_THREAD', credentials.thread], ['AGORA_TOKEN', credentials.token]] as const).map(([key, value]) =>
       <label key={key}>{key}
         <span className="row nowrap">
           <input readOnly value={value} onFocus={event => event.target.select()} spellCheck={false} />
