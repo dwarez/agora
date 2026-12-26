@@ -16,8 +16,19 @@ async fn old_review_cannot_complete_a_second_lost_claim() -> Result<()> {
     let first = json!({"id":id,"attempt":1,"action":"requeue"});
     for i in 1..=2 {
         let conn = w.join(&a).await;
+        if i == 2 {
+            assert!(
+                w.call(&a, "claim", json!({"id":id,"connection":conn,"attempt":0}))
+                    .await
+                    .is_err()
+            );
+        }
         let current = w
-            .call(&a, "claim", json!({"id":id,"connection":conn}))
+            .call(
+                &a,
+                "claim",
+                json!({"id":id,"connection":conn,"attempt":i-1}),
+            )
             .await?;
         assert_eq!(current["attempt"], i);
         assert!(

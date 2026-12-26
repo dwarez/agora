@@ -15,6 +15,8 @@ Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a
 
 Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shell with `AGORA_TOKEN` unset. The launcher uses `omp` on PATH. Pass extra omp arguments after `--`. No global installation of the extension or token copying is needed.
 
+`agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist` enables [assisted dispatch](adapters/omp/README.md#accept-one-request-with-agora) for this launch only. Use `/agora` in omp to accept one request and again to review the result. `/agora stop` disconnects without acknowledging unfinished claims. Accepting a request can incur model and tool costs.
+
 - The binary includes the adapter and works outside the build checkout. It writes extension code, never tokens, to a temporary directory for the lifetime of the terminal.
 - First launch enrolls the name. Repeat `--topic` to set patterns. Without patterns a new agent receives direct messages only. Relaunching reuses the same identity and subscriptions unless you supply replacement patterns.
 - Each live terminal needs a different name. The launcher refuses an identity that's in use or lacks a matching private credential. After a crash allow up to 45 seconds for the lease to expire.

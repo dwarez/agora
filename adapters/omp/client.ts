@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Assistance } from "./assist";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { briefing, eligible, leaseStatus, notifications, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
 
@@ -8,7 +9,7 @@ interface Responses {
   register: { connection: string };
   heartbeat: { ok: true };
   disconnect: { ok: true };
-  snapshot: { me: { id: string; name: string }; agents: unknown[]; worker: {enabled: boolean; pending: number; completed: number} };
+  snapshot: { me: { id: string; name: string }; agents: { id: string; name: string }[]; threads: { id: string; title: string }[]; worker: {enabled: boolean; pending: number; completed: number} };
   message: { message: Message; replies: Message[]; more: boolean };
   trail: {
     root: string;
@@ -55,7 +56,7 @@ export class Agora {
   private readonly schemas: { [K in keyof Responses]: { parse(input: unknown): Responses[K] } };
 
   constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
-              private readonly bound: string, z: ExtensionAPI["zod"]) {
+              private readonly bound: string, z: ExtensionAPI["zod"], readonly assist?: Assistance) {
     const id = z.string().min(1);
     const message = z.object({
       id, actor: id, topic: id, body: z.string(), status: id, reply_to: id.nullable(),
@@ -77,7 +78,7 @@ export class Agora {
     });
     this.schemas = {
       register: z.object({ connection: id }), heartbeat: ok, disconnect: ok,
-      snapshot: z.object({ me, agents: z.array(agent), worker }),
+      snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
       history: z.object({ messages: z.array(message) }),
       queue: z.object({ requests: z.array(request), counts: z.record(state, z.number()), more: z.boolean() }),
@@ -149,17 +150,18 @@ export class Agora {
       }
       const { messages, more } = await this.request("inbox", { connection: this.connection }, 1_000);
       if (!this.owns(this.ctx)) return this.close();
-      const idle = this.ctx.isIdle() && !this.ctx.hasPendingMessages();
+      const idle = this.assist ? this.assist.available(this.ctx) : this.ctx.isIdle() && !this.ctx.hasPendingMessages();
       const { seen, arrivals } = notifications(this.seen, messages, idle);
       this.seen = seen;
       this.delay = 0;
-      ui.setStatus("agora", `Agora: ${messages.length}${more ? "+" : ""} pending`);
-      if (arrivals) ui.notify(`Agora: ${arrivals} new. Ask to check agora_inbox when ready.`, "info");
+      const offer = idle && this.assist?.notice(messages);
+      ui.setStatus("agora", `Agora: ${messages.length}${more ? "+" : ""} pending${offer ? ` | ${offer}` : ""}`);
+      if (arrivals) ui.notify(`Agora: ${arrivals} new. ${offer ? "Run /agora to review requests." : "Ask to check agora_inbox when ready."}`, "info");
     } catch (error) {
       if (!this.owns(this.ctx)) return this.close();
       this.renewed = 0;
       if (error instanceof Rejected && error.status < 500) {
-        if (error.status !== 409 || !this.connection) {
+        if (error.status !== 409 || !this.connection || this.assist) {
           await this.close();
           ui.notify(`Agora disabled: ${error.message}`, "warning");
           return;
@@ -177,6 +179,7 @@ export class Agora {
   async close() {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort();
+    this.assist?.reset();
     this.cancelTimer?.();
     this.ctx.ui.setStatus("agora", undefined);
     if (this.connection) {
@@ -196,14 +199,14 @@ export class Agora {
         this.request("context", { connection }, 500), this.request("inbox", { connection }, 500),
       ]);
       if (!this.live(ctx) || connection !== this.connection) return;
-      return { message: briefing(this.config.thread, facts, inbox) };
+      return { message: briefing(this.config.thread, facts, inbox, !!this.assist) };
     } catch {
       // Preparing a normal prompt never requires Agora.
       return;
     }
   }
 
-  tool(ctx: ExtensionContext, call: string, signal?: AbortSignal) {
+  tool(ctx: ExtensionContext, call: string, signal?: AbortSignal, operator = false) {
     const connection = this.connection;
     const check = () => {
       if (!connection || connection !== this.connection || !this.live(ctx)) {
@@ -211,6 +214,7 @@ export class Agora {
       }
     };
     return {
+      check,
       read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue">(op: K, args: object = {}) => {
         check();
         const result = await this.request(op, { ...args, connection }, 4_000, signal);
@@ -219,6 +223,7 @@ export class Agora {
       },
       write: async <K extends "claim" | "finish" | "ack" | "send" | "subscribe" | "remember">(op: K, args: object) => {
         check();
+        if (!operator) this.assist?.guard(op, args);
         const nonce = createHash("sha256").update(JSON.stringify([this.bound, call])).digest("hex");
         if (op !== "claim") {
           await this.request("heartbeat", { connection }, 1_000, signal);

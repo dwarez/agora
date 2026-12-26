@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
+import { Assistance } from "./assist";
 import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, reply, type Message } from "./model";
 
 const direct: Message = {
   id: "msg", actor: "owner", kind: "direct", topic: "review.api", status: "open", reply_to: null,
-  body: "Review the interface",
+  body: "Review the interface", attempt: 0,
 };
 const request: Message = { ...direct, kind: "request", actor: "builder", id: "task" };
 
@@ -43,6 +44,33 @@ test("busy polls defer notices, coalesce arrivals, and discard already resolved 
   expect(notifications(idle.seen, [direct], true).arrivals).toBe(0);
   const removed = notifications(idle.seen, [], false);
   expect(notifications(removed.seen, [direct, request], true).arrivals).toBe(2);
+});
+
+test("interactive offers ignore events, direct mail and other outstanding claims", () => {
+  const assistance = new Assistance();
+  expect(assistance.notice([direct, { ...request, kind: "event" }, { ...request, status: "claimed" }])).toBeUndefined();
+  expect(assistance.notice([direct, request])).toContain(request.topic);
+  expect(assistance.notice([direct, request])).toContain("/agora");
+});
+
+test("assisted replies cannot finish, acknowledge or privately answer an accepted claim before review", () => {
+  const assistance = new Assistance();
+  const claim = { ...request, status: "claimed", attempt: 1 };
+  expect(() => assistance.guard("claim", { id: request.id })).toThrow();
+  expect(() => assistance.propose(request.id, "unclaimed")).toThrow();
+  expect(() => assistance.accept(request, { ...claim, attempt: 2 }, "Review")).toThrow();
+  expect(() => assistance.accept(request, { ...claim, id: "another" }, "Review")).toThrow();
+  assistance.accept(request, claim, "Review");
+  expect(() => assistance.guard("ack", { id: request.id })).toThrow();
+  expect(() => assistance.guard("send", reply([claim], request.id, "unreviewed"))).toThrow();
+  expect(() => assistance.guard("finish", { id: request.id, body: "unreviewed" })).toThrow();
+  expect(() => assistance.propose(direct.id, "wrong task")).toThrow();
+  expect(assistance.propose(request.id, "ready")).toEqual({ id: request.id, status: "awaiting_review", sent: false });
+  expect(assistance.notice([claim])).toContain("Review reply");
+  assistance.reset();
+  expect(assistance.notice([claim])).toBeUndefined();
+  expect(() => assistance.propose(request.id, "late")).toThrow();
+  expect(() => assistance.accept(request, claim, "Review")).toThrow();
 });
 
 test("previews expose a usable cursor for either a local or a server page boundary", () => {

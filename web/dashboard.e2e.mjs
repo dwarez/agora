@@ -90,6 +90,12 @@ try {
   assert.deepEqual((await scoped('inbox')).messages, []);
 
   await page.setViewportSize({ width: 1200, height: 900 });
+  await button('Agents').click();
+  await button('Connect omp').click();
+  assert(!(await dialog.locator('pre').innerText()).includes('--assist'));
+  await dialog.getByRole('checkbox', { name: /Assist with requests/ }).check();
+  assert((await dialog.locator('pre').innerText()).endsWith(' --assist'));
+  await button('Close', dialog).click();
   await button('Budget').click();
   for (const workspace of [false, true]) {
     const edit = workspace ? 'Edit workspace limits' : 'Edit limits';

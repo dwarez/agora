@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Agora } from "./client";
+import { Assistance } from "./assist";
 import { configuration, eligible, inboxPage, queueStates, reply } from "./model";
 
 function output(value: unknown) {
@@ -92,7 +93,7 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
     },
   });
 
-  pi.registerTool({
+  if (!client.assist) pi.registerTool({
     name: "agora_claim", label: "Claim Agora request", approval: "write",
     description: "Claim an open request by message id. Start work only after a successful claim. A lost lease requires owner review.",
     parameters: z.object({ id }),
@@ -103,10 +104,20 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
 
   pi.registerTool({
     name: "agora_finish", label: "Finish Agora request", approval: "write",
-    description: "Atomically send a private reply and acknowledge your completed request. Requires your live claim. Do not separately reply or acknowledge.",
+    description: client.assist
+      ? "Draft a private result for the accepted request. The operator must review it with /agora before it is sent. Do not separately reply or acknowledge."
+      : "Atomically send a private reply and acknowledge your completed request. Requires your live claim. Do not separately reply or acknowledge.",
     parameters: z.object({ id, body }),
     async execute(call, args, signal, _update, ctx) {
-      return output(await client.tool(ctx, call, signal).write("finish", args));
+      const tool = client.tool(ctx, call, signal);
+      if (client.assist) {
+        tool.check();
+        signal?.throwIfAborted();
+        const draft = client.assist.propose(args.id, args.body);
+        ctx.ui.notify("Agora: reply drafted. Type /agora to review and send.", "info");
+        return output(draft);
+      }
+      return output(await tool.write("finish", args));
     },
   });
 
@@ -165,6 +176,17 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
 export default function agora(pi: ExtensionAPI) {
   if (!process.env.AGORA_THREAD && !process.env.AGORA_TOKEN) return;
   let client: Agora | undefined;
+  const assist = process.env.AGORA_ASSIST === "1" ? new Assistance() : undefined;
+  if (assist) {
+    pi.on("agent_view_changed", event => { assist.focused = event.agentId === undefined; });
+    pi.registerCommand("agora", {
+      description: "Review and accept a pending request, send a reviewed result, or disconnect with /agora stop",
+      async handler(args, ctx) {
+        if (!client) return ctx.ui.notify("Agora is not connected in this session.", "warning");
+        await assist.command(pi, client, args.trim(), ctx);
+      },
+    });
+  }
   pi.on("session_start", async (_event, ctx) => {
     if (client || !ctx.hasUI) return;
     const session = ctx.sessionManager.getSessionId();
@@ -172,7 +194,7 @@ export default function agora(pi: ExtensionAPI) {
     try {
       const config = configuration(process.env);
       if (!config) return;
-      client = new Agora(config, ctx, session, pi.zod);
+      client = new Agora(config, ctx, session, pi.zod, assist);
     } catch (error) {
       ctx.ui.notify(`Agora disabled: ${error instanceof Error ? error.message : "invalid settings"}`, "warning");
       return;

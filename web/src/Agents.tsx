@@ -15,13 +15,14 @@ function ConnectOmp({ close }: { close: () => void }) {
     return candidate;
   });
   const [topic, setTopic] = useState('review.#');
+  const [assist, setAssist] = useState(false);
   const error = !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(name)
     ? 'Start with a letter. Use letters, numbers, underscores or hyphens.'
     : /^(owner|you)$/i.test(name) || taken.has(name.toLowerCase()) ? 'Choose an unused agent name.'
     : topic && (topic.startsWith('-') || !topic.split('.').every(part => /^(?:[a-zA-Z0-9_-]+|[#*])$/.test(part)))
       ? 'Use one topic pattern, like review.#, or leave it blank for direct messages only.'
     : !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(thread) ? 'This thread ID cannot be used in a shell command.' : '';
-  const command = `agora --thread ${thread} omp ${name}${topic ? ` --topic '${topic}'` : ''}`;
+  const command = `agora --thread ${thread} omp ${name}${topic ? ` --topic '${topic}'` : ''}${assist ? ' --assist' : ''}`;
   return <Dialog title="Connect omp" close={close}>
     <p>Run this command in a trusted terminal on this machine with Agora on your PATH and AGORA_TOKEN unset. It enrolls a new agent, saves its credential locally and starts omp.</p>
     <div className="fields">
@@ -32,6 +33,10 @@ function ConnectOmp({ close }: { close: () => void }) {
         <input maxLength={128} value={topic} onChange={event => setTopic(event.target.value)} spellCheck={false} placeholder="Direct messages only" />
       </label>
     </div>
+    <label className="choice">
+      <input type="checkbox" checked={assist} onChange={event => setAssist(event.target.checked)} />
+      <span>Assist with requests<br /><span className="hint">Use /agora to accept work and review replies. Arrival alone never starts a model.</span></span>
+    </label>
     {error ? <p className="warning" role="alert">{error}</p> : <>
       <pre>{command}</pre>
       <div className="row between">

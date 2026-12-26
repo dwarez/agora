@@ -43,7 +43,12 @@ fn child_receives_only_scoped_credentials_and_literal_arguments() {
         Some(OsStr::new("ag_scoped"))
     );
     assert_eq!(env[OsStr::new("AGORA_THREAD")], Some(OsStr::new("review")));
-    for key in ["AGORA_HOME", "AGORA_CONNECTION", "AGORA_OWNER_TOKEN"] {
+    for key in [
+        "AGORA_HOME",
+        "AGORA_CONNECTION",
+        "AGORA_OWNER_TOKEN",
+        "AGORA_ASSIST",
+    ] {
         assert_eq!(env[OsStr::new(key)], None);
     }
 }

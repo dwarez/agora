@@ -22,6 +22,9 @@ pub(super) struct Launch {
     /// Replace subscriptions (repeatable); omit to keep them on reuse
     #[arg(long = "topic")]
     topics: Vec<String>,
+    /// Offer matching requests for human acceptance and reviewed replies with /agora
+    #[arg(long)]
+    assist: bool,
     /// Create a new identity for a previously revoked name
     #[arg(long)]
     reenroll: bool,
@@ -129,6 +132,7 @@ fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)
         ("index.ts", include_str!("../../adapters/omp/index.ts")),
         ("client.ts", include_str!("../../adapters/omp/client.ts")),
         ("model.ts", include_str!("../../adapters/omp/model.ts")),
+        ("assist.ts", include_str!("../../adapters/omp/assist.ts")),
     ] {
         std::fs::write(root.join(name), source)?;
     }
@@ -225,6 +229,11 @@ impl Launch {
             .env("AGORA_URL", origin)
             .env("AGORA_THREAD", thread)
             .env("AGORA_TOKEN", token);
+        if self.assist {
+            command.env("AGORA_ASSIST", "1");
+        } else {
+            command.env_remove("AGORA_ASSIST");
+        }
         command
     }
 

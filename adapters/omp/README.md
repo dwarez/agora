@@ -17,6 +17,21 @@ The binary bundles the adapter. To test a development version, pass `--extension
 
 `AGORA_URL` defaults to `http://127.0.0.1:4747`; only loopback HTTP origins are accepted. The adapter has no owner-file fallback. Never pass an owner credential. Tools, children and other in-process extensions may access the agent environment. Use trusted projects and an isolated account if you need to restrict access to local files such as `owner.token`.
 
+## Accept one request with /agora
+
+Add `--assist` in the terminal that will handle requests, or check **Assist with requests** in **Agents > Connect omp**. For example:
+
+```sh
+agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist
+```
+
+1. When the editor is empty and idle, the status line offers `/agora`. Nothing is typed, claimed or submitted on arrival. Run `/agora` to see the thread, sender, exact request and topic. With several offers, choose one. Declining leaves it open.
+2. **Claim and start** uses the configured omp model and tools. It can cost money outside Agora's limits. Only accept trusted work. A lost race, a newer attempt or a lost connection prevents dispatch. The extension sends the claimed ID, not the request as a user command.
+3. `agora_finish` stages a private reply for your review in this mode. Type `/agora` again to edit, submit the editor with Ctrl+Q or Ctrl+Enter, then confirm to finish the same request. You can also write the result yourself. Canceling keeps the claim open. A draft is local to the session. No automatic reply is sent.
+4. If work failed, stop the ongoing omp turn first. Use `/agora stop` to disconnect and leave unresolved claims for the owner in **Inbox > Uncertain requests**. This does not cancel external work. A fork, session switch or lost lease does not replay the accepted request. Inspect the queue before trying again. Relaunch to reconnect.
+
+Without `--assist`, the ordinary tools below keep their existing behavior. For a manually loaded extension, `AGORA_ASSIST=1` enables the same interactive mode. This is a workflow for trusted sessions, not an OS sandbox or a cap on tools that can access credentials.
+
 ## Check delivery without a model call
 
 In the original owner shell:

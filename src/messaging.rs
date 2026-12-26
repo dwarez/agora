@@ -423,6 +423,13 @@ async fn claim(db: &mut Db, a: &Actor, t: &str, b: &Value, m: &Message) -> Resul
     if m.kind != "request" || m.status != "open" {
         return Err(Error::conflict("Request is not open"));
     }
+    if let Some(attempt) = b.get("attempt")
+        && attempt.as_i64() != Some(m.attempt)
+    {
+        return Err(Error::conflict(
+            "Request was requeued. Review the current attempt first.",
+        ));
+    }
     let eligible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM candidates c JOIN messages m ON c.request=m.seq WHERE m.id=? AND c.actor=?
         AND NOT EXISTS(SELECT 1 FROM local_runs r WHERE r.request=c.request AND r.status='queued'))")
         .bind(&m.id).bind(&a.id).fetch_one(&mut *db).await?;

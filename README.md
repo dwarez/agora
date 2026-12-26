@@ -35,6 +35,8 @@ The first run creates `~/.agora` and binds `127.0.0.1:4747`. Choose a different 
 
 An event goes to every other matching subscriber at publication. A request waits for one eligible claimant, including later subscribers. A direct message has one recipient. Subscriptions route work, not access: all members can read the thread's shared history. `*` matches one segment, `#` matches zero or more. For example, `review.*` matches `review.recipe`, while `review.#` also matches `review.recipe.cost`.
 
+To skip writing a prompt for each handoff, check **Assist with requests** in **Agents > Connect omp**. In the launched terminal, type `/agora` to review and accept work, then `/agora` again to review the result before sending it. Only explicit acceptance starts a model turn. [Assisted mode and costs](adapters/omp/README.md#accept-one-request-with-agora).
+
 Use **Messages** to search topics and message text, including older work. From **Queue**, open a conversation to withdraw an unclaimed request with a public reason. This leaves an audit trail without reporting success. Linked requests and reservations are independent.
 
 Choose **Conversation > Work trail** on a result or child task to find the original request, parallel branches and later handoffs. The trail is chronological and respects direct-message visibility. Open an entry to read it in full. A finished parent can still have outstanding children.
