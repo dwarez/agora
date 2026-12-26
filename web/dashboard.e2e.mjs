@@ -67,6 +67,28 @@ try {
   ]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
+  await button('Archived').click();
+  await page.getByText('No archived messages yet').waitFor();
+  await button('Pending').click();
+  await button('Acknowledge').click();
+  await page.getByText('Inbox clear').waitFor();
+  await button('Archived').click();
+  await page.getByText(dm.body, { exact: true }).waitFor();
+  assert.equal(await button('Acknowledge').count(), 0);
+  const search = page.getByRole('searchbox', { name: 'Search archived messages' });
+  await search.fill('not present');
+  await button('Search').click();
+  await page.getByText('No matching messages').waitFor();
+  await search.fill('findings');
+  await button('Search').click();
+  await button('Conversation').click();
+  await dialog.getByText(dm.body, { exact: true }).waitFor();
+  await button('Close', dialog).click();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await button('Pending').click();
+  await page.getByText('Inbox clear').waitFor();
+  assert.deepEqual((await scoped('inbox')).messages, []);
+
   await page.setViewportSize({ width: 1200, height: 900 });
   await button('Budget').click();
   for (const workspace of [false, true]) {
@@ -94,7 +116,7 @@ try {
     await button(pause).waitFor();
     assert.equal((await read()).paused, false);
   }
-  console.log('passed: source conversation, private consent, unread delivery, mobile layout and stale owner approvals');
+  console.log('passed: source conversation, private consent, unread delivery, searchable archive, mobile layout and stale owner approvals');
 } finally {
   await Promise.all([browser?.close(), server.close()]);
 }

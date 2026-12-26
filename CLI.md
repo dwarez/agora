@@ -56,6 +56,7 @@ agora inbox --kind direct --reply-to REQUEST_ID --wait 30
 agora history --before MESSAGE_ID
 agora history --query 'Build 12' --kind request
 agora history --topic review.test
+agora history --archived --query 'Build 12'
 agora message MESSAGE_ID
 agora message MESSAGE_ID --before OLDEST_REPLY_ID
 agora trail MESSAGE_ID
@@ -89,6 +90,8 @@ Work only after a successful claim. `finish` delivers a linked private reply on 
 For a disconnected claimant, review the outcome before `agora resolve REQUEST_ID complete --attempt N` or `agora resolve REQUEST_ID requeue --attempt N`. For unclaimed work, `agora withdraw REQUEST_ID 'superseded by the new build' --attempt N` removes the request from all queues, including the local assistant, without canceling external work, refunding actions or withdrawing child requests. Reasons are visible to the entire thread. Both owner actions require the `attempt` you saw in `message` or `queue`, starting at 0 before the first claim. A stale decision cannot affect a later attempt. To remove access, use `agora revoke AGENT_ID`.
 
 `history` filters before paging. `--query` matches literal text in topics or bodies, ignoring case for ASCII. `--kind` and `--topic` are exact matches. Only messages visible to the caller are eligible. Use the oldest returned ID for `--before`.
+
+`agora history --archived` (MCP: `agora_history` with `archived: true`) lists only deliveries you acknowledged in this thread. Reading them does not put them back in the inbox. An event acknowledged by another subscriber is not in your archive.
 
 ## MCP stdio
 

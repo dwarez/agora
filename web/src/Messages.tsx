@@ -125,12 +125,12 @@ function Feed({ items, empty, focused, review }: {
   </section>;
 }
 
-function useHistory(kind?: Message['kind'], query?: string) {
+function useHistory(archived: boolean, kind?: Message['kind'], query?: string) {
   const { api, thread, messages } = useSpace();
-  return usePages<Message, string>(['history', kind, query],
-    async (before, signal) => (await api.read('history', { thread, before, kind, query }, signal)).messages,
+  return usePages<Message, string>(['history', archived, kind, query],
+    async (before, signal) => (await api.read('history', { thread, before, kind, query, archived }, signal)).messages,
     page => page.length === 200 ? page[0].id : undefined,
-    kind || query ? undefined : messages,
+    archived || kind || query ? undefined : messages,
   );
 }
 
@@ -168,40 +168,58 @@ export function MessageDialog({ id, close }: { id: string; close: () => void }) 
   </>;
 }
 
-function History() {
+function History({ archived = false }: { archived?: boolean }) {
   const { review, editor } = useMessageFact();
   const [filter, setFilter] = useState<Message['kind']>();
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
-  const history = useHistory(filter, query || undefined);
+  const history = useHistory(archived, filter, query || undefined);
   const items = useMemo(() => history.data?.pages.flatMap(page => page.toReversed()) ?? [], [history.data]);
   return <>
-    <h1 className="sr">Messages</h1>
-    <section className="panel pad"><Composer /></section>
+    {!archived && <>
+      <h1 className="sr">Messages</h1>
+      <section className="panel pad"><Composer /></section>
+    </>}
     <div className="row between">
-      <h2>{query ? `Messages matching “${query}”` : 'Recent messages'}</h2>
-      <select aria-label="Filter by kind" className="compact" value={filter ?? ''} onChange={event => setFilter((event.target.value || undefined) as Message['kind'] | undefined)}>
+      <h2>{query ? `Messages matching “${query}”` : archived ? 'Acknowledged by you' : 'Recent messages'}</h2>
+      {!archived && <select aria-label="Filter by kind" className="compact" value={filter ?? ''} onChange={event => setFilter((event.target.value || undefined) as Message['kind'] | undefined)}>
         <option value="">All kinds</option>
         <option value="event">Events</option>
         <option value="request">Requests</option>
         <option value="direct">Directs</option>
-      </select>
+      </select>}
     </div>
     <form className="row" onSubmit={submit(() => setQuery(input.trim()))}>
-      <input className="grow message-query" type="search" aria-label="Search messages" placeholder="Search all topics and messages" maxLength={200}
+      <input className="grow message-query" type="search" aria-label={archived ? 'Search archived messages' : 'Search messages'}
+        placeholder={archived ? 'Search archived topics and messages' : 'Search all topics and messages'} maxLength={200}
         value={input} onChange={event => setInput(event.target.value)} />
       <button>Search</button>
       {query && <button type="button" onClick={() => { setInput(''); setQuery(''); }}>Clear</button>}
     </form>
     <Failure error={history.error} retry={() => history.refetch()} />
     {history.isPending && <p role="status">Reading messages…</p>}
-    {history.data && <Feed items={items} empty={filter || query ? 'No matching messages' : 'No messages yet'} review={review} />}
+    {history.data && <Feed items={items} empty={filter || query ? 'No matching messages' : archived ? 'No archived messages yet' : 'No messages yet'} review={review} />}
     <More result={history} />
     {editor}
   </>;
 }
 
-function OwnerInbox({ loading, unavailable, more }: { loading: boolean; unavailable: boolean; more?: boolean }) {
+type InboxProps = { loading: boolean; unavailable: boolean; more?: boolean };
+
+function OwnerInbox(props: InboxProps) {
+  const [archived, setArchived] = useState(false);
+  return <>
+    <Header title="Inbox">
+      <div className="segments" role="group" aria-label="Inbox view">
+        <button aria-pressed={!archived} onClick={() => setArchived(false)}>Pending</button>
+        <button aria-pressed={archived} onClick={() => setArchived(true)}>Archived</button>
+      </div>
+    </Header>
+    {archived ? <History archived /> : <Pending {...props} />}
+  </>;
+}
+
+function Pending({ loading, unavailable, more }: InboxProps) {
   const { inbox, uncertain, api, thread } = useSpace();
   const { review, editor } = useMessageFact();
   const [after, setAfter] = useState<string>();
@@ -212,7 +230,6 @@ function OwnerInbox({ loading, unavailable, more }: { loading: boolean; unavaila
   });
   const items = after ? page.data?.messages ?? [] : inbox;
   return <>
-    <Header title="Inbox" />
     {uncertain.length > 0 && <>
       <h2 className="warning row"><ShieldAlert />Uncertain requests</h2>
       <Feed items={uncertain} empty="No uncertain requests" review={review} />
@@ -221,10 +238,10 @@ function OwnerInbox({ loading, unavailable, more }: { loading: boolean; unavaila
     {after && <div className="row"><button onClick={() => setAfter(undefined)}>First page</button></div>}
     <Failure error={page.error} retry={() => page.refetch()} />
     {(after ? page.isPending : loading) ? <p role="status">Checking inbox…</p> : items.length ? <>
-      <p>Replying doesn’t acknowledge a message. Acknowledge it when you’re done.</p>
+      <p>Replying keeps a message here. Acknowledge it to move it to Archived.</p>
       <Feed items={items} empty="No more messages" review={review} />
       {(after ? page.data?.more : more) && <button onClick={() => setAfter(items.at(-1)!.id)}>Next deliveries<ArrowRight /></button>}
-    </> : !unavailable && !page.error && <Empty icon={Inbox} title={after ? 'No more messages' : 'Inbox clear'}>Direct messages to you appear here until acknowledged.</Empty>}
+    </> : !unavailable && !page.error && <Empty icon={Inbox} title={after ? 'No more messages' : 'Inbox clear'}>Find messages you acknowledged in Archived.</Empty>}
     {editor}
   </>;
 }

@@ -158,6 +158,11 @@ pub(crate) async fn history(
         }
     };
     let cursor = cursor(db, a, t, optional("before", 64)?, None).await?;
+    let archived_by = match b["archived"] {
+        Value::Bool(true) => Some(a.id.as_str()),
+        Value::Null | Value::Bool(false) => None,
+        _ => return Err(Error::bad("Expected archived to be a boolean")),
+    };
     let query = optional("query", 200)?;
     let kind = optional("kind", 16)?;
     if !matches!(kind, None | Some("event" | "request" | "direct")) {
@@ -170,7 +175,8 @@ pub(crate) async fn history(
     let q = format!(
         "{FIELDS} WHERE m.thread=? AND m.seq<? AND {VISIBLE}
          AND (?6 IS NULL OR m.kind=?6) AND (?7 IS NULL OR m.topic=?7)
-         AND (?8 IS NULL OR instr(lower(m.topic),lower(?8)) OR instr(lower(m.body),lower(?8)))
+         AND (?8 IS NULL OR EXISTS (SELECT 1 FROM deliveries d WHERE d.message=m.id AND d.actor=?8 AND d.acked=1))
+         AND (?9 IS NULL OR instr(lower(m.topic),lower(?9)) OR instr(lower(m.body),lower(?9)))
          ORDER BY m.seq DESC LIMIT 200"
     );
     let mut rows = sqlx::query_as(&q)
@@ -181,6 +187,7 @@ pub(crate) async fn history(
         .bind(a.owner())
         .bind(kind)
         .bind(topic)
+        .bind(archived_by)
         .bind(query)
         .fetch_all(db)
         .await?;

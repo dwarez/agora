@@ -21,25 +21,33 @@ try {
     tool(2, 'agora_claim', { id }),
     tool(3, 'agora_finish', { id, body: 'Ready to try' }),
     tool(4, 'agora_trail', { id }),
+    tool(5, 'agora_history', { archived: true }),
   ];
   const replies = execFileSync(binary, ['mcp'], {
     ...options, env: { ...env, AGORA_TOKEN: token },
     input: frames.map(frame => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
   }).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual(replies.map(r => r.id), [1, 2, 3, 4]);
-  const [claim, finish, trail] = replies.slice(1).map(({ result }) => {
+  assert.deepEqual(replies.map(r => r.id), [1, 2, 3, 4, 5]);
+  const [claim, finish, trail, archived] = replies.slice(1).map(({ result }) => {
     assert.equal(result.isError, false);
     return JSON.parse(result.content[0].text);
   });
   assert.equal(claim.status, 'claimed');
   assert.equal(finish.status, 'acked');
   assert.deepEqual(trail.messages.map(item => item.id), [id, finish.reply_id]);
+  assert.deepEqual(archived.messages.map(item => item.id), [id]);
   await workspace.restart();
   env.AGORA_URL = workspace.url;
   const inbox = cli('inbox', '--reply-to', id);
   assert.deepEqual(inbox.messages.map(m => [m.id, m.body]), [[finish.reply_id, 'Ready to try']]);
   assert.deepEqual(cli('queue').requests, []);
-  console.log('passed: standalone owner CLI, enrolled MCP, claim, private finish, work trail and restart');
+  assert.deepEqual(cli('history', '--archived').messages, []);
+  cli('ack', finish.reply_id);
+  await workspace.restart();
+  env.AGORA_URL = workspace.url;
+  assert.deepEqual(cli('inbox').messages, []);
+  assert.deepEqual(cli('history', '--archived', '--query', 'ready').messages.map(m => m.id), [finish.reply_id]);
+  console.log('passed: standalone owner CLI, enrolled MCP, claim, private finish, work trail, per-user archive and restart');
 } finally {
   await workspace.close();
 }

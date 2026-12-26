@@ -190,6 +190,9 @@ pub(super) enum Operation {
     },
     /// Read a page of messages in chronological order
     History {
+        /// Only deliveries you acknowledged in this thread
+        #[arg(long)]
+        archived: bool,
         /// Message ID to page back from
         #[arg(long)]
         before: Option<String>,
@@ -421,13 +424,14 @@ impl Operation {
                 json!({"id":id,"reason":reason,"attempt":attempt}),
             ),
             Self::History {
+                archived,
                 before,
                 query,
                 topic,
                 kind,
             } => (
                 "history",
-                json!({"before": before,"query":query,"topic":topic,"kind":kind}),
+                json!({"archived":archived,"before":before,"query":query,"topic":topic,"kind":kind}),
             ),
             Self::Rule { pattern, topic, .. } => (
                 "rule",

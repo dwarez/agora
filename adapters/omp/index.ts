@@ -47,8 +47,9 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
 
   pi.registerTool({
     name: "agora_history", label: "Agora message history", approval: "read",
-    description: "Search visible message bodies and topics by literal query, exact topic or kind. Newest 20 previews first; pass the last message id as before for older results.",
+    description: "Search messages by literal query, exact topic or kind. Set archived for your acknowledged deliveries. Newest 20 previews first; pass the last message id as before for older results.",
     parameters: z.object({
+      archived: z.boolean().optional(),
       query: z.string().min(1).max(200).optional(), topic: id.max(128).optional(),
       kind: z.enum(["event", "direct", "request"]).optional(), before: id.optional(),
     }),

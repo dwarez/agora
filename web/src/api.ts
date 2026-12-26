@@ -147,7 +147,7 @@ type Page = Scope & { before?: string };
 type Reads = {
   snapshot: [Partial<Scope>, Snapshot];
   review: [Partial<Scope>, { seq: number; threads: ReviewItem[] }];
-  history: [Page & { kind?: Message['kind']; query?: string; topic?: string }, { messages: Message[] }];
+  history: [Page & { kind?: Message['kind']; query?: string; topic?: string; archived?: boolean }, { messages: Message[] }];
   message: [Page & { id: string }, { message: Message; replies: Message[]; more: boolean }];
   trail: [Scope & { id: string; after?: string }, {
     root: string;

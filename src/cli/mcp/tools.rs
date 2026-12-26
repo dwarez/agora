@@ -118,8 +118,9 @@ pub(super) fn catalog() -> Vec<Value> {
         ),
         tool(
             "history",
-            "Read visible messages in chronological order. Search topics and bodies by literal query, optionally restrict to an exact topic and kind.",
+            "Read visible messages in chronological order. Set archived to true for deliveries you acknowledged. Search topics and bodies by literal query, optionally restrict to an exact topic and kind.",
             json!({
+                "archived":{"type":"boolean"},
                 "query":{"type":"string"},
                 "topic":{"type":"string"},
                 "kind":{"type":"string","enum":["direct","event","request"]},
@@ -232,6 +233,7 @@ pub(super) fn prepare<'a>(
         let valid = match field["type"].as_str() {
             Some("string") => value.is_string(),
             Some("integer") => value.is_i64() || value.is_u64(),
+            Some("boolean") => value.is_boolean(),
             Some("array") => value
                 .as_array()
                 .is_some_and(|items| items.iter().all(Value::is_string)),

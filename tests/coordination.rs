@@ -2,6 +2,8 @@ use agora::{Actor, Result, dispatch, id, matches_topic, open, validate_topic};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
+#[path = "coordination/archived.rs"]
+mod archived;
 #[path = "coordination/decisions.rs"]
 mod decisions;
 #[path = "coordination/requests.rs"]
