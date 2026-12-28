@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { service } from './service.mjs';
@@ -42,6 +43,13 @@ try {
   assert.equal(changed.revision, 2);
   await rename(vault, join(root, 'disconnected'));
   const logged = cli('--nonce', 'sync-nightly', 'memory', 'log', 'Check the review', '--day', '2026-12-29', '--status', 'open', '--source', `agora:memory:${changed.id}:2`);
+  const audit = memory('audit', '--collection', 'personal');
+  const current = audit.items.find(item => item.path === second.path);
+  assert.equal(current.sha256, createHash('sha256').update('Use the corrected artifact.').digest('hex'));
+  assert.equal(current.revision, 2);
+  assert(!JSON.stringify(audit).includes('corrected artifact'));
+  assert(!audit.items.some(item => item.path === logged.path));
+  assert.throws(() => cli('--thread', 'other', 'memory', 'audit', '--collection', 'personal'), e => e.stderr.includes('owner shell'));
   await workspace.restart();
   assert.equal(memory('get', route(join(root, projects[1])).matches[0].id).body, 'Use the corrected artifact.');
   assert.equal(memory('search', 'appendix').items[0].path, 'Long.md');

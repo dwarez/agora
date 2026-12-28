@@ -5,13 +5,21 @@ mod tests;
 
 use agora::memory::Document;
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use manifest::{Counts, Manifest};
-use serde_json::Value;
-use sqlx::SqlitePool;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{Row, SqlitePool};
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Subcommand)]
 pub(in crate::cli) enum Portable {
+    /// Hash the actual current files in one private collection without reading the source directory
+    Audit {
+        #[arg(long)]
+        collection: String,
+    },
     /// Export all private and shared memory, including history, as plaintext in a new directory
     Export { dest: PathBuf },
     /// Check a plaintext memory export offline without opening the workspace
@@ -25,12 +33,49 @@ impl Portable {
 
     pub(super) async fn run(self, pool: Option<&SqlitePool>) -> Result<Value> {
         match self {
+            Self::Audit { collection } => {
+                audit(pool.context("Expected an owner workspace")?, &collection).await
+            }
             Self::Export { dest } => {
                 export(pool.context("Expected an owner workspace")?, &dest).await
             }
             Self::Verify { dest } => Manifest::verify(&files::directory(&dest)?),
         }
     }
+}
+
+async fn audit(pool: &SqlitePool, collection: &str) -> Result<Value> {
+    ensure!(
+        !collection.trim().is_empty(),
+        "Specify a named private collection"
+    );
+    let mut rows = sqlx::query("SELECT path,kind,revision,body FROM memory WHERE thread IS NULL AND collection=? AND current=1 AND deleted=0 ORDER BY path")
+        .bind(collection).fetch(pool);
+    let mut items = Vec::new();
+    while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+        let row = row?;
+        let kind: &str = row.try_get("kind")?;
+        let text: &str = row.try_get("body")?;
+        let decoded;
+        let bytes = if kind == "attachment" {
+            decoded = STANDARD.decode(text)?;
+            decoded.as_slice()
+        } else {
+            text.as_bytes()
+        };
+        items.push(json!({
+            "path":row.try_get::<&str,_>("path")?, "kind":kind,
+            "revision":row.try_get::<i64,_>("revision")?,
+            "bytes":bytes.len(),"sha256":format!("{:x}", Sha256::digest(bytes)),
+        }));
+    }
+    ensure!(
+        !items.is_empty(),
+        "No current files in this private collection"
+    );
+    let mut report = json!({"collection":collection,"visibility":"private"});
+    report["items"] = Value::Array(items);
+    Ok(report)
 }
 
 async fn export(pool: &SqlitePool, dest: &Path) -> Result<Value> {

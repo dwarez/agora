@@ -73,6 +73,21 @@ async fn offline_after_edit_delete_restore_and_workspace_removal() -> Result<()>
     let rows = sqlx::query_as::<_, Document>("SELECT * FROM memory ORDER BY seq")
         .fetch_all(&pool)
         .await?;
+    let audited = audit(&pool, "Notebook").await?;
+    let items = audited["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["revision"], 4);
+    assert_eq!(
+        items[0]["sha256"],
+        format!("{:x}", Sha256::digest(original.body.as_bytes()))
+    );
+    assert_eq!(
+        items[1]["sha256"],
+        format!("{:x}", Sha256::digest([0, 255, 1, 128]))
+    );
+    assert_eq!(items[1]["bytes"], 4);
+    assert!(audit(&pool, "").await.is_err());
+    assert!(audit(&pool, "Other").await.is_err());
     let dest = parent.join("portable");
     let report = Portable::Export { dest: dest.clone() }
         .run(Some(&pool))

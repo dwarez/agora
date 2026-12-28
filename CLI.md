@@ -153,6 +153,8 @@ Repeat the preview against the same collection to reconcile changes. Identical c
 
 Use `agora memory search 'deployment' --brief` for five compact citations with excerpts and no note metadata. Open one with `agora memory get ID --revision REVISION`. Keyword searches require every term. For a question ending in `?`, `--related` can suggest partial matches if no record matches all content terms. It ranks by term coverage, keeping capitalized names and numbers mandatory. A partial match is a lead, not an answer. Check the citation before relying on it.
 
+`agora memory audit --collection personal` reads only the local database. It lists paths, kinds, current revisions, byte counts and SHA-256 digests of the **stored content**, including decoded attachments. Compare it to a trusted manifest even when the source directory or service is offline. It excludes deleted files, older revisions, other collections and thread data. Empty or unknown collections fail. Keep the output private.
+
 ### Ask a question locally
 
 `agora memory ask 'Which project owns the import queue?' --reader /absolute/path/to/reader --collection personal` returns one current passage with its source and revision, or an explicit abstention. Use `--thread THREAD_ID` for shared evidence instead. Question search requires some shared vocabulary. Numbers and title-case terms after the first word constrain candidates. The reader ranks up to twelve passages and checks the best matching document section by section. Verify the quoted evidence, especially when comparing similar projects. The reader can miss answers and cannot certify a claim.
