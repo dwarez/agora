@@ -108,6 +108,10 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
             post(trace).layer(DefaultBodyLimit::max(18 * 1024 * 1024)),
         )
         .route(
+            "/api/memory_save",
+            post(memory_save).layer(DefaultBodyLimit::max(26 * 1024 * 1024)),
+        )
+        .route(
             "/api/{op}",
             post(command).layer(DefaultBodyLimit::max(128 * 1024)),
         )
@@ -200,6 +204,14 @@ async fn sweep(state: App) {
     }
 }
 
+async fn memory_save(
+    state: State<App>,
+    headers: HeaderMap,
+    body: Json<Value>,
+) -> Result<Json<Value>> {
+    command(state, headers, ApiPath("memory_save".into()), body).await
+}
+
 async fn trace(state: State<App>, headers: HeaderMap, body: Json<Value>) -> Result<Json<Value>> {
     command(state, headers, ApiPath("trace".into()), body).await
 }
@@ -265,7 +277,8 @@ async fn command(
     ) {
         state.pending.notify_one();
     }
-    if !readonly(&op) && op != "heartbeat" {
+    let private = op.starts_with("memory_") && body["thread"].is_null();
+    if !readonly(&op) && op != "heartbeat" && !private && op != "memory_attached" {
         // Registration can retire expired connections in other threads.
         let thread = match op.as_str() {
             "register" | "create_thread" => None,

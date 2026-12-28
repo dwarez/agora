@@ -1,0 +1,246 @@
+mod import;
+mod portable;
+mod profile;
+mod usage;
+
+use super::Client;
+use anyhow::{Context, Result, ensure};
+use clap::Subcommand;
+use serde_json::{Value, json};
+use sqlx::{
+    SqlitePool,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+};
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::Path,
+};
+
+#[derive(Subcommand)]
+pub(super) enum Memory {
+    /// Preview or replay an approved private vault migration
+    Import(import::Import),
+    #[command(flatten)]
+    Portable(portable::Portable),
+    /// Compare local session usage without sending logs anywhere
+    Usage(usage::Usage),
+    /// Explain which private note matches this checkout, without trusting imported policy
+    Route(profile::Route),
+    /// Launch an isolated omp profile with explicitly approved, revision-pinned rules
+    Run(profile::Run),
+    /// Search this scope (private unless a thread is selected)
+    Search {
+        #[arg(default_value = "")]
+        query: String,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        day: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        collection: Option<String>,
+        #[arg(long)]
+        backlink: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long)]
+        facet: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+        #[arg(long)]
+        offset: Option<u32>,
+    },
+    /// Open a citation, including older revisions
+    Get {
+        id: String,
+        #[arg(long)]
+        revision: Option<u64>,
+    },
+    /// List revisions, newest first
+    History {
+        id: String,
+        #[arg(long)]
+        offset: Option<u32>,
+    },
+    /// Add a text document or revise one with --id and --expected. Use - for stdin
+    Save {
+        path: String,
+        body: String,
+        #[arg(long, default_value = "note")]
+        kind: String,
+        #[arg(long, requires = "expected")]
+        id: Option<String>,
+        #[arg(long, requires = "id")]
+        expected: Option<u64>,
+        #[arg(long)]
+        meta: Option<String>,
+    },
+    /// Retire the current revision, keeping history
+    Delete {
+        id: String,
+        #[arg(long)]
+        expected: u64,
+    },
+    /// Append to a daily journal. Use - for stdin, --nonce for replay
+    Log {
+        body: String,
+        #[arg(long)]
+        day: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        next: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Review the shared evidence selected by omp sessions (owner)
+    Sessions {
+        #[arg(long)]
+        offset: Option<u32>,
+    },
+}
+
+fn input(arg: String) -> Result<String> {
+    if arg == "-" {
+        return Ok(io::read_to_string(io::stdin().lock())?);
+    }
+    Ok(arg)
+}
+
+async fn local(home: &Path, thread: Option<&str>, write: bool) -> Result<SqlitePool> {
+    ensure!(
+        thread.is_none() && env::var_os("AGORA_TOKEN").is_none(),
+        "Use a local owner shell with AGORA_THREAD and AGORA_TOKEN unset"
+    );
+    let file = home.join("agora.db");
+    let dir = fs::symlink_metadata(home).context("Start agora serve first")?;
+    ensure!(
+        dir.is_dir() && file.symlink_metadata()?.is_file(),
+        "Expected an existing local workspace, not a symlink"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            dir.permissions().mode() & 0o077 == 0,
+            "Workspace must be private (mode 0700)"
+        );
+    }
+    let options = SqliteConnectOptions::new()
+        .filename(file)
+        .read_only(!write)
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let valid:bool=sqlx::query_scalar("SELECT (SELECT application_id FROM pragma_application_id)=1095192402 AND (SELECT user_version FROM pragma_user_version)=?").bind(agora::schema_version()).fetch_one(&pool).await?;
+    ensure!(
+        valid,
+        "Wrong database or schema. Start a compatible Agora service before using local memory commands"
+    );
+    Ok(pool)
+}
+
+impl Memory {
+    pub(super) async fn run(
+        self,
+        url: &str,
+        home: &Path,
+        thread: Option<String>,
+        nonce: Option<String>,
+    ) -> Result<()> {
+        let output = match self {
+            Self::Usage(cmd) => cmd.run()?,
+            Self::Import(cmd) => {
+                cmd.run(&local(home, thread.as_deref(), true).await?)
+                    .await?
+            }
+            Self::Portable(cmd) if cmd.offline() => cmd.run(None).await?,
+            Self::Portable(cmd) => {
+                cmd.run(Some(&local(home, thread.as_deref(), false).await?))
+                    .await?
+            }
+            Self::Route(cmd) => {
+                cmd.run(&local(home, thread.as_deref(), false).await?)
+                    .await?
+            }
+            Self::Run(cmd) => {
+                return cmd
+                    .run(&local(home, thread.as_deref(), true).await?, home, url)
+                    .await;
+            }
+            cmd => {
+                let (op, mut data) = cmd.request()?;
+                if let Some(thread) = thread {
+                    data["thread"] = json!(thread);
+                }
+                if let Some(nonce) = nonce {
+                    data["nonce"] = json!(nonce);
+                }
+                data.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+                Client::new(url)?
+                    .authenticate(Some(home))?
+                    .request(op, data)
+                    .await?
+            }
+        };
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        serde_json::to_writer_pretty(&mut out, &output)?;
+        writeln!(out)?;
+        out.flush()?;
+        Ok(())
+    }
+    fn request(self) -> Result<(&'static str, Value)> {
+        Ok(match self {
+            Self::Search {
+                query,
+                kind,
+                day,
+                status,
+                collection,
+                backlink,
+                source,
+                facet,
+                limit,
+                offset,
+            } => (
+                "memory_search",
+                json!({"query":query,"kind":kind,"day":day,"status":status,"collection":collection,"backlink":backlink,"source":source,"facet":facet,"limit":limit,"offset":offset}),
+            ),
+            Self::Get { id, revision } => ("memory_get", json!({"id":id,"revision":revision})),
+            Self::History { id, offset } => ("memory_history", json!({"id":id,"offset":offset})),
+            Self::Delete { id, expected } => {
+                ("memory_delete", json!({"id":id,"expected":expected}))
+            }
+            Self::Save {
+                path,
+                body,
+                kind,
+                id,
+                expected,
+                meta,
+            } => (
+                "memory_save",
+                json!({"path":path,"body":input(body)?,"kind":kind,"id":id,"expected":expected,"meta":meta.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}),
+            ),
+            Self::Log {
+                body,
+                day,
+                status,
+                owner,
+                next,
+                source,
+            } => (
+                "memory_log",
+                json!({"day":day.unwrap_or_else(||chrono::Local::now().date_naive().to_string()),"body":input(body)?,"status":status,"owner":owner,"next":next,"source":source}),
+            ),
+            Self::Sessions { offset } => ("memory_sessions", json!({"offset":offset})),
+            _ => unreachable!(),
+        })
+    }
+}

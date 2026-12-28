@@ -131,6 +131,54 @@ agora delete-trace TRACE_ID
 
 Corrections require the current revision; agents cannot replace owner-authored facts. Page `search`, `revisions` and `traces` with `--before LAST_ID`. Redact secrets first. Trace metadata is shared; only the recorder and owner can read raw JSONL or delete a trace. Deletion does not erase facts or backups. See `agora notes --help` and `agora archive --help` for local notes and archives.
 
+## Personal memory
+
+Use an owner shell with `AGORA_THREAD` and `AGORA_TOKEN` unset. Start the new service once to upgrade the workspace. Back up your workspace before upgrading. For an isolated trial, use a fresh `--home` and a separate loopback port. Ordinary commands target `--url`; import, export, route and policy startup use `--home` directly. Keep the two pointed at the same workspace.
+
+### Import a vault
+
+```sh
+agora memory import /absolute/path/to/vault --collection personal --exclude Private
+agora memory import /absolute/path/to/vault --collection personal --exclude Private --apply REVIEWED_DIGEST
+agora memory search 'deployment' --collection personal
+agora memory route . --collection personal --repo owner/project
+```
+
+The first command reports the private destination, classifications, exclusions, duplicate names, unsupported constructs and exact actions. Review them before repeating the **same command** with `--apply` and its digest. A changed plan requires another preview. The importer skips hidden entries, links and sensitive filenames. It cannot recognize every secret. Choose a safe directory, use physical paths without symlinks, and repeat `--exclude` for each relative path or subtree to omit. Markdown is preserved verbatim including frontmatter; oversized or non-text files have separate limits. Inspect exclusions before relying on coverage. Source files are never rewritten.
+
+Repeat the preview against the same collection to reconcile changes. Identical content is not imported twice. Unique unchanged moves retain their IDs. For moves with edits use `--rename OLD=NEW`. Absent sources are retained unless you preview and approve `--delete-missing`. Resolve local conflicts with `--keep-local PATH` or `--take-source PATH` and review the new digest. Each change creates a revision. The original source is not a live mirror of later Agora edits.
+
+### Write and recover evidence
+
+```sh
+agora memory save Decisions/Launch.md 'Wait for review' --kind decision --meta '{"status":"blocked","owner":"ops","source":"review-77"}'
+agora memory save Decisions/Launch.md 'Reviewed' --kind decision --id ID --expected 1 --meta '{"status":"done","source":"review-78"}'
+agora memory history ID
+agora memory get ID --revision 1
+agora --nonce daily-review-2026-12-29 memory log 'Quota requested' --day 2026-12-29 --status open --next 'Check quota' --source review-77
+agora memory search --status open
+agora memory sessions
+```
+
+Use `-` for a body from stdin. Scheduled sources can pipe a reviewed summary to `memory log -` with a stable per-entry nonce, explicit local date and source. Retry the identical command after an outage; reuse of the nonce with different input fails. No scheduler is enabled by these commands. Citations use `agora:memory:ID:REVISION`. `memory delete ID --expected REVISION` removes a note from current search, not its history. Use the dashboard to restore a revision. To share work, pass `--thread THREAD_ID` explicitly or set `AGORA_THREAD` before creating a document. Thread tools cannot read private documents. Workspace owners and other processes under your OS account are trusted.
+
+### Trial without an injected vault
+
+Save a private `--kind policy` document with the mandatory rules you have reviewed. Save optional preferences separately as `--kind preference`. Imported Markdown, chat messages and retrieved notes never become policy. Only the exact current revision you pin is eligible.
+
+```sh
+agora memory run --policy ID@REVISION --preference OTHER_ID@REVISION --collection personal
+agora memory usage --baseline full.jsonl --trial trial.jsonl --kb-root /absolute/path/to/vault
+```
+
+The launcher prepares a dedicated omp profile for that policy revision. It generates native `RULES.md` from the approved rules (up to 3,072 UTF-8 bytes), disables context file discovery and uses the bundled extension. The profile has separate settings, authentication and sessions. Optional preferences (up to 1,200 bytes) and the project citation are private agent data and may reach the selected model. Omit `--collection` for no project lookup. The most specific path wins; `--repo owner/project` explicitly permits a repository fallback. Ambiguous matches require review. Missing or superseded mandatory policy stops launch. Optional missing data does not. Launch through `memory run` each time to enforce freshness. Stop the trial by exiting and returning to ordinary `omp`.
+
+Compare matching fresh omp v3 JSONL sessions locally; repeat `--baseline` and `--trial` in task order. Reports include cache usage, later requests, retrieval activity, repeated briefings and available cost estimates without printing transcripts. A model mismatch, missing usage or an incomplete history cannot establish savings. The command does not run models or verify task quality.
+
+### Leave or restore
+
+`agora memory export /new/folder` writes plaintext documents, assets, version history, shared facts and a manifest with the original paths and scopes. Keep it private. `agora memory verify /new/folder` checks integrity without a running workspace. `SHA256SUMS` also works with a standard checksum reader. Checksums do not authenticate the sender. To restore the complete workspace, including messages, policy and session evidence, use an [encrypted workspace snapshot](ARCHIVE.md) and a fresh destination. Restored agents require re-enrollment and automation stays paused.
+
 ## Local worker
 
 With a thread selected, the owner can enable a built-in worker. It handles only **future requests** on these exact topics, without a model or shell tools:

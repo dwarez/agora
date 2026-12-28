@@ -1,0 +1,245 @@
+use super::search;
+use crate::{
+    Actor, Db, knowledge,
+    memory::{Document, append},
+};
+use serde_json::{Value, json};
+use sqlx::{Connection, types::Json};
+
+pub(super) async fn setup() -> anyhow::Result<Db> {
+    let mut db = Db::connect("sqlite::memory:").await?;
+    crate::apply_schemas(&mut db, 0..crate::SCHEMAS.len()).await?;
+    sqlx::raw_sql(
+        "INSERT INTO threads VALUES('north','North',1),('south','South',1);
+        INSERT INTO actors(id,name,thread) VALUES('ada','Ada','north');",
+    )
+    .execute(&mut db)
+    .await?;
+    Ok(db)
+}
+
+pub(super) async fn remember(db: &mut Db, thread: &str, fact: Value) -> crate::Result<Value> {
+    let owner = Actor {
+        id: "owner".into(),
+        name: "You".into(),
+        thread: None,
+    };
+    knowledge::handle(db, &owner, thread, "remember", &fact).await
+}
+
+#[tokio::test]
+async fn current_heads_only_even_when_old_text_would_win() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let north = Some("north");
+    let mut doc = Document::new(
+        "Checklist.md".into(),
+        "decision".into(),
+        "water forbidden".into(),
+    );
+    doc.meta = Json(json!({"aliases":["forbidden"],"source":"forbidden"}));
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("south".into());
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("north".into());
+    let old = append(&mut db, None, &doc).await?;
+    doc.body = "water restored".into();
+    doc.meta = Json(json!({"aliases":["aqueduct"]}));
+    let current = append(&mut db, Some(&old), &doc).await?;
+    for scope in ["north", "south"] {
+        remember(
+            &mut db,
+            scope,
+            json!({"key":"supply","value":"water forbidden","source":"forbidden"}),
+        )
+        .await?;
+    }
+    let fact = remember(
+        &mut db,
+        "north",
+        json!({"key":"supply","value":"water safe","source":"Inspection Über_50%_A","expected":1}),
+    )
+    .await?;
+    for query in [json!({}), json!({"query":"water"})] {
+        let page = search(&mut db, north, &query).await?;
+        assert_eq!(page["items"].as_array().unwrap().len(), 2);
+        assert!(!page.to_string().contains("forbidden"));
+        assert!(!page.to_string().contains("conflict"));
+        assert!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["thread"] == "north"
+                    && item["revision"] == 2
+                    && item["reason"].as_str().unwrap().contains("supersedes r1"))
+        );
+    }
+    let page = search(
+        &mut db,
+        north,
+        &json!({"query":"inspection","source":"über_50%_a"}),
+    )
+    .await?;
+    assert_eq!(page["items"][0]["id"], fact["id"]);
+    assert_eq!(page["items"][0]["snippet"], "water safe");
+    assert_eq!(page["items"][0]["meta"]["source"], "Inspection Über_50%_A");
+    assert_eq!(
+        search(&mut db, None, &json!({"kind":"fact"})).await?["items"],
+        json!([])
+    );
+    assert_eq!(
+        search(&mut db, north, &json!({"query":"forbidden"})).await?["items"],
+        json!([])
+    );
+    assert_eq!(
+        search(&mut db, north, &json!({"query":"aqueduct"})).await?["items"][0]["id"],
+        current.id
+    );
+    doc.deleted = true;
+    append(&mut db, Some(&current), &doc).await?;
+    assert_eq!(
+        search(&mut db, north, &json!({"query":"aqueduct"})).await?["items"],
+        json!([])
+    );
+    assert_eq!(
+        search(&mut db, north, &json!({"kind":"decision"})).await?["items"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn exact_paths_then_authority_with_bounded_plain_text_excerpts() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let north = Some("north");
+    let mut doc = Document::new(
+        "Manual.md".into(),
+        "guide".into(),
+        format!("{}Café bridge reopened", "météo ".repeat(2000)),
+    );
+    doc.thread = Some("north".into());
+    append(&mut db, None, &doc).await?;
+    doc.path = "Update.md".into();
+    doc.kind = "journal".into();
+    doc.body = "Cafe bridge closing".into();
+    append(&mut db, None, &doc).await?;
+    doc.path = "Agent.md".into();
+    doc.kind = "guide".into();
+    doc.actor = "ada".into();
+    append(&mut db, None, &doc).await?;
+    doc.path = "Cafe bridge.md".into();
+    append(&mut db, None, &doc).await?;
+    let page = search(&mut db, north, &json!({"query":"cafe bridge","limit":2})).await?;
+    assert_eq!(page["items"][0]["path"], "Cafe bridge.md");
+    assert_eq!(page["items"][1]["path"], "Manual.md");
+    let snippet = page["items"][1]["snippet"].as_str().unwrap();
+    assert!(snippet.contains("Café bridge reopened") && snippet.chars().count() <= 320);
+    assert_eq!(page["more"], true);
+    let next = search(
+        &mut db,
+        north,
+        &json!({"query":"cafe bridge","offset":2,"limit":2}),
+    )
+    .await?;
+    assert_eq!(next["items"][0]["path"], "Update.md");
+    assert_eq!(next["items"][1]["path"], "Agent.md");
+    assert_eq!(next["more"], false);
+    for q in [
+        "\" * ()",
+        "cafe OR unknown",
+        "bridge NEAR(cafe)",
+        "path:Manual",
+    ] {
+        assert_eq!(
+            search(&mut db, north, &json!({"query":q})).await?["items"],
+            json!([])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn journal_filters_include_earlier_entries_and_imported_owners() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let mut doc = Document::new("Daily.md".into(), "journal".into(), "shift report".into());
+    doc.actor = "owner:import-local".into();
+    doc.meta = Json(
+        json!({"entries":[{"status":"blocked","source":"Überprüfung: Test 17"},{"status":"done","source":"Incident B"}]}),
+    );
+    append(&mut db, None, &doc).await?;
+    for (status, source) in [
+        ("blocked", "überprüfung"),
+        ("blocked", "tEst 17"),
+        ("done", "INCIDENT B"),
+    ] {
+        let page = search(
+            &mut db,
+            None,
+            &json!({"query":"shift","status":status,"source":source}),
+        )
+        .await?;
+        assert_eq!(page["items"][0]["path"], "Daily.md");
+        assert!(
+            page["items"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("owner journal")
+        );
+    }
+    assert_eq!(
+        search(&mut db, None, &json!({"status":"open"})).await?["items"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn filters_and_links_apply_before_pagination() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let mut doc = Document::new("Review.md".into(), "journal".into(), "project entry".into());
+    doc.collection = "import".into();
+    doc.meta = Json(
+        json!({"type":"Person","tags":["Topic"],"repos":["local"],"day":"2026-03-15",
+        "status":"open","links":["Teams/Aster"],"source":"log:50%_A","unknown":true}),
+    );
+    append(&mut db, None, &doc).await?;
+    doc.collection.clear();
+    doc.meta = Json(json!({"links":["Aster.md"]}));
+    append(&mut db, None, &doc).await?;
+    doc.path = "Unrelated.md".into();
+    doc.meta = Json(json!({"links":["People/Aster.md"]}));
+    append(&mut db, None, &doc).await?;
+    let backlinks = search(&mut db, None, &json!({"backlink":"Teams/Aster.md"})).await?;
+    assert_eq!(backlinks["items"].as_array().unwrap().len(), 2);
+    assert_eq!(backlinks["items"][0]["collection"], "");
+    for facet in ["project", "topic", "person"] {
+        let page=search(&mut db,None,&json!({"backlink":"Teams/Aster.md","source":"LOG:50%_a",
+            "day":"2026-03-15","status":"open","collection":"import","kind":"journal","facet":facet,"limit":1})).await?;
+        assert_eq!(page["items"][0]["meta"]["unknown"], true);
+        assert!(
+            page["items"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("conflict")
+        );
+        assert_eq!(page["more"], false);
+    }
+    for filters in [
+        json!({"status":"done"}),
+        json!({"collection":"missing"}),
+        json!({"day":"2026-03-14"}),
+        json!({"source":"log:50_A"}),
+    ] {
+        assert_eq!(search(&mut db, None, &filters).await?["items"], json!([]));
+    }
+    for filters in [
+        json!({"limit":0}),
+        json!({"limit":101}),
+        json!({"offset":-1}),
+        json!({"facet":"unknown"}),
+        json!({"query":true}),
+    ] {
+        assert!(search(&mut db, None, &filters).await.is_err());
+    }
+    Ok(())
+}

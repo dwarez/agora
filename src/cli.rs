@@ -1,6 +1,7 @@
 pub(crate) mod client;
 mod commands;
 mod mcp;
+mod memory;
 mod omp;
 
 use std::path::PathBuf;
@@ -68,6 +69,9 @@ enum Command {
     /// Work with local notes
     #[command(subcommand)]
     Notes(crate::notes::Notes),
+    /// Manage versioned memory. Omit --thread for private owner notes.
+    #[command(subcommand)]
+    Memory(memory::Memory),
     #[command(flatten)]
     Operation(Operation),
 }
@@ -89,6 +93,7 @@ pub async fn run() -> Result<()> {
         Command::Serve { port } => agora::serve(workspace()?, port).await?,
         Command::Archive(archive) => archive.run(workspace()?).await?,
         Command::Notes(notes) => notes.run(&url, home.as_deref(), thread).await?,
+        Command::Memory(command) => command.run(&url, workspace()?, thread, nonce).await?,
         Command::Health => println!("{}", Client::new(&url)?.health().await?),
         Command::Open => {
             Client::new(&url)?

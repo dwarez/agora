@@ -145,9 +145,55 @@ export function lookupError(query: string) {
   }
 }
 
+export type MemoryKind = 'note' | 'guide' | 'journal' | 'decision' | 'policy' | 'preference' | 'attachment' | 'fact';
+export type MemoryFilter = {
+  query?: string;
+  kind?: MemoryKind;
+  day?: string;
+  source?: string;
+  status?: string;
+  collection?: string;
+  facet?: 'project' | 'person' | 'topic';
+  backlink?: string;
+};
+export type MemoryMeta = Record<string, unknown> & {
+  source?: string; day?: string; status?: string; owner?: string; next?: string; type?: string;
+  links?: string[]; aliases?: string[]; tags?: string[];
+};
+type MemoryRecord = {
+  id: string;
+  revision: number;
+  thread: string | null;
+  path: string;
+  kind: MemoryKind;
+  actor: string;
+  created_at: number;
+  collection: string;
+  meta: MemoryMeta;
+};
+export type MemorySummary = MemoryRecord & { reason: string; snippet: string };
+export type MemoryDocument = MemoryRecord & {
+  seq: number; body: string; current: boolean; deleted: boolean; origin: string | null;
+};
+export type MemorySession = {
+  session: string;
+  actor: string;
+  created_at: number;
+  bytes: number;
+  items: (Pick<MemoryRecord, 'id' | 'revision' | 'path' | 'kind'> & { reason: string })[];
+};
+type MemoryResult = Pick<MemoryRecord, 'id' | 'revision' | 'path'>;
+type MemoryPage<T> = { items: T[]; more: boolean };
+type MemoryScope = { thread?: string };
+type MemoryCursor = MemoryScope & { offset?: number };
+
 type Scope = { thread: string };
 type Page = Scope & { before?: string };
 type Reads = {
+  memory_search: [MemoryCursor & MemoryFilter & { limit?: number }, MemoryPage<MemorySummary>];
+  memory_history: [MemoryCursor & { id: string }, MemoryPage<MemorySummary>];
+  memory_sessions: [MemoryCursor, MemoryPage<MemorySession>];
+  memory_get: [MemoryScope & { id: string; revision?: number }, MemoryDocument];
   snapshot: [Partial<Scope>, Snapshot];
   review: [Partial<Scope>, { seq: number; threads: ReviewItem[] }];
   history: [Page & { kind?: Message['kind']; query?: string; topic?: string; archived?: boolean }, { messages: Message[] }];
@@ -169,6 +215,10 @@ type Reads = {
 };
 
 type Writes = {
+  memory_save: [MemoryScope & { id?: string; expected?: number; path: string; body: string;
+    kind: Exclude<MemoryKind, 'attachment' | 'fact'>; meta: MemoryMeta }, MemoryResult];
+  memory_log: [MemoryScope & { day: string; body: string; source?: string; owner?: string; next?: string; status?: string }, MemoryResult];
+  memory_delete: [MemoryScope & { id: string; expected: number }, MemoryResult];
   create_thread: [{ title: string }, Thread];
   reviewed: [Scope & { through: number }, Scope & { through: number }];
   enroll: [Scope & Pick<Agent, 'name' | 'topics'>, Enrollment];
@@ -222,10 +272,10 @@ export class Client {
     return this.post<Reads[K][1]>(op, data, signal);
   }
 
-  async write<K extends keyof Writes>(op: K, data: Writes[K][0]) {
-    const key = JSON.stringify([op, data]);
-    const nonce = this.retries.get(key) ?? crypto.randomUUID();
-    this.retries.set(key, nonce);
+  async write<K extends keyof Writes>(op: K, data: Writes[K][0], operationId?: string) {
+    const key = operationId ?? JSON.stringify([op, data]);
+    const nonce = operationId ?? this.retries.get(key) ?? crypto.randomUUID();
+    if (!operationId) this.retries.set(key, nonce);
     try {
       const result = await this.post<Writes[K][1]>(op, { ...data, nonce });
       this.retries.delete(key);
@@ -235,7 +285,7 @@ export class Client {
         this.retries.delete(key);
         throw error;
       }
-      throw new Error('No confirmation from Agora. Check the thread or retry with unchanged fields to reuse the same operation ID.');
+      throw new Error('No confirmation from Agora. Check the workspace or retry with unchanged fields to reuse the same operation ID.');
     }
   }
 }

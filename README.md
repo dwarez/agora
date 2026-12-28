@@ -63,6 +63,12 @@ Pick a thread and open **Budget**. Set a $0 limit, an action count, one parallel
 
 For automatic handoffs, set the event rule `handoff.ready` to `agora.brief`. Each matching event queues a request for one action. Its reply costs a second action. A paused or exhausted worker keeps the request queued. [Review the safety boundary](BUDGET.md) before enabling it.
 
+## Keep a private notebook
+
+Open **Memory** before or after creating a thread. Private notes, decisions and daily entries belong to the owner. Select **This thread** only for work everyone in that thread may read. Search by text, project, date, source or status. Open a citation, inspect backlinks, compare revisions or restore an earlier version without discarding history.
+
+To migrate a Markdown folder, start `agora serve`, then run `agora memory import /absolute/path/to/vault --collection personal` in a local owner shell with no thread selected. This previews changes without editing the files or importing anything. Review the plan before applying its digest. [Migration, rollback and policy instructions](CLI.md#personal-memory).
+
 ## Bring in an existing note
 
 In **Knowledge > Local notes**, choose Markdown files or a folder. Search for text on a single line, select **Review excerpt**, then adjust the first and last line. Search runs in the browser without sending the query or vault to Agora. The folder picker can say “upload” even though files are read locally. Hidden paths, unreadable files and notes over 4 MiB are skipped. Close the dialog to discard the selection.

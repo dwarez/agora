@@ -65,6 +65,7 @@ try {
   const { token } = cli('enroll', 'Reviewer', '--topic', 'review.#');
   const { id } = cli('send', 'review.client', 'Check the client', '--request');
   const tool = (id, name, args) => ({ id, method: 'tools/call', params: { name, arguments: args } });
+  const ownerNote = cli('memory', 'save', 'Decision.md', 'warm cache', '--kind', 'decision');
   const frames = [
     { id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'review', version: '1' } } },
     { method: 'notifications/initialized' },
@@ -72,22 +73,31 @@ try {
     tool(3, 'agora_finish', { id, body: 'Ready to try' }),
     tool(4, 'agora_trail', { id }),
     tool(5, 'agora_history', { archived: true }),
+    tool(6, 'agora_memory_get', { id: ownerNote.id }),
+    tool(7, 'agora_memory_log', { body: 'Cache checked', day: '2026-12-25', nonce: 'checked' }),
+    tool(8, 'agora_memory_log', { body: 'Cache checked', day: '2026-12-25', nonce: 'checked' }),
+    tool(9, 'agora_memory_search', { query: 'cache' }),
   ];
   const replies = execFileSync(binary, ['mcp'], {
     ...options, env: { ...env, AGORA_TOKEN: token },
     input: frames.map(frame => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n').join(''),
   }).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual(replies.map(r => r.id), [1, 2, 3, 4, 5]);
-  const [claim, finish, trail, archived] = replies.slice(1).map(({ result }) => {
+  const [claim, finish, trail, archived, note, logged, retry, found] = replies.slice(1).map(({ result }) => {
     assert.equal(result.isError, false);
     return JSON.parse(result.content[0].text);
   });
+  assert.equal(note.body, 'warm cache');
+  assert.deepEqual(logged, retry);
+  assert.deepEqual(found.items.map(i => i.id).sort(), [ownerNote.id, logged.id].sort());
   assert.equal(claim.status, 'claimed');
   assert.equal(finish.status, 'acked');
   assert.deepEqual(trail.messages.map(item => item.id), [id, finish.reply_id]);
   assert.deepEqual(archived.messages.map(item => item.id), [id]);
   await workspace.restart();
   env.AGORA_URL = workspace.url;
+  const day = cli('memory', 'get', logged.id);
+  assert.equal(day.revision, 1);
+  assert.match(day.body, /Cache checked/);
   const inbox = cli('inbox', '--reply-to', id);
   assert.deepEqual(inbox.messages.map(m => [m.id, m.body]), [[finish.reply_id, 'Ready to try']]);
   assert.deepEqual(cli('queue').requests, []);

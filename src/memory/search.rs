@@ -1,0 +1,271 @@
+#[cfg(test)]
+mod evaluation;
+#[cfg(test)]
+mod tests;
+
+use crate::{Db, Error, Result};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{QueryBuilder, Row, Sqlite, sqlite::SqliteRow};
+use std::{fmt::Write, future::poll_fn};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Facet {
+    Project,
+    Person,
+    Topic,
+}
+
+#[derive(Deserialize)]
+struct Filters<'a> {
+    query: Option<&'a str>,
+    kind: Option<&'a str>,
+    day: Option<&'a str>,
+    status: Option<&'a str>,
+    collection: Option<&'a str>,
+    source: Option<&'a str>,
+    facet: Option<Facet>,
+    backlink: Option<&'a str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+const QUESTION_WORDS: &[&str] = &[
+    "a", "an", "the", "what", "who", "when", "where", "which", "why", "how", "many", "much",
+    "does", "do", "did", "is", "are", "was", "were", "can", "should", "we", "i", "our", "for",
+    "to", "of", "on", "in", "at", "by", "with", "and", "from",
+];
+
+fn terms(query: &str) -> Result<String> {
+    if query.len() > 1024 || query.contains('\0') {
+        return Err(Error::bad("query must contain at most 1024 bytes of text"));
+    }
+    let question = query.ends_with('?');
+    let mut expression = String::new();
+    let mut count = 0;
+    for word in query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        if question && QUESTION_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w)) {
+            continue;
+        }
+        count += 1;
+        if count > 64 {
+            return Err(Error::bad("query must contain at most 64 search terms"));
+        }
+        write!(expression, "\"{word}\" ").unwrap();
+    }
+    Ok(expression)
+}
+
+impl<'a> Filters<'a> {
+    fn apply(&self, sql: &mut QueryBuilder<'a, Sqlite>) {
+        for (field, value) in [
+            ("d.kind", self.kind),
+            ("d.collection", self.collection),
+            ("json_extract(d.meta,'$.day')", self.day),
+        ] {
+            if let Some(value) = value {
+                sql.push(" AND ").push(field).push(" = ").push_bind(value);
+            }
+        }
+        if let Some(status) = self.status {
+            sql.push(" AND (json_extract(d.meta,'$.status') = ")
+                .push_bind(status)
+                .push(
+                    " OR (d.kind='journal' AND EXISTS (
+                    SELECT 1 FROM json_each(d.meta,'$.entries') WHERE type='object'
+                    AND json_extract(value,'$.status') = ",
+                )
+                .push_bind(status)
+                .push(")))");
+        }
+        if let Some(source) = self.source.filter(|s| !s.is_empty() && s.is_ascii()) {
+            sql.push(" AND (instr(lower(json_extract(d.meta,'$.source')),lower(")
+                .push_bind(source)
+                .push(
+                    ")) > 0 OR (d.kind='journal' AND EXISTS (
+                    SELECT 1 FROM json_each(d.meta,'$.entries') WHERE type='object'
+                    AND instr(lower(json_extract(value,'$.source')),lower(",
+                )
+                .push_bind(source)
+                .push(")) > 0)))");
+        }
+        if let Some(facet) = &self.facet {
+            let name = match facet {
+                Facet::Project => "project",
+                Facet::Person => "person",
+                Facet::Topic => "topic",
+            };
+            sql.push(" AND (lower(json_extract(d.meta,'$.type')) = ")
+                .push_bind(name)
+                .push(" OR EXISTS (SELECT 1 FROM json_each(d.meta,'$.tags') WHERE lower(value) = ")
+                .push_bind(name)
+                .push(")");
+            if matches!(facet, Facet::Project) {
+                sql.push(" OR json_array_length(d.meta,'$.paths') > 0 OR json_array_length(d.meta,'$.repos') > 0");
+            }
+            sql.push(")");
+        }
+        if let Some(path) = self.backlink {
+            let stem = match path.rsplit_once('.') {
+                Some((stem, ext)) if ext.eq_ignore_ascii_case("md") => stem,
+                _ => path,
+            };
+            let title = stem.rsplit('/').next().unwrap();
+            sql.push(" AND EXISTS (SELECT 1 FROM json_each(d.meta,'$.links') WHERE value COLLATE NOCASE IN (")
+                .push_bind(stem).push(",").push_bind(stem).push(" || '.md',")
+                .push_bind(title).push(",").push_bind(title).push(" || '.md'))");
+        }
+    }
+}
+
+fn summary(
+    row: SqliteRow,
+    meta: Value,
+    thread: Option<&str>,
+    filters: &Filters<'_>,
+) -> Result<Value> {
+    let actor: &str = row.try_get("actor")?;
+    let kind: &str = row.try_get("kind")?;
+    let revision: i64 = row.try_get("revision")?;
+    let role = if row.try_get::<bool, _>("owner")? {
+        "owner"
+    } else {
+        "agent"
+    };
+    let selected = if row.try_get::<bool, _>("exact")? {
+        "Exact path"
+    } else if row.try_get::<i64, _>("title_hits")? > 0 {
+        "Path match"
+    } else if row.try_get::<bool, _>("reference_hit")? {
+        "Reference match"
+    } else if filters.query.is_some_and(|q| !q.trim().is_empty()) {
+        "Text match"
+    } else if filters.backlink.is_some() {
+        "Backlink"
+    } else {
+        "Most recent first"
+    };
+    let mut reason = format!("{selected}, {role} {kind}, current r{revision}");
+    if revision > 1 {
+        write!(reason, " supersedes r{}", revision - 1).unwrap();
+    }
+    if row.try_get::<bool, _>("ambiguous")? {
+        reason.push_str(", same path in another source; check for conflicts");
+    }
+    let mut item = json!({
+        "id": row.try_get::<&str, _>("id")?, "revision":revision, "thread":thread,
+        "path":row.try_get::<&str, _>("path")?, "kind":kind, "actor":actor,
+        "created_at":row.try_get::<i64, _>("created_at")?,
+        "collection":row.try_get::<&str, _>("collection")?,
+        "snippet":row.try_get::<&str, _>("snippet")?,
+    });
+    item["reason"] = Value::String(reason);
+    item["meta"] = meta;
+    Ok(item)
+}
+
+pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> Result<Value> {
+    let filters = Filters::deserialize(body)?;
+    let limit = filters.limit.unwrap_or(30);
+    let mut offset = filters.offset.unwrap_or(0);
+    if !(1..=100).contains(&limit) || offset < 0 {
+        return Err(Error::bad(
+            "limit must be 1..100 and offset must be nonnegative",
+        ));
+    }
+    let query = filters.query.unwrap_or_default().trim();
+    let expression = terms(query)?;
+    if !query.is_empty() && expression.is_empty() {
+        return Ok(json!({"items":[], "more":false}));
+    }
+    let mut sql = QueryBuilder::new(
+        "WITH visible AS NOT MATERIALIZED (
+            SELECT seq,id,revision,path,kind,actor,created_at,collection,meta FROM memory
+            WHERE current=1 AND deleted=0 AND thread IS ",
+    );
+    sql.push_bind(thread);
+    if let Some(thread) = thread {
+        sql.push(
+            " UNION ALL
+            SELECT -seq,id,revision,key,'fact',actor,created_at,'',json_object('source',source)
+            FROM facts WHERE searchable IS NOT NULL AND thread = ",
+        )
+        .push_bind(thread);
+    }
+    sql.push(") SELECT d.*, d.actor IN ('owner','owner:import','owner:import-local') AS owner,
+        EXISTS (SELECT 1 FROM visible other WHERE other.path=d.path AND other.seq!=d.seq) AS ambiguous,");
+    // SQLite's lower() only folds ASCII; filter other citations before paging in Rust.
+    let unicode_source = filters
+        .source
+        .filter(|s| !s.is_ascii())
+        .map(str::to_lowercase);
+    if query.is_empty() {
+        sql.push(
+            "0 AS exact,0 AS title_hits,0 AS reference_hit,
+            coalesce(substr(memory_fts.body,1,240),'') AS snippet
+            FROM visible d LEFT JOIN memory_fts ON memory_fts.rowid=d.seq WHERE 1",
+        );
+    } else {
+        sql.push("d.path COLLATE NOCASE = ").push_bind(query).push(" AS exact,
+            length(highlight(memory_fts,0,'+',''))-length(d.path) AS title_hits,
+            coalesce(length(highlight(memory_fts,2,'+',''))>length(memory_fts.refs),0) AS reference_hit,
+            substr(snippet(memory_fts,1,'','',' … ',32),1,320) AS snippet
+            FROM memory_fts JOIN visible d ON d.seq=memory_fts.rowid WHERE memory_fts MATCH ")
+            .push_bind(expression);
+    }
+    filters.apply(&mut sql);
+    sql.push(" ORDER BY ");
+    if !query.is_empty() {
+        sql.push(
+            "exact DESC, title_hits DESC, CASE WHEN title_hits>0 THEN length(d.path) END,
+            owner DESC,
+            CASE d.kind WHEN 'policy' THEN 5 WHEN 'preference' THEN 4 WHEN 'guide' THEN 3
+                WHEN 'decision' THEN 2 WHEN 'fact' THEN 2 WHEN 'note' THEN 1 ELSE 0 END DESC,",
+        );
+    }
+    sql.push("d.created_at DESC,abs(d.seq) DESC,d.seq DESC");
+    if unicode_source.is_none() {
+        sql.push(" LIMIT ")
+            .push_bind(limit + 1)
+            .push(" OFFSET ")
+            .push_bind(offset);
+    }
+    let mut rows = sql.build().fetch(db);
+    let mut items = Vec::new();
+    let mut more = false;
+    while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+        let row = row?;
+        let meta: Value = row.try_get("meta")?;
+        if let Some(source) = &unicode_source {
+            let matches = |entry: &Value| {
+                entry["source"]
+                    .as_str()
+                    .is_some_and(|s| s.to_lowercase().contains(source))
+            };
+            if !(matches(&meta)
+                || (row.try_get::<&str, _>("kind")? == "journal"
+                    && meta["entries"]
+                        .as_array()
+                        .is_some_and(|entries| entries.iter().any(matches))))
+            {
+                continue;
+            }
+            if offset > 0 {
+                offset -= 1;
+                continue;
+            }
+        }
+        if items.len() == limit as usize {
+            more = true;
+            break;
+        }
+        items.push(summary(row, meta, thread, &filters)?);
+    }
+    let mut page = json!({"more": more});
+    page["items"] = Value::Array(items);
+    Ok(page)
+}

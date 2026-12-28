@@ -36,6 +36,11 @@ interface Responses {
   send: Message;
   subscribe: { topics: string[] };
   remember: Fact;
+  memory_attached: { ok: true };
+  memory_search: { items: { id: string; revision: number; path: string; kind: string; snippet: string; reason: string }[]; more: boolean };
+  memory_get: { id: string; revision: number; path: string; kind: string; body: string; current: boolean; deleted: boolean };
+  memory_log: { id: string; revision: number; path: string };
+  memory_save: { id: string; revision: number; path: string };
 }
 
 class Rejected extends Error {
@@ -76,6 +81,7 @@ export class Agora {
       id, topic: id, preview: z.string(), actor: id, claimed_by: id.nullable(),
       created_at: z.number(), state, subscribers: z.number(), online: z.number(),
     });
+    const doc = { id, revision: z.number(), path: id };
     this.schemas = {
       register: z.object({ connection: id }), heartbeat: ok, disconnect: ok,
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
@@ -91,6 +97,10 @@ export class Agora {
       })) }),
       context: facts, search: facts, claim: message, ack: message, send: message,
       subscribe: z.object({ topics: z.array(id) }), remember: fact,
+      memory_attached: ok,
+      memory_search: z.object({ items: z.array(z.object({ ...doc, kind: id, snippet: z.string(), reason: z.string() })), more: z.boolean() }),
+      memory_get: z.object({ ...doc, kind: id, body: z.string(), current: z.boolean(), deleted: z.boolean() }),
+      memory_log: z.object(doc), memory_save: z.object(doc),
     };
   }
 
@@ -200,7 +210,13 @@ export class Agora {
         this.request("context", { connection }, 500), this.request("inbox", { connection }, 500),
       ]);
       if (!this.live(ctx) || connection !== this.connection) return;
-      return { message: briefing(this.config.thread, facts, inbox, !!this.assist) };
+      const { ids, message } = briefing(this.config.thread, facts, inbox, !!this.assist);
+      void this.request("memory_attached", {
+        connection, ids, bytes: Buffer.byteLength(message.content), nonce: crypto.randomUUID(),
+      }, 1_000).catch(() => {
+        if (this.live(ctx)) ctx.ui.notify("Agora could not record the briefing references.", "warning");
+      });
+      return { message };
     } catch {
       // Preparing a normal prompt never requires Agora.
       return;
@@ -216,13 +232,13 @@ export class Agora {
     };
     return {
       check,
-      read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue">(op: K, args: object = {}) => {
+      read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue" | "memory_search" | "memory_get">(op: K, args: object = {}) => {
         check();
         const result = await this.request(op, { ...args, connection }, 4_000, signal);
         check();
         return result;
       },
-      write: async <K extends "claim" | "finish" | "ack" | "send" | "subscribe" | "remember">(op: K, args: object) => {
+      write: async <K extends "claim" | "finish" | "ack" | "send" | "subscribe" | "remember" | "memory_log" | "memory_save">(op: K, args: object) => {
         check();
         if (!operator) this.assist?.guard(op, args);
         const nonce = createHash("sha256").update(JSON.stringify([this.bound, call])).digest("hex");

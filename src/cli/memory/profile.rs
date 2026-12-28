@@ -1,0 +1,237 @@
+use crate::cli::omp;
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use serde_json::{Value, json};
+use sqlx::{SqlitePool, types::Json};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Args)]
+pub(in crate::cli) struct Route {
+    /// A collection explicitly approved as a source of project matches
+    #[arg(long)]
+    collection: String,
+    #[arg(default_value = ".")]
+    directory: PathBuf,
+    /// Trusted owner/repository identifier for fallback; never inferred from an untrusted remote
+    #[arg(long)]
+    repo: Option<String>,
+}
+
+fn path_score(cwd: &Path, pattern: &str) -> Option<usize> {
+    let home = env::home_dir()?;
+    let (path, wildcard) = match pattern.strip_suffix('*') {
+        Some(s) => (s, true),
+        None => (pattern, false),
+    };
+    let root = match path.strip_prefix("~/") {
+        Some(rel) => home.join(rel),
+        None => PathBuf::from(path),
+    };
+    if !root.is_absolute() {
+        return None;
+    }
+    let hit = if wildcard {
+        cwd.as_os_str()
+            .as_encoded_bytes()
+            .starts_with(root.as_os_str().as_encoded_bytes())
+    } else {
+        cwd.starts_with(&root)
+    };
+    hit.then(|| root.as_os_str().len())
+}
+
+impl Route {
+    pub(super) async fn run(self, pool: &SqlitePool) -> Result<Value> {
+        let cwd = self.directory.canonicalize()?;
+        ensure!(
+            cwd.is_dir() && !self.collection.trim().is_empty(),
+            "Use a directory and an approved collection"
+        );
+        let rows:Vec<(String,i64,String,String,Json<Value>)>=sqlx::query_as("SELECT id,revision,path,kind,meta FROM memory WHERE thread IS NULL AND collection=? AND current=1 AND deleted=0 AND kind NOT IN ('attachment','policy','preference') ORDER BY path").bind(self.collection).fetch_all(pool).await?;
+        let mut best = None;
+        let mut chosen = Vec::new();
+        for (id, revision, path, kind, meta) in rows {
+            let score = meta["paths"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| path_score(&cwd, s.as_str()?))
+                .max();
+            let repo = self.repo.as_deref().is_some_and(|target| {
+                meta["repos"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|r| r.as_str().is_some_and(|s| s.eq_ignore_ascii_case(target)))
+            });
+            if score.is_none() && !repo {
+                continue;
+            }
+            let rank = Some((score, kind != "guide"));
+            if rank < best {
+                continue;
+            }
+            if rank > best {
+                best = rank;
+                chosen.clear();
+            }
+            chosen.push(json!({"id":id,"revision":revision,"kind":kind,"path":path,"reason":if score.is_some(){"Project path match"}else{"Approved repository match"}}));
+        }
+        Ok(json!({"ambiguous":chosen.len()>1,"matches":chosen}))
+    }
+}
+
+#[derive(Args)]
+pub(in crate::cli) struct Run {
+    /// Explicitly approve a current owner policy as ID@REVISION
+    #[arg(long)]
+    policy: String,
+    /// Include these current owner preferences as data, not rules (ID@REVISION)
+    #[arg(long)]
+    preference: Option<String>,
+    /// Include the matching private citation, never the note body
+    #[arg(long)]
+    collection: Option<String>,
+    #[arg(long, requires = "collection")]
+    repo: Option<String>,
+    /// Restrict auxiliary omp services, not model billing
+    #[arg(long)]
+    offline: bool,
+    #[arg(long)]
+    no_session: bool,
+}
+
+async fn pinned(
+    pool: &SqlitePool,
+    pin: &str,
+    kind: &str,
+    evidence: &mut Vec<Value>,
+) -> Result<Option<String>> {
+    let (id, rev) = pin
+        .split_once('@')
+        .context("Pin the document as ID@REVISION")?;
+    ensure!(
+        id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Invalid memory identifier"
+    );
+    let rev = rev.parse::<i64>()?;
+    let record:Option<(String,String)>=sqlx::query_as("SELECT body,path FROM memory WHERE id=? AND revision=? AND kind=? AND thread IS NULL AND actor='owner' AND collection='' AND current=1 AND deleted=0")
+        .bind(id).bind(rev).bind(kind).fetch_optional(pool).await?;
+    Ok(record.map(|(body,path)|{
+        evidence.push(json!({"id":id,"revision":rev,"path":path,"kind":kind,"reason":"Owner pinned at launch"}));
+        body
+    }))
+}
+
+fn publish_rules(dir: &Path, body: &str) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join("RULES.md");
+    if path.try_exists()? {
+        ensure!(
+            path.symlink_metadata()?.is_file() && fs::read_to_string(path)? == body,
+            "Profile rules changed outside Agora. Review before launching"
+        );
+    } else {
+        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+        staged.write_all(body.as_bytes())?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(path)?;
+    }
+    Ok(())
+}
+
+impl Run {
+    pub(super) async fn run(self, pool: &SqlitePool, home: &Path, url: &str) -> Result<()> {
+        let mut evidence = Vec::new();
+        let rules=pinned(pool,&self.policy,"policy",&mut evidence).await?.filter(|s|!s.trim().is_empty()).context("Missing, retired or superseded owner policy. Review and pin the current policy before launch")?;
+        ensure!(
+            rules.len() <= 3072,
+            "Policy exceeds 3072 UTF-8 bytes. Move optional details to searchable memory"
+        );
+        let mut settings = omp::settings(home, url)?;
+        let mut context = json!({});
+        if let Some(pin) = self.preference
+            && let Some(value) = pinned(pool, &pin, "preference", &mut evidence).await?
+        {
+            ensure!(value.len() <= 1200, "Preferences exceed 1200 UTF-8 bytes");
+            context["preferences"] = json!(value);
+        }
+        if let Some(collection) = self.collection {
+            let route = Route {
+                collection,
+                directory: env::current_dir()?,
+                repo: self.repo,
+            }
+            .run(pool)
+            .await?;
+            ensure!(
+                route["ambiguous"] != true,
+                "Ambiguous project mappings. Inspect memory route before proceeding"
+            );
+            if let Some(note) = route["matches"].get(0) {
+                context["reference"] = note.clone();
+                evidence.push(note.clone());
+            }
+        }
+        let profile = format!("agora-{}", self.policy.replace('@', "-"));
+        let dir = env::home_dir()
+            .context("No home directory")?
+            .join(".omp/profiles")
+            .join(&profile)
+            .join("agent");
+        publish_rules(&dir, &rules)?;
+        let (extension, _bundle) = omp::extension(None)?;
+        let mut data = tempfile::NamedTempFile::new()?;
+        if !context.as_object().unwrap().is_empty() {
+            serde_json::to_writer(&mut data, &context)?;
+            data.flush()?;
+            settings["memory"] = json!(data.path());
+        }
+        let mut cmd = Command::new("omp");
+        cmd.args([
+            "--profile",
+            &profile,
+            "--no-context-files",
+            "--no-lsp",
+            "--untrusted-project",
+            "-e",
+        ])
+        .arg(extension)
+        .env_remove("OMP_PROFILE")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .env_remove("AGORA_OWNER_TOKEN")
+        .env_remove("AGORA_CONNECTION")
+        .env("AGORA_AUTO", settings.to_string());
+        if self.offline {
+            cmd.arg("--offline");
+        }
+        if self.no_session {
+            cmd.arg("--no-session");
+        }
+        eprintln!(
+            "Using isolated profile {profile} with owner policy {}",
+            self.policy
+        );
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        for entry in &evidence {
+            let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND thread IS NULL AND current=1 AND deleted=0)")
+                .bind(entry["id"].as_str()).bind(entry["revision"].as_i64()).fetch_one(&mut *tx).await?;
+            ensure!(
+                current,
+                "Selected memory changed before startup. Review and try again"
+            );
+        }
+        let bytes = rules.len() + data.as_file().metadata()?.len() as usize;
+        sqlx::query("INSERT INTO memory_sessions(session,actor,created_at,bytes,items) VALUES(?,'owner',?,?,?)")
+            .bind(format!("Prepared {}",agora::id())).bind(agora::now()).bind(bytes as i64).bind(Json(evidence)).execute(&mut *tx).await?;
+        tx.commit().await?;
+        let status = cmd.status().context("cannot start omp")?;
+        ensure!(status.success(), "omp exited with {status}");
+        Ok(())
+    }
+}

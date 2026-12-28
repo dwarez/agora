@@ -1,0 +1,328 @@
+mod journal;
+pub mod links;
+mod search;
+mod sessions;
+#[cfg(test)]
+mod tests;
+
+use crate::{Actor, Db, Error, Result, id, now, record, text};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::types::Json;
+
+#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
+pub struct Document {
+    pub seq: i64,
+    pub id: String,
+    pub revision: i64,
+    pub thread: Option<String>,
+    pub path: String,
+    pub kind: String,
+    pub body: String,
+    pub actor: String,
+    pub created_at: i64,
+    pub current: bool,
+    pub deleted: bool,
+    pub collection: String,
+    pub origin: Option<String>,
+    pub meta: Json<Value>,
+}
+
+impl Document {
+    pub fn new(path: String, kind: String, body: String) -> Self {
+        Self {
+            seq: 0,
+            id: String::new(),
+            revision: 0,
+            thread: None,
+            path,
+            kind,
+            body,
+            actor: "owner".into(),
+            created_at: 0,
+            current: true,
+            deleted: false,
+            collection: String::new(),
+            origin: None,
+            meta: Json(json!({})),
+        }
+    }
+}
+
+pub fn validate_path(path: &str) -> Result<()> {
+    if path.len() > 1024
+        || path.contains(['\\', ':'])
+        || path.chars().any(char::is_control)
+        || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+    {
+        return Err(Error::bad(
+            "Use a relative path without traversal, backslashes, colons or control characters",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn append(db: &mut Db, previous: Option<&Document>, next: &Document) -> Result<Document> {
+    validate_path(&next.path)?;
+    if !matches!(
+        next.kind.as_str(),
+        "note" | "guide" | "journal" | "decision" | "policy" | "preference" | "attachment"
+    ) {
+        return Err(Error::bad("Unknown memory kind"));
+    }
+    if matches!(next.kind.as_str(), "policy" | "preference")
+        && (next.thread.is_some() || !next.collection.is_empty() || next.actor != "owner")
+    {
+        return Err(Error::forbidden(
+            "Policy and preferences require a private owner document",
+        ));
+    }
+    if next.collection.len() > 64
+        || !next.meta.is_object()
+        || serde_json::to_vec(&next.meta)?.len() > 256 * 1024
+    {
+        return Err(Error::bad("Invalid memory collection or metadata"));
+    }
+    validate_meta(&next.meta)?;
+    let max = if next.kind == "attachment" {
+        (16usize * 1024 * 1024).div_ceil(3) * 4
+    } else {
+        4 * 1024 * 1024
+    };
+    if next.body.len() > max || next.body.contains('\0') {
+        return Err(Error::bad(
+            "Document contains NUL or exceeds the size limit",
+        ));
+    }
+    let (key, revision) = if let Some(prev) = previous {
+        let reclassified = next.actor == "owner:import" && !next.collection.is_empty();
+        if prev.thread != next.thread
+            || prev.collection != next.collection
+            || (!reclassified && prev.kind != next.kind)
+        {
+            return Err(Error::conflict(
+                "Cannot change a document's scope, collection or kind",
+            ));
+        }
+        let changed = sqlx::query(
+            "UPDATE memory SET current=0 WHERE id=? AND revision=? AND current=1 AND thread IS ?",
+        )
+        .bind(&prev.id)
+        .bind(prev.revision)
+        .bind(&prev.thread)
+        .execute(&mut *db)
+        .await?;
+        if changed.rows_affected() != 1 {
+            return Err(Error::conflict(
+                "Memory revision changed; reload before saving",
+            ));
+        }
+        (prev.id.clone(), prev.revision + 1)
+    } else {
+        (
+            if next.id.is_empty() {
+                id()
+            } else {
+                next.id.clone()
+            },
+            1,
+        )
+    };
+    Ok(sqlx::query_as("INSERT INTO memory(id,revision,thread,path,kind,body,actor,created_at,current,deleted,collection,origin,meta) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) RETURNING *")
+        .bind(key).bind(revision).bind(&next.thread).bind(&next.path).bind(&next.kind).bind(&next.body).bind(&next.actor).bind(now()).bind(next.deleted).bind(&next.collection).bind(&next.origin).bind(&next.meta).fetch_one(db).await?)
+}
+
+fn validate_meta(meta: &Value) -> Result<()> {
+    for name in ["type", "day", "status", "owner", "next", "source"] {
+        if meta.get(name).is_some_and(|v| !v.is_string()) {
+            return Err(Error::bad(format!("{name} must be a string")));
+        }
+    }
+    for name in ["aliases", "links", "tags", "paths", "repos"] {
+        if meta
+            .get(name)
+            .is_some_and(|v| v.as_array().is_none_or(|a| !a.iter().all(Value::is_string)))
+        {
+            return Err(Error::bad(format!("{name} must be a list of strings")));
+        }
+    }
+    if let Some(entries) = meta.get("entries") {
+        for entry in entries
+            .as_array()
+            .ok_or_else(|| Error::bad("Expected journal entries"))?
+        {
+            if !entry.is_object()
+                || ["actor", "status", "source", "owner", "next"]
+                    .iter()
+                    .any(|key| entry.get(*key).is_some_and(|v| !v.is_string()))
+            {
+                return Err(Error::bad("Invalid journal entry"));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn read(
+    db: &mut Db,
+    scope: Option<&str>,
+    key: &str,
+    revision: Option<i64>,
+) -> Result<Document> {
+    if let Some(doc)=sqlx::query_as("SELECT * FROM memory WHERE thread IS ?1 AND id=?2 AND ((?3 IS NULL AND current=1) OR revision=?3)")
+        .bind(scope).bind(key).bind(revision).fetch_optional(&mut *db).await? {return Ok(doc);}
+    Ok(sqlx::query_as("SELECT seq,id,revision,thread,key AS path,'fact' AS kind,value AS body,actor,created_at,searchable IS NOT NULL AS current,0 AS deleted,'' AS collection,NULL AS origin,json_object('source',source) AS meta FROM facts WHERE thread=? AND id=? AND (?3 IS NULL OR revision=?3)")
+        .bind(scope).bind(key).bind(revision).fetch_one(db).await?)
+}
+
+fn integer(body: &Value, name: &str) -> Result<Option<i64>> {
+    if body[name].is_null() {
+        return Ok(None);
+    }
+    body[name]
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .map(Some)
+        .ok_or_else(|| Error::bad(format!("Invalid {name}")))
+}
+
+async fn history(db: &mut Db, scope: Option<&str>, body: &Value) -> Result<Value> {
+    let mut items:Vec<Value>=sqlx::query_scalar("SELECT json_object('id',id,'revision',revision,'thread',thread,'path',path,'kind',kind,'actor',actor,'created_at',created_at,'collection',collection,'meta',json(meta),'snippet',CASE WHEN kind='attachment' THEN '' ELSE substr(body,1,160) END,'reason',CASE WHEN deleted THEN 'Deleted' WHEN current THEN 'Current' ELSE 'Superseded' END,'deleted',json(iif(deleted,'true','false'))) FROM memory WHERE thread IS ? AND id=? ORDER BY revision DESC LIMIT 31 OFFSET ?")
+        .bind(scope).bind(text(body,"id",64)?).bind(integer(body,"offset")?.unwrap_or(0)).fetch_all(db).await?;
+    let more = items.len() > 30;
+    items.truncate(30);
+    Ok(json!({"items":items,"more":more}))
+}
+
+async fn save(
+    db: &mut Db,
+    actor: &Actor,
+    scope: Option<&str>,
+    body: &Value,
+    delete: bool,
+) -> Result<Document> {
+    let expected = integer(body, "expected")?;
+    let previous = if !body["id"].is_null() {
+        let doc = read(db, scope, text(body, "id", 64)?, None).await?;
+        if doc.kind == "fact" {
+            return Err(Error::bad("Use remember to update a fact"));
+        }
+        if !actor.owner()
+            && (doc.actor != actor.id
+                || sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND actor<>?)",
+                )
+                .bind(&doc.id)
+                .bind(&actor.id)
+                .fetch_one(&mut *db)
+                .await?)
+        {
+            return Err(Error::forbidden(
+                "Only the owner can edit another author's work",
+            ));
+        }
+        if expected != Some(doc.revision) || (delete && doc.deleted) {
+            return Err(Error::conflict(
+                "Memory changed; review the latest revision before saving",
+            ));
+        }
+        Some(doc)
+    } else {
+        if expected.is_some() || delete {
+            return Err(Error::bad("Expected an existing document id"));
+        }
+        None
+    };
+    let mut doc = if delete {
+        let prev = previous.as_ref().unwrap();
+        let mut d = Document::new(prev.path.clone(), prev.kind.clone(), String::new());
+        d.deleted = true;
+        d
+    } else {
+        let kind = text(body, "kind", 20)?;
+        if kind == "attachment" {
+            return Err(Error::bad("Use the reviewed importer for attachments"));
+        }
+        let path = text(body, "path", 1024)?;
+        let content = body["body"]
+            .as_str()
+            .ok_or_else(|| Error::bad("Expected document text"))?;
+        let mut d = Document::new(path.into(), kind.into(), content.into());
+        if let Some(meta) = body.get("meta") {
+            if !meta.is_object() {
+                return Err(Error::bad("Expected metadata object"));
+            }
+            d.meta = Json(meta.clone());
+        } else if let Some(prev) = &previous {
+            d.meta = prev.meta.clone();
+        }
+        if let Some(prev) = &previous
+            && !prev.collection.is_empty()
+        {
+            for field in [
+                "frontmatter",
+                "source",
+                "source_modified_ms",
+                "source_lines",
+                "paths",
+                "repos",
+                "import_review",
+            ] {
+                if let Some(value) = prev.meta.get(field) {
+                    d.meta[field] = value.clone();
+                }
+            }
+        }
+        d.meta["links"] = json!(links::links(path, content));
+        d
+    };
+    if let Some(prev) = &previous {
+        if !prev.collection.is_empty() && prev.path != doc.path {
+            return Err(Error::conflict(
+                "Rename imported documents in the source collection",
+            ));
+        }
+        doc.collection = prev.collection.clone();
+        doc.origin = prev.origin.clone();
+    }
+    doc.actor = actor.id.clone();
+    doc.thread = scope.map(String::from);
+    append(db, previous.as_ref(), &doc).await
+}
+
+pub(crate) async fn handle(
+    db: &mut Db,
+    actor: &Actor,
+    scope: Option<&str>,
+    op: &str,
+    body: &Value,
+) -> Result<Value> {
+    match op {
+        "memory_search" => search::search(db, scope, body).await,
+        "memory_history" => history(db, scope, body).await,
+        "memory_get" => {
+            let doc = read(db, scope, text(body, "id", 64)?, integer(body, "revision")?).await?;
+            Ok(serde_json::to_value(doc)?)
+        }
+        "memory_sessions" | "memory_attached" => sessions::handle(db, actor, scope, op, body).await,
+        "memory_save" | "memory_delete" | "memory_log" => {
+            let doc = if op == "memory_log" {
+                journal::log(db, actor, scope, body).await?
+            } else {
+                save(db, actor, scope, body, op == "memory_delete").await?
+            };
+            if let Some(thread) = scope {
+                record(
+                    db,
+                    thread,
+                    &actor.id,
+                    &format!("memory.{}", &op[7..]),
+                    &format!("agora:memory:{}:{}", doc.id, doc.revision),
+                )
+                .await?;
+            }
+            Ok(json!({"id":doc.id,"revision":doc.revision,"path":doc.path}))
+        }
+        _ => Err(Error::missing("Unknown memory operation")),
+    }
+}

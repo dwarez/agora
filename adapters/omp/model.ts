@@ -24,6 +24,7 @@ export interface Inbox {
 }
 
 export interface Fact {
+  id?: string;
   key: string;
   value: string;
   source: string | null;
@@ -131,9 +132,12 @@ export function briefing(thread: string, facts: Fact[], { messages, more }: Inbo
     });
   }
   return {
-    customType: "agora.thread",
-    attribution: "agent" as const,
-    display: false,
-    content: start + evidence.join(",") + middle + previews.join(",") + end,
+    ids: facts.slice(0, evidence.length).flatMap(f => f.id ? [f.id] : []),
+    message: {
+      customType: "agora.thread",
+      attribution: "agent" as const,
+      display: false,
+      content: start + evidence.join(",") + middle + previews.join(",") + end,
+    },
   };
 }

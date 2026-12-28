@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Client;
-pub(super) use automatic::{bridge, install};
+pub(super) use automatic::{bridge, install, settings};
 use store::{Credential, Store};
 
 #[derive(Args)]
@@ -121,7 +121,7 @@ impl Snapshot {
     }
 }
 
-fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)> {
+pub(super) fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)> {
     if let Some(path) = path {
         ensure!(path.is_absolute(), "--extension requires an absolute path");
         let path = path

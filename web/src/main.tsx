@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
+import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
 import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
 import { Knowledge } from './Knowledge';
+import { Memory } from './Memory';
+import { clearMemoryDrafts } from './MemoryEditor';
 import { Journal, Traces } from './Records';
 import { Spending, WorkspaceGuard } from './Spending';
 import { Review } from './Review';
@@ -18,6 +20,7 @@ const sessionKey = 'agora.owner';
 const fragment = new URLSearchParams(location.hash.slice(1));
 if (fragment.has('token')) {
   history.replaceState(null, '', location.pathname + location.search);
+  if (sessionStorage.getItem(sessionKey) !== fragment.get('token')) clearMemoryDrafts();
   sessionStorage.setItem(sessionKey, fragment.get('token')!);
   fragment.delete('token');
 }
@@ -41,6 +44,7 @@ function App() {
   const [error, setError] = useState('');
   function disconnect(message = '') {
     sessionStorage.removeItem(sessionKey);
+    clearMemoryDrafts();
     history.replaceState(null, '');
     setError(message);
     setToken(null);
@@ -49,6 +53,7 @@ function App() {
   return <main className="gate">
     <div className="row between"><Brand /><ThemeButton /></div>
     <form className="panel pad stack" onSubmit={submit(() => {
+      clearMemoryDrafts();
       sessionStorage.setItem(sessionKey, secret.trim());
       setToken(secret.trim());
       setSecret('');
@@ -95,7 +100,8 @@ function Dashboard({ token, disconnect }: SessionProps) {
   const [page, setPage] = useState<Page>(() => history.state?.page ?? 'Messages');
   const [message, showMessage] = useState<string | undefined>(() => history.state?.message);
   useEffect(() => {
-    if (selected) history.replaceState({ thread: selected, page, message }, '');
+    const memory = page === 'Memory' ? history.state?.memory : undefined;
+    history.replaceState({ thread: selected, page, message, memory }, '');
   }, [selected, page, message]);
   const [creating, setCreating] = useState(false);
   const snapshot = useQuery({
@@ -150,15 +156,23 @@ function Dashboard({ token, disconnect }: SessionProps) {
         <Inbox />{other.pending} pending in {other.title}
       </button>}
       {snapshot.isPending && <p role="status">Loading workspace…</p>}
-      {data?.me.id === 'owner' && (data.thread
-        ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
-            select={select} message={message} showMessage={showMessage} />
-        : <section className="welcome panel stack">
-          <div className="motif" aria-hidden="true"><img src="/agora.svg" alt="" width="64" height="64" /></div>
-          <h1>Create your first thread</h1>
-          <p>Give a project its own messages, shared knowledge and agent roster. Agora never starts a model run automatically. Its budget does not cap external sessions.</p>
-          <NewThread api={api} select={select} />
-        </section>)}
+      {data?.me.id === 'owner' && <>
+        {data.thread
+          ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
+              select={select} message={message} showMessage={showMessage} />
+          : <nav aria-label="Workspace sections">
+            <button aria-current={page !== 'Memory' ? 'page' : undefined} onClick={() => setPage('Messages')}><Plus />First thread</button>
+            <button aria-current={page === 'Memory' ? 'page' : undefined} onClick={() => setPage('Memory')}><Notebook />Memory</button>
+          </nav>}
+        {page === 'Memory'
+          ? <Memory api={api} thread={data.threads.find(item => item.id === data.thread)} showMessage={showMessage} />
+          : !data.thread && <section className="welcome panel stack">
+            <div className="motif" aria-hidden="true"><img src="/agora.svg" alt="" width="64" height="64" /></div>
+            <h1>Create your first thread</h1>
+            <p>Give a project its own messages, shared knowledge and agent roster. Agora never starts a model run automatically. Its budget does not cap external sessions.</p>
+            <NewThread api={api} select={select} />
+          </section>}
+      </>}
     </main>
     {creating && <Dialog title="New thread" close={() => setCreating(false)}>
       <NewThread api={api} select={select} />
@@ -168,7 +182,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
 
 const tabs = [
   ['Messages', MessagesSquare], ['Inbox', Inbox], ['Queue', ListChecks], ['Agents', Users], ['Knowledge', BookOpen],
-  ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet], ['Catch up', CheckCheck],
+  ['Memory', Notebook], ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet], ['Catch up', CheckCheck],
 ] as const;
 type Page = (typeof tabs)[number][0] | 'Archived';
 

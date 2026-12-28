@@ -164,9 +164,10 @@ pub(super) async fn verify(snapshot: &Path, identity: Option<&Path>) -> Result<s
     let (mut db, version) = prepare(&stage.path().join(SNAPSHOT))
         .await
         .map_err(|_| anyhow::anyhow!("Snapshot database validation or migration failed"))?;
-    let (threads, messages, facts, traces): (i64, i64, i64, i64) = sqlx::query_as(
+    let (threads, messages, facts, traces, documents, revisions): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM threads), (SELECT count(*) FROM messages),
-                (SELECT count(*) FROM facts), (SELECT count(*) FROM traces)",
+                (SELECT count(*) FROM facts), (SELECT count(*) FROM traces),
+                (SELECT count(*) FROM memory WHERE current=1 AND deleted=0), (SELECT count(*) FROM memory)",
     )
     .fetch_one(&mut db)
     .await?;
@@ -174,7 +175,8 @@ pub(super) async fn verify(snapshot: &Path, identity: Option<&Path>) -> Result<s
     stage.close()?;
     Ok(serde_json::json!({
         "ok": true, "schema_version": version, "threads": threads,
-        "messages": messages, "facts": facts, "traces": traces
+        "messages": messages, "facts": facts, "traces": traces,
+        "documents":documents,"memory_revisions":revisions
     }))
 }
 

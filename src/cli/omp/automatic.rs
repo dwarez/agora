@@ -14,7 +14,7 @@ use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{Client, Credential, Launch, Snapshot, Store, bundle, extension, projects};
 
-fn settings(home: &Path, url: &str) -> Result<Value> {
+pub(in crate::cli) fn settings(home: &Path, url: &str) -> Result<Value> {
     ensure!(
         env::var_os("AGORA_TOKEN").is_none(),
         "use an owner shell with AGORA_TOKEN unset"

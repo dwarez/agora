@@ -4,6 +4,7 @@ pub mod archive;
 mod budget;
 mod identity;
 mod knowledge;
+pub mod memory;
 mod messaging;
 mod queue;
 mod review;
@@ -136,7 +137,12 @@ const SCHEMAS: &[&[&str]] = &[
     ],
     &[include_str!("messaging/attempts.sql")],
     &[include_str!("budget/revisions.sql")],
+    &[include_str!("memory/schema.sql")],
 ];
+
+pub fn schema_version() -> i64 {
+    SCHEMAS.len() as i64
+}
 
 async fn apply_schemas(db: &mut Db, versions: std::ops::Range<usize>) -> Result<()> {
     for version in &SCHEMAS[versions] {
@@ -217,6 +223,10 @@ pub fn readonly(op: &str) -> bool {
             | "get_trace"
             | "traces"
             | "rules"
+            | "memory_search"
+            | "memory_get"
+            | "memory_history"
+            | "memory_sessions"
     )
 }
 
@@ -259,6 +269,10 @@ pub async fn dispatch(
     let thread = match body.get("thread") {
         Some(v) if !v.is_null() => Some(text(body, "thread", 64)?),
         _ if global => None,
+        _ if op.starts_with("memory_") => {
+            actor.require_owner()?;
+            None
+        }
         _ if matches!(op, "journal" | "review" | "snapshot" | "create_thread") => {
             actor.thread.as_deref()
         }
@@ -303,6 +317,7 @@ pub async fn dispatch(
     let t = thread.unwrap_or_default();
     let result = match op {
         _ if global => budget::workspace::handle(&mut tx, op, body).await?,
+        _ if op.starts_with("memory_") => memory::handle(&mut tx, actor, thread, op, body).await?,
         "snapshot" => views::snapshot(&mut tx, actor, thread).await?,
         "review" => review::summary(&mut tx, actor, thread).await?,
         "reviewed" => review::mark(&mut tx, actor, t, body).await?,

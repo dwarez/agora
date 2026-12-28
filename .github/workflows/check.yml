@@ -67,10 +67,14 @@ jobs:
           fi
       - name: Check standalone CLI and MCP handoff
         run: node tests/standalone.mjs "$RUNNER_TEMP/agora"
+      - name: Rehearse memory migration without the source vault
+        run: node tests/memory.mjs "$RUNNER_TEMP/agora"
       - name: Race live clients and recover after a crash
         run: node tests/endurance.mjs "$RUNNER_TEMP/agora"
       - name: Check browser consent, citations and stale approvals
         run: node web/dashboard.e2e.mjs "$RUNNER_TEMP/agora" "$(command -v google-chrome)"
+      - name: Check private memory, concurrent edits and recovery
+        run: node web/memory.e2e.mjs "$RUNNER_TEMP/agora" "$(command -v google-chrome)"
       - name: Retain verified preview
         if: inputs.preview && github.ref == 'refs/heads/main' && github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

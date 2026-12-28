@@ -20,6 +20,8 @@ For the end-to-end handoff check, run `cargo build --locked` followed by `node t
 
 Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/to/chromium`. Use a standalone Chromium test binary, or omit the last argument if the matching Playwright browser is already installed. This opens a temporary headless profile and disposable service. CI uses the Linux runner's Chrome and checks desktop and mobile layouts without any account credentials.
 
+Run `node tests/memory.mjs ./target/debug/agora` for the two-project import and disconnected-vault rehearsal, and `node web/memory.e2e.mjs ./target/debug/agora /path/to/chromium` for note editing and recovery. `cargo test --lib memory::search -- --nocapture` reports synthetic evidence retrieval and abstentions. These fixtures do not replace a paired trial with real tasks.
+
 ## Private Linux preview
 
 In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository only, this packages a Linux x86-64 release binary on Ubuntu 24.04 and runs the live checks on the extracted copy. Only a passing run retains the archive and checksum for one day. Normal checks never upload a build. No tag, release or deployment is created.

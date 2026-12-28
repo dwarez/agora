@@ -47,7 +47,7 @@ async fn verify_migrates_only_a_private_copy_and_reports_original_version() -> R
     manifest.write(&source.join(snapshot::MANIFEST))?;
     assert_eq!(
         snapshot::verify(source, None).await?,
-        json!({"ok":true,"schema_version":1,"threads":1,"messages":1,"facts":1,"traces":1})
+        json!({"ok":true,"schema_version":1,"threads":1,"messages":1,"facts":1,"traces":1,"documents":0,"memory_revisions":0})
     );
     manifest.verify(&data)?;
     assert!(!source.join("agora.db").exists());
@@ -253,7 +253,22 @@ async fn trace_review_binds_exact_bytes_and_never_overwrites() -> Result<()> {
 async fn age_roundtrip() -> Result<()> {
     let root = tempdir()?;
     let home = root.path();
-    let (_pool, _) = workspace(home).await?;
+    let (source, owner) = workspace(home).await?;
+    let note = dispatch(
+        &source,
+        &owner,
+        "memory_save",
+        json!({"path":"Brief.md","kind":"decision","body":"superseded","nonce":"decision"}),
+    )
+    .await?;
+    dispatch(&source,&owner,"memory_save",json!({"path":"Brief.md","kind":"decision","body":"current evidence","nonce":"correct","id":note["id"],"expected":1})).await?;
+    dispatch(
+        &source,
+        &owner,
+        "memory_log",
+        json!({"day":"2026-12-28","body":"handoff","nonce":"daily","thread":"t"}),
+    )
+    .await?;
     let identity = home.join("identity");
     let generated = Command::new("age-keygen")
         .arg("-o")
@@ -283,7 +298,7 @@ async fn age_roundtrip() -> Result<()> {
     assert!(snapshot::verify(&store, None).await.is_err());
     assert_eq!(
         snapshot::verify(&store, Some(&identity)).await?,
-        json!({"ok":true,"schema_version":crate::SCHEMAS.len(),"threads":1,"messages":0,"facts":0,"traces":0})
+        json!({"ok":true,"schema_version":crate::SCHEMAS.len(),"threads":1,"messages":0,"facts":0,"traces":0,"documents":2,"memory_revisions":3})
     );
     snapshot::restore(&store, Some(&identity), &restored).await?;
     assert!(!store.join("snapshot.sqlite").exists());
@@ -312,6 +327,19 @@ async fn age_roundtrip() -> Result<()> {
     );
     assert!(!rejected.exists());
     let pool = crate::open(&restored.join("agora.db")).await?;
+    let current = dispatch(&pool, &owner, "memory_search", json!({"query":"evidence"})).await?;
+    assert_eq!(current["items"][0]["id"], note["id"]);
+    let old = dispatch(
+        &pool,
+        &owner,
+        "memory_get",
+        json!({"id":note["id"],"revision":1}),
+    )
+    .await?;
+    assert_eq!(old["body"], "superseded");
+    let shared = dispatch(&pool, &owner, "memory_search", json!({"thread":"t"})).await?;
+    assert_eq!(shared["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shared["items"][0]["kind"], "journal");
     let title: String = sqlx::query_scalar("SELECT title FROM threads")
         .fetch_one(&pool)
         .await?;

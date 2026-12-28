@@ -536,6 +536,7 @@ fn scoped(
                 op.as_str(),
                 "create_thread" | "snapshot" | "journal" | "review"
             )
+            || op.starts_with("memory_")
             || fields.contains_key("thread"),
         "{op} requires --thread ID or AGORA_THREAD; use `agora snapshot` to list threads"
     );
