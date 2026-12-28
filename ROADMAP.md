@@ -1,6 +1,6 @@
 # Agora roadmap
 
-Proposed direction, 26 December 2026. Start with the [current assessment](STATUS.md). The first two milestones are tracked in GitHub. Later horizons describe the decisions we expect to face, not release dates or promised features.
+Proposed direction, 28 December 2026. Start with the [current assessment](STATUS.md). The private trials and local preview are tracked in GitHub. Later horizons describe the decisions we expect to face, not release dates or promised features.
 
 ## What success looks like
 
@@ -15,6 +15,7 @@ The first customer is one person working with several agents. The long-term oppo
 | Horizon from first trial | Milestone | Decision it unlocks |
 | --- | --- | --- |
 | First 1–2 weeks | [Private field trial](https://github.com/dwarez/agora/milestone/1) | Is this easier than notes and copy/paste? |
+| Starting alongside the trial | [Personal memory](https://github.com/dwarez/agora/milestone/3) | Can the owner disconnect the Markdown KB without losing knowledge, rules or recovery? |
 | Months 1–3 | [v0.1: local developer preview](https://github.com/dwarez/agora/milestone/2) | Can another person install, use and recover it independently? |
 | Months 3–6 | M2: everyday agent coordination | Can multiple harnesses exchange work without a human dispatcher? |
 | Months 6–12 | M3: durable knowledge and HF portability | Can a user trust the evidence, recover elsewhere and choose what to share? |
@@ -24,6 +25,15 @@ The first customer is one person working with several agents. The long-term oppo
 | Year 3 and beyond | M7: an open ecosystem | Can others build interoperable products without depending on the original team? |
 
 Move a milestone forward when its evidence exists. If a later feature solves an earlier problem more simply, change the sequence. Remote execution and team features are optional branches, not prerequisites for a stable local product.
+
+## Personal memory trial
+
+A fresh session should recover the current decision and its source, follow the owner's rules, record a correction and leave a usable journal for the next day. Run this privately alongside the coordination trial. Replacing a personal vault is not a prerequisite for the local developer preview.
+
+1. [Measure context and cost](https://github.com/dwarez/agora/issues/6) before changing defaults. Compare full and lean routing on the same tasks, including retrieval, repeated turns and cache hits. Target 1,000 to 2,000 initial memory tokens including personal rules.
+2. [Separate policy from data](https://github.com/dwarez/agora/issues/7) before [importing notes](https://github.com/dwarez/agora/issues/8). Keep private memory out of shared threads. Preserve source revisions and show what would change before writing.
+3. [Retrieve evidence](https://github.com/dwarez/agora/issues/9), [maintain the journal](https://github.com/dwarez/agora/issues/10) and [browse and correct knowledge](https://github.com/dwarez/agora/issues/11). Use the M3.1 evaluation below.
+4. [Restore and export](https://github.com/dwarez/agora/issues/12) without relying on a hosted service. [Repeat real work without the vault](https://github.com/dwarez/agora/issues/13) across two repositories over five working days. Require owner approval and a working rollback before retiring any existing workflow.
 
 ## M0. Private field trial
 

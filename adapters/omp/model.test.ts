@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
-import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, reply, type Message } from "./model";
+import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, reply, type Fact, type Message } from "./model";
 
 const direct: Message = {
   id: "msg", actor: "owner", kind: "direct", topic: "review.api", status: "open", reply_to: null,
@@ -108,4 +108,26 @@ test("repeated prompt preparation produces bounded agent data, not a KB override
   expect(snapshot.more).toBeTrue();
   expect(snapshot.inbox[0].id).toBe(direct.id);
   expect(snapshot.inbox[0].status).toBe("open");
+});
+
+test("the entire briefing fits after wire escaping, retaining ordered evidence and pending counts", () => {
+  const messages = Array.from({ length: 10 }, (_, i) => ({
+    ...request, id: String(i), body: "界".repeat(158) + "𐀀" + "<".repeat(1_000),
+  }));
+  const facts = Array.from({ length: 8 }, (_, i) => ({
+    key: `${i}.${"a".repeat(150)}`, revision: 3, source: "文".repeat(121),
+    value: i ? "\u0001".repeat(500) : "</note>".repeat(50),
+  }));
+  for (const assisted of [true, false]) {
+    const { content } = briefing("thread", facts, { messages, more: false }, assisted);
+    expect(Buffer.byteLength(content)).toBeLessThanOrEqual(4096);
+    expect(content).not.toContain("</note>");
+    const data = JSON.parse(content.split("\n").at(-1)!);
+    expect(data.pending).toBe(10);
+    expect(data.factsInContext).toBe(8);
+    expect(data.facts.map((f: Fact) => f.key)).toEqual([facts[0].key]);
+    expect(data.inbox[0].preview).toBe("界".repeat(158) + "…");
+    expect(data.inbox.map((m: Message) => m.id)).toEqual(messages.slice(0, data.inbox.length).map(m => m.id));
+    expect(data.inbox.length).toBeLessThan(data.pending);
+  }
 });
