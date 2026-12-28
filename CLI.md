@@ -202,6 +202,8 @@ The launcher prepares a dedicated omp profile for that policy revision. It gener
 
 Compare matching fresh omp v3 JSONL sessions locally; repeat `--baseline` and `--trial` in task order. Reports include cache usage, later requests, retrieval activity, repeated briefings and available cost estimates without printing transcripts. `comparison.pairs` checks ordered user inputs, models and completion. Missing billing evidence or a mismatch prevents a cost-saving claim for the batch. The command does not run models or verify task quality.
 
+For a specific question about the routed note, call `agora_memory_get` with its exact `id`, `revision` and `focus: ["restart", "replay", "uncertain"]`. Use up to six literal alternatives (80 bytes each). The result contains up to three current lines ranked by distinct terms matched, with line numbers and a truncation flag. An empty result means no match, not proof of absence. Omit `focus` to page through context.
+
 ### Leave or restore
 
 `agora memory export /new/folder` writes plaintext documents, assets, version history, shared facts and a manifest with the original paths and scopes. Keep it private. `agora memory verify /new/folder` checks integrity without a running workspace. `SHA256SUMS` also works with a standard checksum reader. Checksums do not authenticate the sender. To restore the complete workspace, including messages, policy and session evidence, use an [encrypted workspace snapshot](ARCHIVE.md) and a fresh destination. Restored agents require re-enrollment and automation stays paused.

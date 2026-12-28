@@ -77,12 +77,23 @@ try {
   assert.equal(get(changed).body, 'Use the corrected artifact.');
   assert.equal(get(lead, 200000).body, 'Cited appendix.\n');
   assert.equal(get(lead).next, 2000);
+  const focus = ({ id, revision }, terms) => grant({ op: 'get', id, revision, focus: terms });
+  assert.equal(focus(lead, ['details', 'CITED', 'appendix']).excerpts[0].line, 25001);
+  assert.deepEqual(focus(lead, ['absent']).excerpts, []);
+  assert.throws(() => focus(lead, []), /nonempty terms/);
+  const extended = 'İ'.repeat(900) + 'Ωmega result' + '星'.repeat(800);
+  const updated = memory('save', second.path, extended, '--id', second.id, '--expected', '2');
+  const match = focus(updated, ['ωmega']).excerpts[0];
+  assert(match.truncated && match.text.includes('Ωmega result') && extended.includes(match.text));
+  assert.equal([...match.text].length, 640);
   for (const outside of [logged, privateDoc, second]) {
     assert.throws(() => get(outside), e => e.stderr.includes('No current text'));
+    assert.throws(() => focus(outside, ['test']), e => e.stderr.includes('No current text'));
   }
   assert.throws(() => grant({ op: 'search', query: '', collection: '' }), e => e.stderr.includes('Invalid private'));
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');
   assert.throws(() => get(changed), e => e.stderr.includes('policy changed'));
+  assert.throws(() => focus(updated, ['result']), e => e.stderr.includes('policy changed'));
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));
   assert.throws(() => memory('run', '--policy', `${changed.id}@2`), e => e.stderr.includes('owner policy'));
   memory('log', 'Check the disputed release\nbefore deployment.', '--day', '2026-12-29', '--status', 'blocked', '--source', 'Überprüfung: Build', '--owner', 'Review', '--next', 'Inspect failure');
