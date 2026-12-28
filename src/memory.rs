@@ -234,21 +234,27 @@ fn validate_routes(meta: &Value) -> Result<()> {
     Ok(())
 }
 
-async fn check_destination(db: &mut Db, collection: &str, path: &str) -> Result<()> {
-    // Import reconciliation also tracks tombstones and the source of a move
-    // resolved with --keep-local, even after subsequent owner edits.
+async fn check_destination(
+    db: &mut Db,
+    collection: &str,
+    path: &str,
+    existing: Option<&Document>,
+) -> Result<()> {
+    // Reconciliation reserves the last import source even after adoption or a local move.
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS(
             SELECT 1 FROM memory WHERE thread IS NULL AND collection=?1 AND current=1 AND path=?2
             UNION ALL
-            SELECT 1 FROM memory i WHERE i.thread IS NULL AND i.collection=?1
-              AND i.actor='owner:import-local' AND i.meta->>'$.import_review.path'=?2
+            SELECT 1 FROM memory i WHERE i.thread IS NULL AND i.collection=?1 AND i.id IS NOT ?3
+              AND i.actor IN ('owner:import','owner:import-local')
+              AND CASE WHEN i.actor='owner:import-local' THEN i.meta->>'$.import_review.path' ELSE i.path END=?2
               AND NOT EXISTS(SELECT 1 FROM memory newer WHERE newer.id=i.id
                 AND newer.revision>i.revision AND newer.actor IN ('owner:import','owner:import-local'))
         )",
     )
     .bind(collection)
     .bind(path)
+    .bind(existing.map(|doc| &doc.id))
     .fetch_one(db)
     .await?;
     if taken {
@@ -257,6 +263,24 @@ async fn check_destination(db: &mut Db, collection: &str, path: &str) -> Result<
         ));
     }
     Ok(())
+}
+
+fn header(body: &str) -> &str {
+    let mut lines = body.split_inclusive('\n');
+    if lines
+        .next()
+        .is_none_or(|s| s.trim_start_matches('\u{feff}').trim_end() != "---")
+    {
+        return "";
+    }
+    let mut end = body.find('\n').map_or(body.len(), |i| i + 1);
+    for line in lines {
+        end += line.len();
+        if matches!(line.trim_end(), "---" | "...") {
+            return &body[..end];
+        }
+    }
+    body
 }
 
 async fn amend(db: &mut Db, previous: &Document, patch: &Value) -> Result<Document> {
@@ -294,6 +318,9 @@ async fn amend(db: &mut Db, previous: &Document, patch: &Value) -> Result<Docume
         previous.body.clone(),
     );
     next.body.replace_range(start..start + before.len(), after);
+    if header(&previous.body) != header(&next.body) {
+        return Err(Error::forbidden("Project frontmatter is owner-managed"));
+    }
     next.collection.clone_from(&previous.collection);
     next.meta.clone_from(&previous.meta);
     next.meta["links"] = json!(links::links(&next.path, &next.body));
@@ -355,6 +382,26 @@ async fn save(
         }
         None
     };
+    if body["adopt"] == true {
+        actor.require_owner()?;
+        let prev = previous
+            .as_ref()
+            .ok_or_else(|| Error::bad("Expected an imported project note"))?;
+        if delete
+            || collection.is_none()
+            || prev.deleted
+            || prev.origin.is_none()
+            || !matches!(prev.kind.as_str(), "note" | "decision")
+        {
+            return Err(Error::bad(
+                "Only current imported project notes can be adopted",
+            ));
+        }
+        let mut next = prev.clone();
+        next.actor = actor.id.clone();
+        next.origin = None;
+        return append(db, Some(prev), &next).await;
+    }
     if let Some(patch) = body.get("patch") {
         actor.require_owner()?;
         if delete || collection.is_none() {
@@ -431,7 +478,7 @@ async fn save(
     if !doc.collection.is_empty() && doc.origin.is_none() {
         validate_routes(&doc.meta)?;
         if previous.as_ref().is_none_or(|prev| prev.path != doc.path) {
-            check_destination(db, &doc.collection, &doc.path).await?;
+            check_destination(db, &doc.collection, &doc.path, previous.as_ref()).await?;
         }
     }
     doc.actor = actor.id.clone();

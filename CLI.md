@@ -155,6 +155,12 @@ Use `agora memory search 'deployment' --brief` for five compact citations with e
 
 `agora memory audit --collection personal` reads only the local database. It lists paths, kinds, current revisions, byte counts and SHA-256 digests of the **stored content**, including decoded attachments. Compare it to a trusted manifest even when the source directory or service is offline. It excludes deleted files, older revisions, other collections and thread data. Empty or unknown collections fail. Keep the output private.
 
+### Move one project to SQL
+
+Stop the mirror for the trial workspace first and keep a verified backup. In an isolated workspace, inspect the note and its current revision, then run `agora memory adopt ID --expected REVISION --collection personal`. This local owner command creates a SQL-native revision of an imported note or decision, keeping the ID, text, routing metadata and history. It does not read or change the source file. It does not grant an agent permission to edit. Guides, attachments and journal days are not eligible.
+
+The original import path stays reserved even if you rename the SQL note. Importing the same source reports a local version. A changed source requires an explicit conflict decision. Use `--take-source PATH` only to deliberately restore source control of that note after reviewing the import plan. A scoped correction cannot change YAML frontmatter.
+
 ### Ask a question locally
 
 `agora memory ask 'Which project owns the import queue?' --reader /absolute/path/to/reader --collection personal` returns one current passage with its source and revision, or an explicit abstention. Use `--thread THREAD_ID` for shared evidence instead. Question search requires some shared vocabulary. Numbers and title-case terms after the first word constrain candidates. The reader ranks up to twelve passages and checks the best matching document section by section. Verify the quoted evidence, especially when comparing similar projects. The reader can miss answers and cannot certify a claim.

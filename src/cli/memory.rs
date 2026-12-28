@@ -95,6 +95,14 @@ pub(super) enum Memory {
         #[arg(long)]
         meta: Option<String>,
     },
+    /// Make a reviewed imported project note SQL-native without changing its ID or source file
+    Adopt {
+        id: String,
+        #[arg(long)]
+        expected: u64,
+        #[arg(long)]
+        collection: String,
+    },
     /// Retire the current revision, keeping history
     Delete {
         id: String,
@@ -242,6 +250,16 @@ impl Memory {
                     body,
                 )
                 .await?
+            }
+            Self::Adopt {
+                id,
+                expected,
+                collection,
+            } => {
+                let pool = local(home, thread.as_deref(), true).await?;
+                let data = json!({"id":id,"expected":expected,"collection":collection,"adopt":true,
+                                  "nonce":nonce.unwrap_or_else(agora::id)});
+                agora::dispatch(&pool, &owner(), "memory_save", data).await?
             }
             cmd @ Self::Save {
                 collection: Some(_),

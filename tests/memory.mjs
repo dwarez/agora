@@ -267,6 +267,45 @@ try {
   assert.equal(scratch(nested)[0].revision, 3);
   assert.throws(() => local(['memory','run','--policy',`${privateDoc.id}@2`,'--collection','scratch','--allow-read','--edit-note',`${saved.id}@3`], offline), /No matching project/);
   assert.throws(() => author(...draft, '--id', saved.id, '--expected', '1'), /changed/);
+  const adopt = (doc, collection = 'nested', env = offline) => local([
+    'memory', 'adopt', doc.id, '--expected', String(doc.revision), '--collection', collection,
+  ], env);
+  const leaf = initial.matches[0];
+  assert.throws(() => adopt(leaf, 'other'), /collection/);
+  assert.throws(() => adopt(leaf, 'nested', child), denied);
+  assert.throws(() => adopt(initial.guides[0]), /imported project/);
+  assert.throws(() => adopt(patched, 'scratch'), /imported project/);
+  const disconnected = join(root, 'detached');
+  await rename(nested, disconnected);
+  const adopted = adopt(leaf);
+  assert.equal(adopted.id, leaf.id);
+  assert.throws(() => adopt(leaf), /changed/);
+  assert.throws(() => adopt(adopted), /imported project/);
+  const importedBody = memory('get', leaf.id, '--revision', '1').body;
+  assert.equal(memory('get', leaf.id).body, importedBody);
+  assert.equal(select().matches[0].revision, 2);
+  assert.throws(() => amend(adopted, 'org/api', 'org/other', { collection: 'nested' }), /frontmatter/);
+  const correctedLeaf = amend(adopted, 'Leaf', 'Corrected project', { collection: 'nested' });
+  assert.equal(correctedLeaf.revision, 3);
+  assert.equal(select().matches[0].id, leaf.id);
+  assert.equal(memory('get', leaf.id).body, importedBody.replace('Leaf', 'Corrected project'));
+  await rename(disconnected, nested);
+  const action = () => memory(...group).items.find(x => x.path === leaf.path).action;
+  assert.equal(action(), 'local');
+  const moved = 'Engineering/API/Native.md';
+  local(['memory', 'save', moved, 'Owned by SQL', '--id', leaf.id, '--expected', '3', '--collection', 'nested'], offline);
+  assert.throws(() => local(['memory','save',leaf.path,'Another','--collection','nested'], offline), /already tracked/);
+  await writeFile(join(nested, leaf.path), 'Changed upstream');
+  assert.equal(action(), 'conflict');
+  assert.throws(() => memory(...group, '--apply', memory(...group).digest), /Resolve local changes/);
+  assert.equal(memory('get', leaf.id).body, 'Owned by SQL');
+  assert.equal(memory('get', leaf.id, '--revision', '1').body, importedBody);
+  local(['memory', 'save', leaf.path, 'Moved back', '--id', leaf.id, '--expected', '4', '--collection', 'nested'], offline);
+  const rollback = [...group, '--take-source', leaf.path];
+  memory(...rollback, '--apply', memory(...rollback).digest);
+  assert.equal(memory('get', leaf.id).body, 'Changed upstream');
+  assert.equal(memory('get', leaf.id, '--revision', '5').body, 'Moved back');
+  assert.throws(() => amend({ id: leaf.id, revision: 6 }, 'Changed', 'Local', { collection: 'nested' }), /SQL-native/);
   console.log('passed: reviewed private import, project routing and ambiguity, long document, disconnected restart, journal, stale policy refusal and export');
 } finally {
   await workspace.close();

@@ -2,9 +2,16 @@
 
 28 December 2026. Private developer preview, `0.1.0-dev`. See the [roadmap](ROADMAP.md) and [personal memory trial](https://github.com/dwarez/agora/milestone/3).
 
-**Keep Markdown authoritative during the private trial.** Ten real development requests on one day received linked replies. Only two fresh recoveries were timed. In the first paired decision review, both agents identified the current evidence without a manual relay. Markdown took 16 seconds and four lookups, Agora took 22 seconds and five. There is no demonstrated time or cost saving yet.
+**Keep Markdown authoritative during the private trial.** Ten real development requests on one day received linked replies. Only two fresh recoveries were timed. In the first paired decision review, both agents identified the current evidence without a manual relay. Markdown took 16 seconds and four lookups, Agora took 22 seconds and five.
 
-The local reader retrieved correct current passages for 41 of 66 answerable questions and abstained on all 20 missing answers. One returned passage was wrong. Recognizing dates in journal paths improved a development replay to 46 of 66. Neither result clears the 90% target. The optional isolated profile is for testing, not a replacement for existing rules.
+The [private retrieval evaluation](https://github.com/dwarez/agora/issues/9) passed on held-out technical questions. With up to five SQL passages and a model selecting quoted evidence, 71 of 72 answerable questions had correct current citations and all 28 missing answers were declined. This does not describe the standalone local reader, which retrieved 41 of 66 on an earlier set.
+
+In [two matched interactive tasks](https://github.com/dwarez/agora/issues/6), both approaches recovered both answers with sources. SQL cost less but took longer. Both used the same short test policy, project and guide. These estimates include cached input and follow-up requests, not human time or a full development workload.
+
+| Context | Model requests | Estimated cost | Summed model time |
+| --- | ---: | ---: | ---: |
+| Full project and guide | 2 | $0.2021 | 6.18 s |
+| Private SQL tools | 5 | $0.0966 | 15.01 s |
 
 ## What works today
 
