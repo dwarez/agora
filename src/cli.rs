@@ -131,13 +131,19 @@ pub async fn run() -> Result<()> {
                 }
             );
             let (op, body) = command.request(thread, nonce)?;
+            let summary = op == "trail" && body["summary"] == true;
             let fallback = match op.as_str() {
                 "register" | "heartbeat" | "disconnect" | "subscribe" | "claim" | "finish" => None,
                 _ => home.as_deref(),
             };
             let client = Client::new(&url)?.authenticate(fallback)?;
             let result = client.request(&op, body).await?;
-            let output = if worker_status {
+            let output = if summary {
+                result
+                    .get("summary")
+                    .filter(|counts| counts.is_object())
+                    .context("Upgrade the service for text-free trail summaries")?
+            } else if worker_status {
                 result
                     .get("worker")
                     .filter(|worker| worker.is_object())

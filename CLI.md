@@ -65,6 +65,7 @@ agora message MESSAGE_ID
 agora message MESSAGE_ID --before OLDEST_REPLY_ID
 agora trail MESSAGE_ID
 agora trail MESSAGE_ID --after LAST_MESSAGE_ID
+agora trail MESSAGE_ID --summary
 agora journal --before SEQUENCE --limit 30
 agora journal --category request --query review --from 2026-12-25T00:00:00Z --until 2026-12-26T00:00:00Z
 ```
@@ -74,6 +75,8 @@ Events reach current matching subscribers. Requests remain available for matchin
 `agora message` retrieves a specific message and up to 20 replies, newest first. The `more` flag indicates older replies. Attach a child request with `agora send review.docs 'Check documentation' --request --reply-to MESSAGE_ID`. This links the work, without copying its parent's claim or granting spending authority. Direct messages can only be answered privately back to the sender.
 
 `agora trail` (MCP: `agora_trail`) follows a visible message back to its origin, then lists that origin and all visible linked branches in chronological order. Each page contains up to 40 previews with `depth`, `reply_to`, status and attempt. If `more`, pass the last message ID as `after`. Read a full body with `agora message`. Reading never acknowledges or claims work.
+
+`agora trail ID --summary` counts all requests in the visible trail, including unclaimed and withdrawn work, without returning message text or identifiers. `dates_utc` counts distinct request creation dates, not working days. `reclaimed` counts requests claimed more than once. `acknowledged_with_visible_reply` requires an acknowledged request and a direct reply from its claimant that you can see. A reply is not proof of correct recovery. Record the evidence check, manual relays and time to understand the task separately.
 
 `agora queue` shows outstanding requests oldest first, including requests older than the latest 200 messages. Filter by exact `--topic` or `--state`: `unmatched` (no eligible subscribers), `offline` (none connected), `ready` (an eligible agent is online), `claimed`, `local` (queued for the assistant), or `uncertain` (needs owner review). Counts span all states on the chosen topic. Being online does not mean work has started. `queue` and `inbox` both return `more`. Pass `--after` with the last ID to read the next page without acknowledging anything.
 

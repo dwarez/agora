@@ -107,6 +107,11 @@ try {
   env.AGORA_URL = workspace.url;
   assert.deepEqual(cli('inbox').messages, []);
   assert.deepEqual(cli('history', '--archived', '--query', 'ready').messages.map(m => m.id), [finish.reply_id]);
+  const report = cli('trail', finish.reply_id, '--summary');
+  assert.equal(report.requests, 1);
+  assert.equal(report.acknowledged_with_visible_reply, 1);
+  assert.equal(report.dates_utc, 1);
+  assert(!JSON.stringify(report).includes('Ready to try'));
   console.log('passed: standalone owner CLI, enrolled MCP, claim, private finish, work trail, per-user archive and restart');
 } finally {
   await workspace.close();

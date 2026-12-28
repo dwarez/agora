@@ -59,6 +59,16 @@ async fn a_visible_leaf_opens_the_family_but_never_a_private_sibling() -> Result
                 .is_err()
         );
     }
+    let summary = json!({"id":root["id"], "summary":true});
+    let public = w.call(&observer, "trail", summary.clone()).await?;
+    let private = w.call(&w.owner, "trail", summary).await?;
+    assert_eq!(public["summary"]["requests"], 2);
+    assert_eq!(public["summary"]["open"], 1);
+    assert_eq!(public["summary"]["acknowledged"], 1);
+    assert_eq!(public["summary"]["acknowledged_with_visible_reply"], 0);
+    assert_eq!(private["summary"]["acknowledged_with_visible_reply"], 1);
+    assert!(!private.to_string().contains("private text"));
+    assert!(private.get("messages").is_none());
     let full = w.call(&agent, "trail", json!({"id":leaf["id"]})).await?;
     assert_eq!(
         full,
@@ -93,6 +103,23 @@ async fn chronological_trail_pages_keep_branches_and_reject_other_roots() -> Res
         json!({"id":last["id"],"attempt":0,"reason":"Done elsewhere"}),
     )
     .await?;
+    let report = w
+        .call(&w.owner, "trail", json!({"id":last["id"],"summary":true}))
+        .await?;
+    assert_eq!(report["summary"]["requests"], 43);
+    assert_eq!(report["summary"]["withdrawn"], 1);
+    assert_eq!(report["summary"]["open"], 42);
+    assert_eq!(report["summary"]["acknowledged"], 0);
+    assert_eq!(report["summary"]["attempts"], 0);
+    assert!(
+        w.call(
+            &w.owner,
+            "trail",
+            json!({"id":root["id"],"after":last["id"],"summary":true})
+        )
+        .await
+        .is_err()
+    );
     let first = w.call(&w.owner, "trail", json!({"id":last["id"]})).await?;
     assert_eq!(first["more"], true);
     assert_eq!(first["messages"][39]["depth"], 39);

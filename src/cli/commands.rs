@@ -118,6 +118,9 @@ pub(super) enum Operation {
     /// Preview linked work from its origin; use message ID for full text
     Trail {
         id: String,
+        /// Count visible request outcomes across all pages, without message text
+        #[arg(long, conflicts_with = "after")]
+        summary: bool,
         /// Last message ID on the previous page
         #[arg(long)]
         after: Option<String>,
@@ -369,7 +372,9 @@ impl Operation {
                 ("send", payload)
             }
             Self::Message { id, before } => ("message", json!({"id":id,"before":before})),
-            Self::Trail { id, after } => ("trail", json!({"id":id,"after":after})),
+            Self::Trail { id, after, summary } => {
+                ("trail", json!({"id":id,"after":after,"summary":summary}))
+            }
             Self::Inbox {
                 after,
                 topic,
