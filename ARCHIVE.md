@@ -35,6 +35,10 @@ Success prints one JSON object with the original schema version and row counts (
 - The first `serve` creates a new owner credential. Run `agora --home ./recovered open` from another terminal. Re-enroll agents and replace their tokens. Old agent identities remain in history but are revoked; a reused name is not the same identity.
 - The workspace and all thread budgets are paused. Rules and ledgers remain. Local assistants are disabled and their queued requests are released to ordinary subscribers. At startup, live leases expire and unresolved claims and reservations become uncertain. Verify outcomes and costs against external systems, then resolve and settle outstanding work. Resume only the thread budgets and assistants you want. Finally lift the workspace pause with **Resume workspace** or `agora --home ./recovered resume-all`.
 
+### Rolling back an upgrade
+
+Keep the previous binary and a verified pre-upgrade snapshot. Stop both versions and all workers. Use the **previous binary** to restore that snapshot to a new directory, then run that binary with `--home` pointing at the restored directory. Never open the upgraded database with the older binary. Check the last messages, archived deliveries and budget totals before following the recovery steps above. Reconcile anything that happened since the snapshot separately.
+
 ## Optional encrypted Hugging Face Bucket
 
 Use a current `hf` CLI with `hf cp` and JSON `info`, and install [age](https://age-encryption.org/). Authenticate with `hf auth login`. Keep the identity file **separate from the backup** and store a recovery copy securely. Use an existing private Bucket or create one explicitly:
