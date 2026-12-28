@@ -30,7 +30,7 @@ For the optional [offline reader](CLI.md#ask-a-question-locally), run `node test
 
 In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository only, this packages a Linux x86-64 release binary on Ubuntu 24.04 and runs the live checks on the extracted copy. Only a passing run retains the archive and checksum for one day. Normal checks never upload a build. No tag, release or deployment is created.
 
-For a local preview on Apple Silicon or Linux x86-64, build the dashboard, run `cargo build --locked --release`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This packages the native binary, notices from the locked dependency graph and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
+For a local preview on Apple Silicon or Linux x86-64, build the dashboard, run `cargo fetch --locked`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This builds the native release with remapped source paths under `target/preview` and packages the binary, notices from the locked dependency graph and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
 
 Download and unzip the artifact from that run on a compatible Linux system. Check the digest against the build log, then run in a fresh directory:
 

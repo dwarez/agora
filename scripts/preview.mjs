@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,10 +64,27 @@ for (const [path, pkg] of Object.entries(JSON.parse(read(join(web, 'package-lock
 }
 include('Departure Mono', 'OFL-1.1', read(join(web, 'public/DepartureMono-LICENSE.txt')));
 const text = [...notices].map(([license, sources]) => `${sources.sort().join('\n')}\n\n${license}\n`).sort().join('\n--------\n\n');
+const paths = new Map([
+  [homedir(), '/builder'],
+  [process.env.CARGO_HOME || join(homedir(), '.cargo'), '/cargo'],
+  [process.env.RUSTUP_HOME || join(homedir(), '.rustup'), '/rustup'],
+  [resolve(root), '/workspace'],
+]);
+const rustflags = process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ??
+  (process.env.RUSTFLAGS ?? '').split(/\s+/).filter(Boolean);
+for (const [path, replacement] of paths) rustflags.push(`--remap-path-prefix=${path}=${replacement}`);
+const build = join(root, 'target/preview');
+execFileSync('cargo', ['build', '--locked', '--release', '--target-dir', build, '--bin', 'agora'], {
+  cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join('\x1f') },
+});
+const binary = readFileSync(join(build, 'release/agora'));
+for (const path of paths.keys()) {
+  assert(!binary.includes(`${path}/`) && !text.includes(`${path}/`), 'Local build path in preview');
+}
 const stage = mkdtempSync(join(tmpdir(), 'agora-preview-'));
 try {
   const archive = `agora-${target}.tar.gz`;
-  copyFileSync(join(root, 'target/release/agora'), join(stage, 'agora'));
+  writeFileSync(join(stage, 'agora'), binary, { mode: 0o755 });
   writeFileSync(join(stage, 'THIRD-PARTY-NOTICES.txt'), text);
   execFileSync('tar', ['-czf', join(output, archive), '-C', stage, 'agora', 'THIRD-PARTY-NOTICES.txt'], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
