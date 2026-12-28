@@ -15,6 +15,10 @@ export class Assistance {
   private reviewing = false;
   private readonly lifetime = new AbortController();
 
+  get assigned() {
+    return !!this.assignment;
+  }
+
   available(ctx: ExtensionContext) {
     return this.focused && ctx.isIdle() && !ctx.hasPendingMessages() && !ctx.ui.getEditorText();
   }

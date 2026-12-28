@@ -8,6 +8,29 @@ const server = await service(binary);
 const { call, owner } = server;
 let browser;
 try {
+  browser = await chromium.launch({ executablePath });
+  const welcome = await browser.newPage();
+  welcome.setDefaultTimeout(5000);
+  await welcome.clock.install();
+  await welcome.goto(`${server.url}/#token=${owner.token}`);
+  await welcome.getByRole('heading', { name: 'Create your first thread' }).waitFor();
+  const id = 'abcdef12'.repeat(4);
+  const presence = active => call(owner, 'omp_presence', { id, active });
+  const unassigned = welcome.getByRole('region', { name: 'Unassigned omp sessions' });
+  const empty = await call(owner, 'snapshot');
+  await call(owner, 'omp_presence', { id: id.toUpperCase(), active: true }, 400);
+  await call(owner, 'omp_presence', { id, active: 'false' }, 400);
+  assert.deepEqual(await presence(true), { ok: true });
+  assert.deepEqual(await call(owner, 'snapshot'), { ...empty, omp_presence: ['omp-abcdef12'] });
+  await welcome.clock.fastForward(10000);
+  await unassigned.getByText('omp-abcdef12', { exact: true }).waitFor();
+  assert.match(await unassigned.innerText(), /No conversation shared/);
+  await unassigned.getByText('/agora', { exact: true }).waitFor();
+  await presence(false);
+  await welcome.clock.fastForward(10000);
+  await unassigned.waitFor({ state: 'hidden' });
+  await welcome.close();
+
   const { id: thread } = await call(owner, 'create_thread', { title: 'Release' });
   const scoped = (op, data) => call(owner, op, { ...data, thread });
   const policy = { limit_micros: 0, max_actions: 7, max_parallel: 1, expires_at: Date.now() + 3600000 };
@@ -17,7 +40,14 @@ try {
   const peer = await scoped('enroll', { name: 'Reviewer', topics: [] });
   const dm = await call(peer, 'send', { kind: 'direct', topic: 'private.review', to: 'owner', body: 'Confidential findings' });
 
-  browser = await chromium.launch({ executablePath });
+  await presence(true);
+  await call(peer, 'omp_presence', { id, active: false }, 403);
+  const agentSnapshot = await call(peer, 'snapshot');
+  assert(!('omp_presence' in agentSnapshot));
+  const visible = JSON.stringify(agentSnapshot);
+  assert(!visible.includes('omp-abcdef12') && !visible.includes(id));
+  assert.deepEqual((await scoped('snapshot')).omp_presence, ['omp-abcdef12']);
+
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const button = (name, root = page) => root.getByRole('button', { name, exact: true });
@@ -31,6 +61,8 @@ try {
   await page.getByText(`agora --url ${server.url} open`).waitFor();
   await page.getByLabel('Owner token').fill(owner.token);
   await button('Connect').click();
+  await page.getByText('omp-abcdef12', { exact: true }).waitFor();
+  await presence(false);
   await page.getByRole('article').filter({ hasText: announcement.body }).getByText('Save to Knowledge').click();
   await field('Key').fill('decision');
   await save('Save fact');
@@ -138,7 +170,10 @@ try {
   await button('Disconnect').click();
   await page.getByLabel('Owner token').waitFor();
   assert.equal(await page.evaluate(() => history.state), null);
-  console.log('passed: source conversation, private consent, archived reload, custom port enrollment, mobile layout and stale owner approvals');
+  await presence(true);
+  await server.restart();
+  assert.deepEqual((await call(server.owner, 'snapshot')).omp_presence, []);
+  console.log('passed: private omp presence, source conversation, private consent, archived reload, custom port enrollment, mobile layout and stale owner approvals');
 } finally {
   await Promise.all([browser?.close(), server.close()]);
 }

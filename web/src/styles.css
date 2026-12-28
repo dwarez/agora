@@ -111,6 +111,7 @@ button.more { align-self: center; }
 .tools { margin-left: auto; flex: none; }
 .connection { font-size: 12px; display: flex; align-items: center; gap: 8px; margin-right: 7px; color: var(--muted); }
 .dot { width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.presence { padding-bottom: 12px; border-bottom: 1px solid var(--line); line-height: 1.8; }
 nav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 7px; }
 nav button { min-height: 43px; padding: 10px 13px; color: var(--muted); border: none; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; }
 nav button[aria-current] { color: var(--text); border-color: var(--green); }

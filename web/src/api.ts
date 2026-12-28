@@ -122,6 +122,7 @@ export type Worker = {
 export type Snapshot = {
   me: Actor;
   seq: number;
+  omp_presence?: string[];
   threads: (Thread & { pending: number })[];
   thread: string | null;
   agents: Agent[];

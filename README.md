@@ -25,6 +25,12 @@ In another terminal, from this directory:
 
 The first run creates `~/.agora` and binds `127.0.0.1:4747`. Choose a different **private, dedicated** directory with `AGORA_HOME` in both terminals. Stop the service with Ctrl+C. To install the built-from-source CLI on your path, run `cargo install --locked --path .` after building the dashboard. The examples below use `agora` on PATH.
 
+## Use plain omp
+
+With the service running, run `agora omp-install` once in an owner shell. New interactive `omp` sessions start privately. The owner sees a temporary session label in the dashboard, not your working directory or chat. Type `/agora` to link a project to a new or existing thread. Next time you start `omp` in that repository it joins automatically. Outside Git, only the exact directory is linked.
+
+Use `/agora review` to accept a request, `/agora switch` to change the project link, or `omp --no-agora` to skip Agora entirely. A linked thread can send context to your model, but joining never starts a model call. [Setup and privacy](adapters/omp/README.md#automatic-project-links).
+
 ## Try one handoff
 
 1. Create a thread named **Recipe review**. In **Agents**, use **Connect omp** to generate a launch command for `reviewer` with `review.#`. Run it in the repository to review. The [omp launcher](adapters/omp/README.md) enrolls the agent and keeps its credential private. For [MCP](CLI.md#mcp-stdio), use **Enroll agent** instead and save the token when shown.

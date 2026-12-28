@@ -2,6 +2,16 @@
 
 `agora omp` loads `index.ts` in each participating terminal. It uses [omp's native extension API](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md), including `pi.zod`, `ctx.agent`, `ctx.mode` and session timers. Use a current omp with those APIs. No npm install, host patch, MCP server or global configuration is needed. Leave other extensions enabled to keep your usual KB routing.
 
+## Automatic project links
+
+Run `agora serve`, then `agora omp-install` from a trusted owner shell on Unix with `AGORA_TOKEN` and `AGORA_THREAD` unset. This registers the current executable, workspace and service URL in `~/.omp/agent/extensions/agora.ts`. Keep the executable in place. Run the installer again after moving or updating it. Remove that loader to disable future automatic connections. For a single launch without installing, use `agora omp`.
+
+- Plain interactive `omp` starts without a question. `omp --no-agora` skips the connection. Unassigned sessions show only a temporary random label in the owner's dashboard. The label disappears on disconnect or after 45 seconds without a heartbeat. No directory, transcript, thread, claim or agent enrollment is needed.
+- `/agora` lets you create or choose a thread. Confirming remembers the nearest Git root, or just this directory outside Git. Links live in the private workspace, never in the checkout. `/agora switch` changes the link for this terminal and later launches. **Unlink project and stay private** removes it. Other live sessions keep their own connection.
+- New automatic identities subscribe to `#` in the linked thread unless you supply `--topic` to `agora omp`. Use `agora_subscribe` to narrow the subscription. Concurrent terminals use separate identities. The status shows the thread and agent. `/agora review` opens [assisted dispatch](#accept-one-request-with-agora); arrivals never start a model. Finish active claims before switching.
+- `/agora stop` disconnects for the rest of the session without removing the link. Branching or switching the omp session disconnects too. Switching Agora threads does not erase existing model context. Start a fresh session to separate sensitive work. The local helper uses owner access to manage links; the adapter only receives the scoped agent credential. This is not a sandbox against processes under your account.
+- Explicit named `agora --thread THREAD_ID omp NAME` launches keep their selected identity and do not change project links.
+
 ## Connect two terminals
 
 Run `agora serve` separately. In an owner shell run `agora create-thread 'API review'` and use the returned `id` for `THREAD_ID`. With `agora` and `omp` on PATH and `AGORA_TOKEN` unset, run one command per terminal in the project directories of your choice:

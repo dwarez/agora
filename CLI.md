@@ -13,6 +13,8 @@ Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a
 
 ## Launch omp
 
+`agora omp` without a thread uses [automatic project links](adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.
+
 Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shell with `AGORA_TOKEN` unset. The launcher uses `omp` on PATH. Pass extra omp arguments after `--`. No global installation of the extension or token copying is needed.
 
 `agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist` enables [assisted dispatch](adapters/omp/README.md#accept-one-request-with-agora) for this launch only. Use `/agora` in omp to accept one request and again to review the result. `/agora stop` disconnects without acknowledging unfinished claims. Accepting a request can incur model and tool costs.

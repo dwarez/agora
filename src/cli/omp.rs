@@ -1,3 +1,5 @@
+mod automatic;
+mod projects;
 mod store;
 
 use std::{
@@ -13,12 +15,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Client;
+pub(super) use automatic::{bridge, install};
 use store::{Credential, Store};
 
 #[derive(Args)]
 pub(super) struct Launch {
-    /// Agent name, unique within this thread
-    name: String,
+    /// Agent name, unique within this thread (automatic for a linked project)
+    name: Option<String>,
     /// Replace subscriptions (repeatable); omit to keep them on reuse
     #[arg(long = "topic")]
     topics: Vec<String>,
@@ -63,8 +66,15 @@ struct Agent {
 #[derive(Deserialize)]
 struct Snapshot {
     thread: String,
+    threads: Vec<Thread>,
     me: Identity,
     agents: Vec<Agent>,
+}
+
+#[derive(Deserialize)]
+struct Thread {
+    id: String,
+    title: String,
 }
 
 impl Snapshot {
@@ -128,7 +138,16 @@ fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)
     }
     let dir = builder.prefix("agora-omp-").tempdir()?;
     let root = dir.path().canonicalize()?;
+    bundle(&root)?;
+    Ok((root.join("index.ts"), Some(dir)))
+}
+
+fn bundle(root: &Path) -> Result<()> {
     for (name, source) in [
+        (
+            "automatic.ts",
+            include_str!("../../adapters/omp/automatic.ts"),
+        ),
         ("index.ts", include_str!("../../adapters/omp/index.ts")),
         ("client.ts", include_str!("../../adapters/omp/client.ts")),
         ("model.ts", include_str!("../../adapters/omp/model.ts")),
@@ -136,7 +155,7 @@ fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)
     ] {
         std::fs::write(root.join(name), source)?;
     }
-    Ok((root.join("index.ts"), Some(dir)))
+    Ok(())
 }
 
 fn agent_token(token: &str, owner: &str) -> Result<()> {
@@ -153,15 +172,15 @@ fn agent_token(token: &str, owner: &str) -> Result<()> {
 }
 
 impl Launch {
-    async fn prepare(
+    async fn credential(
         &self,
         home: &Path,
         url: &str,
         thread: &str,
         nonce: Option<String>,
-        extension: PathBuf,
-    ) -> Result<(Command, Credential)> {
-        let name = self.name.trim();
+        automatic: bool,
+    ) -> Result<(Credential, String)> {
+        let name = self.name.as_deref().unwrap_or("omp").trim();
         ensure!(
             !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\']),
             "expected an agent name, not a path"
@@ -188,6 +207,9 @@ impl Launch {
             }
             None => {
                 let mut body = request(nonce.take());
+                if automatic && self.topics.is_empty() {
+                    body["topics"] = json!(["#"]);
+                }
                 body["name"] = Value::String(name.into());
                 let response = client.request("enroll", body).await?;
                 let enrollment: Enrollment = serde_json::from_value(response)
@@ -209,12 +231,18 @@ impl Launch {
         // and live lease again with the scoped credential before handing it to omp.
         let agent = client.with_token(&credential.token)?;
         let state = Snapshot::get(&agent, thread).await?;
+        let title = state
+            .threads
+            .iter()
+            .find(|t| t.id == thread)
+            .context("missing thread")?
+            .title
+            .clone();
         let current = state.verify(name, &actor)?;
         if reuse && !self.topics.is_empty() && current.topics != self.topics {
             agent.request("subscribe", request(nonce)).await?;
         }
-        let command = self.command(extension, agent.origin(), thread, &credential.token);
-        Ok((command, credential))
+        Ok((credential, title))
     }
 
     fn command(&self, extension: PathBuf, origin: &str, thread: &str, token: &str) -> Command {
@@ -226,6 +254,7 @@ impl Launch {
             .env_remove("AGORA_HOME")
             .env_remove("AGORA_CONNECTION")
             .env_remove("AGORA_OWNER_TOKEN")
+            .env_remove("AGORA_AUTO")
             .env("AGORA_URL", origin)
             .env("AGORA_THREAD", thread)
             .env("AGORA_TOKEN", token);
@@ -249,7 +278,8 @@ impl Launch {
             "launch omp from an owner shell with AGORA_TOKEN unset"
         );
         let (path, _bundle) = extension(self.extension.as_deref())?;
-        let (mut command, _credential) = self.prepare(home, url, thread, nonce, path).await?;
+        let (credential, _) = self.credential(home, url, thread, nonce, false).await?;
+        let mut command = self.command(path, Client::new(url)?.origin(), thread, &credential.token);
         let status = command
             .status()
             .context("cannot start omp; check that it is installed on PATH")?;

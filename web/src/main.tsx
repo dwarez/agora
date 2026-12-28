@@ -5,7 +5,7 @@ import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOu
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
-import { Agents } from './Agents';
+import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
 import { Knowledge } from './Knowledge';
 import { Journal, Traces } from './Records';
@@ -145,6 +145,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
     </header>
     <main className="stack">
       <Failure error={error} retry={() => snapshot.refetch()} />
+      {!error && !!data?.omp_presence?.length && <UnassignedOmp labels={data.omp_presence} />}
       {other && page !== 'Catch up' && <button className="notice warning" onClick={() => setPage('Catch up')}>
         <Inbox />{other.pending} pending in {other.title}
       </button>}

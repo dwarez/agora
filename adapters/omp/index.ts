@@ -1,13 +1,14 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Agora } from "./client";
 import { Assistance } from "./assist";
+import { installAutomatic, type Settings } from "./automatic";
 import { configuration, eligible, inboxPage, queueStates, reply } from "./model";
 
 function output(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
-function registerTools(pi: ExtensionAPI, client: Agora) {
+function registerTools(pi: ExtensionAPI, client: Pick<Agora, "tool" | "assist">) {
   const z = pi.zod;
   const id = z.string().min(1);
   const body = z.string().min(1).max(16_384);
@@ -173,7 +174,12 @@ function registerTools(pi: ExtensionAPI, client: Agora) {
   });
 }
 
+export function automatic(pi: ExtensionAPI, settings: Settings) {
+  installAutomatic(pi, settings, client => registerTools(pi, client));
+}
+
 export default function agora(pi: ExtensionAPI) {
+  if (process.env.AGORA_AUTO) return automatic(pi, JSON.parse(process.env.AGORA_AUTO));
   if (!process.env.AGORA_THREAD && !process.env.AGORA_TOKEN) return;
   let client: Agora | undefined;
   const assist = process.env.AGORA_ASSIST === "1" ? new Assistance() : undefined;

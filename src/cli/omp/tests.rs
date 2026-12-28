@@ -55,7 +55,7 @@ fn child_receives_only_scoped_credentials_and_literal_arguments() {
 
 fn state(id: &str, agents: Value) -> Snapshot {
     serde_json::from_value(json!({
-        "thread": "review", "me": {"name": "Builder", "id": id}, "agents": agents
+        "thread": "review", "threads": [{"id":"review", "title":"Review"}], "me": {"name": "Builder", "id": id}, "agents": agents
     }))
     .unwrap()
 }

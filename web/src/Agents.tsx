@@ -6,6 +6,14 @@ import { Composer } from './Composer';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, submit, Time } from './ui';
 import { useCommand, useSpace } from './workspace';
 
+export function UnassignedOmp({ labels }: { labels: string[] }) {
+  return <section className="row meta presence" aria-label="Unassigned omp sessions">
+    <Terminal /><strong>Unassigned omp</strong>
+    <span>{labels.join(', ')}</span>
+    <span>Private. No conversation shared. Run <code>/agora</code> in omp to join a thread.</span>
+  </section>;
+}
+
 function ConnectOmp({ close }: { close: () => void }) {
   const { thread, agents } = useSpace();
   const taken = useMemo(() => new Set(agents.map(agent => agent.name.toLowerCase())), [agents]);

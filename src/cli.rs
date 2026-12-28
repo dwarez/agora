@@ -54,6 +54,14 @@ enum Command {
     Mcp,
     /// Launch interactive omp with a private, thread-scoped agent credential (owner)
     Omp(omp::Launch),
+    /// Enable automatic linking for plain omp. Supply --thread to link this project
+    OmpInstall {
+        /// Directory containing this profile's extensions (default: ~/.omp/agent/extensions)
+        #[arg(long)]
+        extensions: Option<PathBuf>,
+    },
+    #[command(hide = true)]
+    OmpBridge,
     /// Manage workspace backups (for messages, use history --archived)
     #[command(subcommand)]
     Archive(agora::archive::Archive),
@@ -96,13 +104,16 @@ pub async fn run() -> Result<()> {
             mcp::serve(&client, &thread).await?;
         }
         Command::Omp(launch) => {
-            let thread = thread
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .context("omp requires AGORA_THREAD or --thread")?;
-            launch.run(workspace()?, &url, thread, nonce).await?;
+            if let Some(thread) = thread.as_deref() {
+                launch.run(workspace()?, &url, thread, nonce).await?;
+            } else {
+                launch.automatic(workspace()?, &url)?;
+            }
         }
+        Command::OmpInstall { extensions } => {
+            omp::install(workspace()?, &url, thread.as_deref(), extensions).await?;
+        }
+        Command::OmpBridge => omp::bridge(workspace()?, &url).await?,
         Command::Operation(command) => {
             let worker_status = matches!(
                 command,

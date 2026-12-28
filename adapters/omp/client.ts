@@ -155,7 +155,8 @@ export class Agora {
       this.seen = seen;
       this.delay = 0;
       const offer = idle && this.assist?.notice(messages);
-      ui.setStatus("agora", `Agora: ${messages.length}${more ? "+" : ""} pending${offer ? ` | ${offer}` : ""}`);
+      const label = this.config.label ? `${this.config.label} | ` : "";
+      ui.setStatus("agora", `Agora: ${label}${messages.length}${more ? "+" : ""} pending${offer ? ` | ${offer}` : ""}`);
       if (arrivals) ui.notify(`Agora: ${arrivals} new. ${offer ? "Run /agora to review requests." : "Ask to check agora_inbox when ready."}`, "info");
     } catch (error) {
       if (!this.owns(this.ctx)) return this.close();

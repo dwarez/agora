@@ -20,12 +20,14 @@ use std::{
     io::Write,
     net::Ipv4Addr,
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{net::TcpListener, time};
 
+mod presence;
 mod updates;
+use presence::Presence;
 use updates::Updates;
 
 #[derive(RustEmbed)]
@@ -35,6 +37,7 @@ struct Assets;
 struct Service {
     pool: SqlitePool,
     owner_hash: [u8; 32],
+    omp_presence: Mutex<Presence>,
     updates: Updates,
     pending: tokio::sync::Notify,
 }
@@ -88,6 +91,7 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
     let state = Arc::new(Service {
         pool,
         owner_hash,
+        omp_presence: Mutex::default(),
         updates: Updates::new(),
         pending: tokio::sync::Notify::new(),
     });
@@ -174,6 +178,11 @@ async fn sweep(state: App) {
     let mut interval = time::interval(Duration::from_secs(5));
     loop {
         interval.tick().await;
+        state
+            .omp_presence
+            .lock()
+            .unwrap()
+            .expire(time::Instant::now());
         let attempt: Result<bool> = async {
             let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
             let changed = identity::expire(&mut tx, false).await?;
@@ -206,6 +215,21 @@ async fn command(
         .and_then(|s| s.strip_prefix("Bearer "))
         .ok_or_else(Error::unauthorized)?;
     let actor = identity::authenticate(&state.pool, &state.owner_hash, token).await?;
+    if op == "omp_presence" {
+        // Keep private heartbeats out of receipts, the journal and thread notifications.
+        actor.require_owner()?;
+        if !body.is_object() || !body["thread"].is_null() {
+            return Err(Error::bad(
+                "Expected a workspace heartbeat without a thread",
+            ));
+        }
+        state
+            .omp_presence
+            .lock()
+            .unwrap()
+            .update(body, time::Instant::now())?;
+        return Ok(Json(json!({"ok":true})));
+    }
     if op == "inbox" && !body["wait_seconds"].is_null() {
         let seconds = body["wait_seconds"]
             .as_u64()
@@ -227,7 +251,14 @@ async fn command(
             }
         }
     }
-    let result = dispatch(&state.pool, &actor, &op, &body).await?;
+    let mut result = dispatch(&state.pool, &actor, &op, &body).await?;
+    if op == "snapshot" && actor.owner() {
+        result["omp_presence"] = state
+            .omp_presence
+            .lock()
+            .unwrap()
+            .labels(time::Instant::now());
+    }
     if matches!(
         op.as_str(),
         "send" | "budget" | "resume" | "settle" | "worker" | "resume_all" | "workspace_budget"

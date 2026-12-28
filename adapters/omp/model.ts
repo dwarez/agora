@@ -1,4 +1,5 @@
 export interface Config {
+  label?: string;
   origin: string;
   thread: string;
   token: string;
