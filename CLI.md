@@ -191,8 +191,10 @@ Shell commands inside `agora omp` and `agora memory run` cannot fall back to the
 
 Save a private `--kind policy` document with the mandatory rules you have reviewed. Save optional preferences separately as `--kind preference`. Imported Markdown, chat messages and retrieved notes never become policy. Only the exact current revision you pin is eligible.
 
+Without `--allow-read`, the session follows normal project links and can join a shared thread. `--collection` alone only selects a project citation.
+
 ```sh
-agora memory run --policy ID@REVISION --preference OTHER_ID@REVISION --collection personal
+agora memory run --policy ID@REVISION --preference OTHER_ID@REVISION --collection personal --allow-read
 agora memory usage --baseline full.jsonl --trial trial.jsonl --kb-root /absolute/path/to/vault
 ```
 

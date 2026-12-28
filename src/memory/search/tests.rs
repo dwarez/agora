@@ -339,6 +339,40 @@ async fn passage_candidates_respect_scope_revisions_and_specific_identifiers() -
 }
 
 #[tokio::test]
+async fn date_questions_match_iso_paths_without_crossing_days_or_relaxing_strict_search()
+-> anyhow::Result<()> {
+    let mut db = setup().await?;
+    for (date, body) in [
+        ("2026-10-01", "Moved the queue."),
+        ("2026-01-10", "Deleted the queue."),
+        ("2026-10-11", "Reverted the queue."),
+    ] {
+        let doc = Document::new(format!("Daily/{date}.md"), "journal".into(), body.into());
+        append(&mut db, None, &doc).await?;
+    }
+    for query in [
+        "Where did the October 1 queue go?",
+        "What changed on 1 Oct 2026?",
+    ] {
+        let page = search(&mut db, None, &json!({"query":query,"passages":true})).await?;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["snippet"], "Moved the queue.");
+        assert_eq!(
+            search(&mut db, None, &json!({"query":query})).await?["items"],
+            json!([])
+        );
+    }
+    for query in [
+        "Did October have 1 queue?",
+        "What changed on October 1 2025?",
+    ] {
+        let page = search(&mut db, None, &json!({"query":query,"passages":true})).await?;
+        assert_eq!(page["items"], json!([]));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn filters_and_links_apply_before_pagination() -> anyhow::Result<()> {
     let mut db = setup().await?;
     let mut doc = Document::new("Review.md".into(), "journal".into(), "project entry".into());

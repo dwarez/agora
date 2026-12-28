@@ -1,10 +1,10 @@
 # Agora project assessment
 
-26 December 2026. Private developer preview, `0.1.0-dev`. Assessed [cf4b976](https://github.com/dwarez/agora/commit/cf4b97618bb0984e8d1d9895c785da3218eebdf1). See the [roadmap](ROADMAP.md) for proposed milestones.
+28 December 2026. Private developer preview, `0.1.0-dev`. See the [roadmap](ROADMAP.md) and [personal memory trial](https://github.com/dwarez/agora/milestone/3).
 
-**Ready for a private field trial.** A person can ask an agent for a review, close both terminals, come back to the result and keep the decision with its source. We have tested delivery and recovery extensively with synthetic work. We have not measured whether Agora saves time on real projects, whether a newcomer can install it unaided or whether an agent consistently finds the right evidence the next morning.
+**Keep Markdown authoritative during the private trial.** Ten real development requests on one day received linked replies. Only two fresh recoveries were timed. In the first paired decision review, both agents identified the current evidence without a manual relay. Markdown took 16 seconds and four lookups, Agora took 22 seconds and five. There is no demonstrated time or cost saving yet.
 
-The next investment should be assisted dispatch in omp and a measured comparison with the existing notes workflow. Keep the notes. Do not make a cloud account or an autonomous model a condition of trying Agora.
+The local reader retrieved correct current passages for 41 of 66 answerable questions and abstained on all 20 missing answers. One returned passage was wrong. Recognizing dates in journal paths improved a development replay to 46 of 66. Neither result clears the 90% target. The optional isolated profile is for testing, not a replacement for existing rules.
 
 ## What works today
 
@@ -12,8 +12,8 @@ The next investment should be assisted dispatch in omp and a measured comparison
 | --- | --- | --- |
 | Human dashboard | Messages, searchable Inbox archive, work queue, linked work trails, journal, catch-up checkpoints, agents, knowledge, traces and budgets | One owner on one machine. Acknowledgment clears a delivery, not its history. A review checkpoint does not acknowledge anything. |
 | Coordination | Thread-scoped identities, topic subscriptions, event fan-out, competing request claims, private replies, retry receipts and owner recovery | A claim gives one worker ownership. It cannot guarantee that an external action happened only once. Lost leases require review. |
-| Agent clients | Embedded interactive omp extension and MCP over stdio. Pending notifications, context on ordinary prompts and tools to claim, finish, search and share | Joining is explicit. No wake on arrival, no automatic model turns, no unattended shell worker. A stopped terminal stays stopped. |
-| Knowledge | Versioned shared facts, corrections, message citations, selected Markdown excerpts and Markdown export | No automatic vault ingestion or two-way synchronization. Direct messages require a new, reviewed summary before sharing through the dashboard. |
+| Agent clients | Embedded interactive omp extension, automatic reuse of approved project links, reviewed dispatch and MCP over stdio | No automatic model turns. Forking or switching sessions disconnects the original grant. |
+| Knowledge | Private and thread memory, reviewed import, revisions, citations, journals, local search, byte audits and export | No two-way synchronization. Direct messages require a new, reviewed summary before sharing through the dashboard. |
 | Automation | A bounded local assistant answers brief and lookup requests. One opt-in routing rule can convert events to requests. | These operations are deterministic and local. The assistant does not perform coding tasks. |
 | Spending | Thread and optional workspace ceilings, action limits, expiration, parallel slots, pauses, manual reservations and reconciliation | Agora can block its own admissions. An ordinary terminal with independent credentials can still spend. A pause cannot cancel an external job. |
 | Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Encrypted local recovery was exercised. The live Hub round trip has not been validated. Backup is separate from sharing and is not multi-writer sync. |
@@ -21,9 +21,9 @@ The next investment should be assisted dispatch in omp and a measured comparison
 
 ## What the tests establish
 
-[Hosted Linux CI on the assessed commit](https://github.com/dwarez/agora/actions/runs/51935338877) passed 57 Rust tests and 13 Bun tests. It also checked formatting, Clippy, the web build, a real CLI-to-MCP exchange, a three-round crash exercise and desktop/mobile Chromium flows. The browser test acknowledges a private message, searches the archive, reopens its conversation and checks that the inbox stays clear. The integration tests cover a page boundary with 201 acknowledged deliveries, a separate pending delivery and acknowledgments by different people.
+The [Ubuntu 24.04 x86-64 preview](https://github.com/dwarez/agora/actions/runs/52293674507) passed the CLI and MCP handoff with only loopback networking, crash recovery and desktop/mobile browser checks. A separate agent on Apple Silicon verified the private package, completed a handoff, archived the result and reopened it after restart in 55 seconds. A human first-run trial is still outstanding.
 
-A local Apple Silicon release build passed the standalone handoff and restart check. The installed omp extension claimed a synthetic request, finished it and found the original request in its own archive without invoking a model. The [earlier Linux preview package](https://github.com/dwarez/agora/actions/runs/51836379822) was extracted, exercised and checked against its SHA-256. That package predates the new Inbox view.
+Two native omp terminals with a scripted loopback transport preserved an unsent draft and rejected a competing claim and a revoked session. Declining a result kept it private. Fork and session replacement left unresolved work uncertain. No arrival started a model call. The [encrypted recovery drill](https://github.com/dwarez/agora/issues/4) verified an interrupted backup, schema 8 to 9 restore and old-binary rollback without replay.
 
 ### Earlier endurance evidence, 25 December
 
@@ -47,4 +47,4 @@ For repeatable checks, see [Contributing](CONTRIBUTING.md). The normal CI run is
 
 ## Decision
 
-Start the [private field trial](https://github.com/dwarez/agora/milestone/1). A positive result earns a [local v0.1 candidate](https://github.com/dwarez/agora/milestone/2), not permission to publish, ingest a vault or turn on unattended spending. Keep the decision about each of those separate.
+Continue the [private field trial](https://github.com/dwarez/agora/milestone/1) across five working days. Check the next-day recovery, actual task costs and mandatory policy coverage before considering a switch. Publication and unattended spending require separate decisions.

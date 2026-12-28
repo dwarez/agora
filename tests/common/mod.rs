@@ -27,7 +27,7 @@ impl Server {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
-        let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
+        let mut log = BufReader::new(process.stderr.as_mut().unwrap()).lines();
         let banner = timeout(Duration::from_secs(5), log.next_line()).await??;
         let url = banner
             .as_deref()

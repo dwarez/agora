@@ -94,6 +94,35 @@ struct Match {
     coverage: Option<(Vec<String>, usize)>,
 }
 
+fn calendar_pair(query: &str, first: &str, second: &str) -> Option<String> {
+    let (month, day) = if let Ok(month) = first.parse::<chrono::Month>() {
+        (month, second)
+    } else {
+        (second.parse().ok()?, first)
+    };
+    if day.len() > 2 {
+        return None;
+    }
+    let day = day.parse::<u32>().ok()?;
+    let number = month.number_from_month();
+    chrono::NaiveDate::from_ymd_opt(2000, number, day)?;
+    let raw = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty());
+    if !raw
+        .clone()
+        .zip(raw.skip(1))
+        .any(|pair| pair == (first, second))
+    {
+        return None;
+    }
+    let name = month.name();
+    let short = &name[..3];
+    Some(format!(
+        "(path : \"{number:02} {day:02}\" OR \"{name} {day}\" OR \"{day} {name}\" OR \"{short} {day}\" OR \"{day} {short}\" OR \"{first} {second}\")"
+    ))
+}
+
 impl Match {
     fn strict(words: &[&str]) -> Self {
         Self {
@@ -109,24 +138,31 @@ impl Match {
             ));
         }
         let mut terms = Vec::new();
-        let mut anchors = Vec::new();
-        for word in words {
-            if word.chars().any(char::is_numeric)
-                || (word.chars().any(char::is_uppercase)
-                    && word.chars().skip(1).all(char::is_lowercase)
-                    && !query.starts_with(word))
+        let mut anchors = String::new();
+        let mut words = words.iter().copied().peekable();
+        while let Some(word) = words.next() {
+            let term = if let Some(date) = words
+                .peek()
+                .and_then(|next| calendar_pair(query, word, next))
             {
-                anchors.push(*word);
-            }
-            let term = format!("\"{word}\"");
+                words.next();
+                write!(anchors, "{date} AND ").unwrap();
+                date
+            } else {
+                if word.chars().any(char::is_numeric)
+                    || (word.starts_with(char::is_uppercase)
+                        && word.chars().skip(1).all(char::is_lowercase)
+                        && !query.starts_with(word))
+                {
+                    write!(anchors, "\"{word}\" AND ").unwrap();
+                }
+                format!("\"{word}\"")
+            };
             if !terms.contains(&term) {
                 terms.push(term);
             }
         }
-        let mut expression = terms.join(" OR ");
-        if !anchors.is_empty() {
-            expression = format!("{} AND ({expression})", conjunction(&anchors));
-        }
+        let expression = format!("{anchors}({})", terms.join(" OR "));
         Ok(Self {
             expression,
             coverage: Some((terms, 1)),
