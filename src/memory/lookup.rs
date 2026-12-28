@@ -7,7 +7,8 @@ use sqlx::Connection;
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Journal {
-        day: String,
+        day: Option<String>,
+        source: Option<String>,
         #[serde(default)]
         structured: bool,
         #[serde(default)]
@@ -115,9 +116,20 @@ pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> R
     let result = match request {
         Request::Journal {
             day,
+            source,
             offset,
             structured,
-        } => super::journal::recall(&mut tx, collection, &day, offset, structured).await?,
+        } => {
+            super::journal::recall(
+                &mut tx,
+                collection,
+                day.as_deref(),
+                source.as_deref(),
+                offset,
+                structured,
+            )
+            .await?
+        }
         Request::Search {
             query,
             offset,

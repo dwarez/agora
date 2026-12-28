@@ -185,12 +185,16 @@ impl Memory {
                 let day = chrono::Local::now().format("%Y-%m-%d").to_string();
                 let id = request["id"].as_str().context("Missing citation")?;
                 let revision = request["revision"].as_i64().context("Missing revision")?;
-                let body = json!({
+                let mut body = json!({
                     "nonce":format!("private-journal:{day}:{key}"),"day":day,
                     "body":request["body"],"status":request["status"],"next":request["next"],
                     "source":format!("agora:memory:{id}:{revision}"),
                     "grant":{"policy":input["policy"],"collection":input["collection"],"id":id,"revision":revision}
                 });
+                if !request["supersedes"].is_null() {
+                    ensure!(input["readJournal"] == true, "Journal read grant required");
+                    body["supersedes"] = request["supersedes"].clone();
+                }
                 let owner = agora::Actor {
                     id: "owner".into(),
                     name: "Owner".into(),

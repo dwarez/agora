@@ -13,7 +13,7 @@ fn digest(collection: &str, text: &str) -> String {
     )
 }
 
-const FIELDS: [&str; 4] = ["status", "source", "owner", "next"];
+const FIELDS: [&str; 5] = ["status", "source", "owner", "next", "supersedes"];
 
 fn changed() -> Error {
     Error::conflict("Journal changed outside append. Review it in the owner workspace")
@@ -40,39 +40,110 @@ fn summary<'a>(block: &'a str, entry: &Value) -> Result<&'a str> {
     body.strip_suffix('\n').ok_or_else(changed)
 }
 
+#[derive(sqlx::FromRow)]
+struct Daily {
+    id: String,
+    revision: i64,
+    day: String,
+    body: String,
+    meta: Json<Value>,
+}
+
+fn calendar(day: &str) -> Result<()> {
+    if day.len() != 10 || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err() {
+        return Err(Error::bad("Use a local calendar date YYYY-MM-DD"));
+    }
+    Ok(())
+}
+
+async fn visit(
+    db: &mut Db,
+    collection: &str,
+    day: Option<&str>,
+    source: Option<&str>,
+    mut handle: impl FnMut(&Daily, &Value, &str, &str) -> Result<bool>,
+) -> Result<()> {
+    use std::{collections::HashSet, future::poll_fn};
+    if let Some(day) = day {
+        calendar(day)?;
+    }
+    let prefix = source.map(|id| format!("agora:memory:{id}:"));
+    let mut replaced = HashSet::new();
+    let mut rows = sqlx::query_as::<_, Daily>(
+        "SELECT id,revision,meta->>'day' AS day,body,meta FROM memory
+         WHERE thread IS NULL AND collection='' AND kind='journal' AND current=1 AND deleted=0
+           AND path='Journal/'||substr(meta->>'day',1,7)||'/'||(meta->>'day')||'.md'
+           AND (?1 IS NULL OR meta->>'day' >= ?1)
+           AND EXISTS (SELECT 1 FROM json_each(meta,'$.entries')
+               WHERE value->>'collection'=?2 AND (?1 IS NULL OR meta->>'day'=?1 OR value->>'supersedes' IS NOT NULL))
+         ORDER BY path DESC"
+    ).bind(day).bind(collection).fetch(db);
+    while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx))
+        .await
+        .transpose()?
+    {
+        for entry in row.meta["entries"].as_array().into_iter().flatten().rev() {
+            if entry["collection"] != collection
+                || prefix
+                    .as_ref()
+                    .is_some_and(|p| !entry["source"].as_str().is_some_and(|s| s.starts_with(p)))
+            {
+                continue;
+            }
+            let selected = day.is_none_or(|d| d == row.day);
+            if !selected && entry["supersedes"].is_null() {
+                continue;
+            }
+            let block = verified(collection, &row.body, entry)?;
+            if let Some(old) = entry["supersedes"].as_str() {
+                if !block.ends_with(&format!("  - supersedes: {old}\n")) {
+                    return Err(changed());
+                }
+                replaced.insert(old.to_owned());
+            }
+            if selected {
+                let token = format!(
+                    "{}:{}:{}",
+                    row.day,
+                    entry["start"],
+                    entry["digest"].as_str().ok_or_else(changed)?
+                );
+                if !replaced.remove(&token) && handle(&row, entry, block, &token)? {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn recall(
     db: &mut Db,
     collection: &str,
-    day: &str,
+    day: Option<&str>,
+    source: Option<&str>,
     offset: u32,
     structured: bool,
 ) -> Result<Value> {
-    let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
-        .map_err(|_| Error::bad("Use a local calendar date YYYY-MM-DD"))?;
-    let path = date.format("Journal/%Y-%m/%Y-%m-%d.md").to_string();
-    let row: Option<(String, i64, String, Json<Value>)> = sqlx::query_as(
-        "SELECT id,revision,body,meta FROM memory WHERE thread IS NULL AND collection='' AND path=? AND kind='journal' AND current=1 AND deleted=0"
-    ).bind(path).fetch_optional(db).await?;
     let mut items = Vec::new();
-    if let Some((id, revision, text, meta)) = row {
-        let entries = meta["entries"].as_array().into_iter().flatten().rev();
-        for (index, entry) in entries
-            .filter(|e| e["collection"] == collection)
-            .enumerate()
-            .skip(offset as usize)
-        {
-            if items.len() == 5 {
-                return Ok(json!({"items":items, "next":index}));
-            }
-            let block = verified(collection, &text, entry)?;
+    let mut index = 0u64;
+    let mut next = None;
+    visit(db, collection, day, source, |row, entry, block, token| {
+        if items.len() == 5 {
+            next = Some(index);
+            return Ok(true);
+        }
+        index += 1;
+        if index > u64::from(offset) {
             items.push(if structured {
-                json!({"id":id,"revision":revision,"status":entry["status"],"summary":summary(block, entry)?.replace("\n  ", "\n")})
+                json!({"id":row.id,"revision":row.revision,"status":entry["status"],"summary":summary(block, entry)?.replace("\n  ", "\n")})
             } else {
-                json!({"id":id,"revision":revision,"text":block})
+                json!({"id":row.id,"revision":row.revision,"day":row.day,"entry":token,"text":block})
             });
         }
-    }
-    Ok(json!({"items":items,"next":null}))
+        Ok(false)
+    }).await?;
+    Ok(json!({"items":items,"next":next}))
 }
 
 pub(super) fn preview<'a, 'b>(
@@ -127,8 +198,30 @@ pub(super) async fn log(
         }
     }
     let day = text(body, "day", 10)?;
-    if day.len() != 10 || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err() {
-        return Err(Error::bad("Use a local calendar date YYYY-MM-DD"));
+    calendar(day)?;
+    if !body["supersedes"].is_null() {
+        let target = text(body, "supersedes", 96)?;
+        let (old_day, _) = target
+            .split_once(':')
+            .ok_or_else(|| Error::bad("Expected a journal entry reference"))?;
+        let grant = &body["grant"];
+        let mut found = false;
+        visit(
+            db,
+            text(grant, "collection", 64)?,
+            Some(old_day),
+            Some(text(grant, "id", 64)?),
+            |_, _, _, token| {
+                found = token == target;
+                Ok(found)
+            },
+        )
+        .await?;
+        if !found || old_day > day {
+            return Err(Error::conflict(
+                "Expected a current journal entry for this citation",
+            ));
+        }
     }
     let path = format!("Journal/{}/{day}.md", &day[..7]);
     let previous:Option<Document>=sqlx::query_as("SELECT * FROM memory WHERE thread IS ? AND collection='' AND path=? AND current=1 AND deleted=0").bind(scope).bind(&path).fetch_optional(&mut *db).await?;

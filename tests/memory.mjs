@@ -134,6 +134,36 @@ try {
   assert.equal(clean[1].status, 'done');
   assert.equal(clean[1].summary, 'Café 4');
   assert(!JSON.stringify(clean).includes('Private step'));
+  const previousDay = '2020-02-29';
+  const scoped = (fields = {}) => local(['memory', 'resolve'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection: 'personal', readJournal: true, request: { op: 'journal', ...fields } }));
+  const correction = request => local(['memory', 'record'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection: 'personal', journal: true, readJournal: true, request }));
+  const prior = await workspace.call(workspace.owner, 'memory_log', {
+    day: previousDay, body: 'Use the old release.', status: 'decided', source: `agora:memory:${first.id}:${first.revision}`,
+    grant: { policy: `${privateDoc.id}@1`, collection: 'personal', id: first.id, revision: first.revision },
+  });
+  const original = scoped({ source: first.id }).items[0];
+  assert.equal(original.day, previousDay);
+  assert.equal(scoped({ offset: 5 }).items.at(-1).entry, original.entry);
+  assert.throws(() => scoped({ day: '2021-02-29' }), /calendar date/);
+  const fix = { id: first.id, revision: first.revision, supersedes: original.entry, key: 'correction', body: 'Use the stable release.', status: 'decided' };
+  assert.throws(() => record(fix), /read grant/);
+  assert.throws(() => correction({ ...fix, id: updated.id, revision: updated.revision }), /current journal entry/);
+  const accepted = correction(fix);
+  assert.deepEqual(correction(fix), accepted);
+  assert.throws(() => correction({ ...fix, key: 'racing-fix' }), /current journal entry/);
+  assert.deepEqual(scoped({ day: previousDay }).items, []);
+  assert.deepEqual(scoped({ day: previousDay, structured: true }).items, []);
+  assert.match(memory('get', prior.id).body, /old release/);
+  const fresh = scoped({ source: first.id }).items;
+  assert.equal(fresh.length, 1);
+  assert.match(fresh[0].text, /stable release/);
+  correction({ ...fix, supersedes: fresh[0].entry, key: 'second-correction', body: 'Wait for signoff.', status: 'blocked' });
+  assert.equal(scoped({ source: first.id }).items.length, 1);
+  assert.equal(structured().items[0].summary, 'Wait for signoff.');
+  assert(!JSON.stringify(scoped({ source: first.id })).includes('release'));
+  assert.equal(get(first).revision, first.revision);
   const revised = memory('get', day.id);
   memory('save', day.path, revised.body.replace('Café 4', 'Secret'), '--kind', 'journal', '--id', day.id, '--expected', String(revised.revision));
   assert.throws(() => recall(), /Journal changed outside append/);
@@ -158,7 +188,7 @@ try {
   assert.equal(memory(...filter, '--source', 'unrelated').items.length, 0);
   const exported = join(root, 'exit');
   const report = memory('export', exported);
-  assert.equal(report.counts.documents, logged.id === receipt.id ? 6 : 7);
+  assert.equal(report.counts.documents, 5 + new Set([logged.id, receipt.id, prior.id]).size);
   assert.deepEqual(memory('verify', exported).counts, report.counts);
   const nested = join(root, 'nested');
   await mkdir(join(nested, 'Engineering', 'API'), { recursive: true });
