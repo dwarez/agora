@@ -13,7 +13,40 @@ fn digest(collection: &str, text: &str) -> String {
     )
 }
 
-pub(super) async fn recall(db: &mut Db, collection: &str, day: &str, offset: u32) -> Result<Value> {
+const FIELDS: [&str; 4] = ["status", "source", "owner", "next"];
+
+fn changed() -> Error {
+    Error::conflict("Journal changed outside append. Review it in the owner workspace")
+}
+
+fn verified<'a>(collection: &str, text: &'a str, entry: &Value) -> Result<&'a str> {
+    entry["start"]
+        .as_u64()
+        .zip(entry["end"].as_u64())
+        .and_then(|(start, end)| text.get(start as usize..end as usize))
+        .filter(|s| entry["digest"] == digest(collection, s))
+        .ok_or_else(changed)
+}
+
+fn summary<'a>(block: &'a str, entry: &Value) -> Result<&'a str> {
+    let mut body = block.strip_prefix("- [owner] ").ok_or_else(changed)?;
+    for key in FIELDS.into_iter().rev() {
+        if let Some(value) = entry[key].as_str() {
+            body = body
+                .strip_suffix(&format!("  - {key}: {value}\n"))
+                .ok_or_else(changed)?;
+        }
+    }
+    body.strip_suffix('\n').ok_or_else(changed)
+}
+
+pub(super) async fn recall(
+    db: &mut Db,
+    collection: &str,
+    day: &str,
+    offset: u32,
+    structured: bool,
+) -> Result<Value> {
     let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
         .map_err(|_| Error::bad("Use a local calendar date YYYY-MM-DD"))?;
     let path = date.format("Journal/%Y-%m/%Y-%m-%d.md").to_string();
@@ -31,17 +64,12 @@ pub(super) async fn recall(db: &mut Db, collection: &str, day: &str, offset: u32
             if items.len() == 5 {
                 return Ok(json!({"items":items, "next":index}));
             }
-            let block = entry["start"]
-                .as_u64()
-                .zip(entry["end"].as_u64())
-                .and_then(|(start, end)| text.get(start as usize..end as usize))
-                .filter(|s| entry["digest"] == digest(collection, s))
-                .ok_or_else(|| {
-                    Error::conflict(
-                        "Journal changed outside append. Review it in the owner workspace",
-                    )
-                })?;
-            items.push(json!({"id":id,"revision":revision,"text":block}));
+            let block = verified(collection, &text, entry)?;
+            items.push(if structured {
+                json!({"id":id,"revision":revision,"status":entry["status"],"summary":summary(block, entry)?.replace("\n  ", "\n")})
+            } else {
+                json!({"id":id,"revision":revision,"text":block})
+            });
         }
     }
     Ok(json!({"items":items,"next":null}))
@@ -129,7 +157,7 @@ pub(super) async fn log(
     )
     .unwrap();
     let mut fields = json!({"actor":actor.id,"line":line});
-    for key in ["status", "source", "owner", "next"] {
+    for key in FIELDS {
         if !body[key].is_null() {
             let value = text(body, key, 2048)?;
             if key == "status" && !matches!(value, "open" | "blocked" | "done" | "decided") {

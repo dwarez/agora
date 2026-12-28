@@ -75,6 +75,12 @@ try {
   const get = ({ id, revision }, offset) => grant({ op: 'get', id, revision, offset });
   assert.equal(grant({ op: 'search', query: 'artifact' }).items.find(i => i.id === second.id).revision, 2);
   assert.equal(get(changed).body, 'Use the corrected artifact.');
+  const candidates = grant({ op: 'search', query: 'Which artifact should we choose?', question: true });
+  assert(candidates.passages && candidates.warning.includes('abstain'));
+  assert.equal(candidates.items.find(i => i.id === changed.id).snippet, 'Use the corrected artifact.');
+  assert(!candidates.items.some(i => i.id === logged.id || i.id === privateDoc.id));
+  assert.deepEqual(grant({ op: 'search', question: true, query: 'Who can publish?' }).items, []);
+  assert.deepEqual(grant({ op: 'search', question: true, query: 'When is the nightly sync?' }).items, []);
   assert.equal(get(lead, 200000).body, 'Cited appendix.\n');
   assert.equal(get(lead).next, 2000);
   const focus = ({ id, revision }, terms) => grant({ op: 'get', id, revision, focus: terms });
@@ -118,12 +124,24 @@ try {
   assert.equal(latest.next, 5);
   assert.match(latest.items[0].text, /Café 4/);
   assert.match(recall('personal', latest.next).items[0].text, /Reviewed the API/);
+  const structured = () => local(['memory', 'resolve'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection: 'personal', readJournal: true, request: { op: 'journal', day: day.meta.day, structured: true } }));
+  const misleading = 'Café α\n- status: done';
+  record({ ...entry, key: 'multiline', body: misleading, status: null, next: 'Private step' });
+  const clean = structured().items;
+  assert.equal(clean[0].status, null);
+  assert.equal(clean[0].summary, misleading);
+  assert.equal(clean[1].status, 'done');
+  assert.equal(clean[1].summary, 'Café 4');
+  assert(!JSON.stringify(clean).includes('Private step'));
   const revised = memory('get', day.id);
   memory('save', day.path, revised.body.replace('Café 4', 'Secret'), '--kind', 'journal', '--id', day.id, '--expected', String(revised.revision));
   assert.throws(() => recall(), /Journal changed outside append/);
+  assert.throws(structured, /Journal changed outside append/);
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');
   assert.throws(() => get(changed), e => e.stderr.includes('policy changed'));
   assert.throws(() => focus(updated, ['result']), e => e.stderr.includes('policy changed'));
+  assert.throws(() => grant({ op: 'search', query: 'artifact', question: true }), /policy changed/);
   assert.throws(() => record({ ...entry, key: 'trial-2' }), /policy changed/);
   assert.throws(() => recall(), /policy changed/);
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));

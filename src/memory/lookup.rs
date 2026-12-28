@@ -9,10 +9,14 @@ enum Request {
     Journal {
         day: String,
         #[serde(default)]
+        structured: bool,
+        #[serde(default)]
         offset: u32,
     },
     Search {
         query: String,
+        #[serde(default)]
+        question: bool,
         #[serde(default)]
         offset: u32,
     },
@@ -109,15 +113,29 @@ pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> R
     let mut tx = db.begin().await?;
     check(&mut tx, pin, collection).await?;
     let result = match request {
-        Request::Journal { day, offset } => {
-            super::journal::recall(&mut tx, collection, &day, offset).await?
+        Request::Journal {
+            day,
+            offset,
+            structured,
+        } => super::journal::recall(&mut tx, collection, &day, offset, structured).await?,
+        Request::Search {
+            query,
+            offset,
+            question,
+        } => {
+            let mut page = search::search(
+                &mut tx,
+                None,
+                &json!({"query":query,"collection":collection,"limit":5,"brief":true,"offset":offset,"passages":question}),
+            )
+            .await?;
+            if question {
+                page["warning"] = json!(
+                    "Candidate passages only. Answer only from explicit support, cite the matching id and revision, otherwise abstain."
+                );
+            }
+            page
         }
-        Request::Search { query, offset } => search::search(
-            &mut tx,
-            None,
-            &json!({"query":query,"collection":collection,"limit":5,"brief":true,"offset":offset}),
-        )
-        .await?,
         Request::Get {
             id,
             revision,
