@@ -99,6 +99,25 @@ try {
   const report = memory('export', exported);
   assert.equal(report.counts.documents, 6);
   assert.deepEqual(memory('verify', exported).counts, report.counts);
+  const nested = join(root, 'nested');
+  await mkdir(join(nested, 'Engineering', 'API'), { recursive: true });
+  await mkdir(join(nested, 'Engine'));
+  await writeFile(join(nested, 'Engineering', 'Engineering.md'), 'Private area overview.');
+  await writeFile(join(nested, 'Engineering', 'API', 'API.md'), 'Private service overview.');
+  await writeFile(join(nested, 'Engine', 'Engine.md'), 'Unrelated prefix.');
+  await writeFile(join(nested, 'Engineering', 'API', 'Project.md'), '---\nrepos: [org/api]\n---\nLeaf');
+  const group = ['import', nested, '--collection', 'nested'];
+  const select = () => memory('route', root, '--repo', 'org/api', '--collection', 'nested');
+  memory(...group, '--apply', memory(...group).digest);
+  const initial = select();
+  assert.deepEqual(initial.guides.map(g => g.path), ['Engineering/Engineering.md', 'Engineering/API/API.md']);
+  assert(!JSON.stringify(initial).includes('Private'));
+  const parent = initial.guides[1];
+  memory('save', parent.path, 'Revised service overview.', '--kind', 'guide', '--id', parent.id, '--expected', '1');
+  assert.equal(select().guides[1].revision, 2);
+  assert.deepEqual(route(root).guides, []);
+  memory('delete', parent.id, '--expected', '2');
+  assert.deepEqual(select().guides, [initial.guides[0]]);
   console.log('passed: reviewed private import, project routing and ambiguity, long document, disconnected restart, journal, stale policy refusal and export');
 } finally {
   await workspace.close();

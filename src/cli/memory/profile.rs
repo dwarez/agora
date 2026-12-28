@@ -51,10 +51,19 @@ impl Route {
             cwd.is_dir() && !self.collection.trim().is_empty(),
             "Use a directory and an approved collection"
         );
-        let rows:Vec<(String,i64,String,String,Json<Value>)>=sqlx::query_as("SELECT id,revision,path,kind,meta FROM memory WHERE thread IS NULL AND collection=? AND current=1 AND deleted=0 AND kind NOT IN ('attachment','policy','preference') ORDER BY path").bind(self.collection).fetch_all(pool).await?;
+        let rows: Vec<(String, i64, String, String, Json<Value>)> = sqlx::query_as(
+            "SELECT id, revision, path, kind, json_object('paths',meta->'paths','repos',meta->'repos')
+             FROM memory WHERE thread IS NULL AND collection=? AND current=1 AND deleted=0
+             AND kind NOT IN ('attachment','policy','preference')
+             AND (kind='guide' OR meta->'paths' IS NOT NULL OR meta->'repos' IS NOT NULL)
+             ORDER BY path",
+        )
+        .bind(self.collection)
+        .fetch_all(pool)
+        .await?;
         let mut best = None;
         let mut chosen = Vec::new();
-        for (id, revision, path, kind, meta) in rows {
+        for (id, revision, path, kind, meta) in &rows {
             let score = meta["paths"]
                 .as_array()
                 .into_iter()
@@ -81,7 +90,25 @@ impl Route {
             }
             chosen.push(json!({"id":id,"revision":revision,"kind":kind,"path":path,"reason":if score.is_some(){"Project path match"}else{"Approved repository match"}}));
         }
-        Ok(json!({"ambiguous":chosen.len()>1,"matches":chosen}))
+        let mut guides = Vec::new();
+        if let [note] = chosen.as_slice() {
+            let selected = Path::new(note["path"].as_str().unwrap());
+            for (id, revision, path, kind, _) in &rows {
+                let file = Path::new(path);
+                if kind != "guide" || selected == file {
+                    continue;
+                }
+                if let Some(dir) = file.parent()
+                    && dir.file_name() == file.file_stem()
+                    && file.extension().is_some_and(|ext| ext == "md")
+                    && selected.starts_with(dir)
+                {
+                    guides.push(json!({"id":id,"revision":revision,"path":path,"kind":kind,"reason":"Parent folder guide"}));
+                }
+            }
+            guides.sort_unstable_by_key(|item| item["path"].as_str().unwrap().matches('/').count());
+        }
+        Ok(json!({"ambiguous":chosen.len()>1,"matches":chosen,"guides":guides}))
     }
 }
 
@@ -181,6 +208,13 @@ impl Run {
             if let Some(note) = route["matches"].get(0) {
                 context["reference"] = note.clone();
                 evidence.push(note.clone());
+            }
+            if self.allow_read
+                && let Some(guides) = route["guides"].as_array()
+                && !guides.is_empty()
+            {
+                context["guides"] = route["guides"].clone();
+                evidence.extend_from_slice(guides);
             }
         }
         let profile = format!("agora-{}", self.policy.replace('@', "-"));
