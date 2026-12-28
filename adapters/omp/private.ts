@@ -4,20 +4,20 @@ import type { Settings } from "./automatic";
 import { installBriefings } from "./client";
 import { eligible } from "./model";
 
-export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { policy: string; collection: string }) {
+export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { policy: string; collection: string; journal?: boolean }) {
   let session: string | undefined;
   const lifetime = new AbortController();
   const owns = (ctx: ExtensionContext) => !lifetime.signal.aborted && ctx.hasUI &&
     eligible(ctx.mode, ctx.agent.kind, ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), session);
   installBriefings(pi, () => undefined, ctx => session && owns(ctx) ? settings.memory : undefined);
 
-  async function lookup(ctx: ExtensionContext, signal: AbortSignal, request: object) {
+  async function lookup(ctx: ExtensionContext, signal: AbortSignal, request: object, command = "resolve") {
     if (!session || !owns(ctx)) throw new Error("Private memory is not available in this session");
     const { promise, resolve, reject } = Promise.withResolvers<string>();
-    const child = execFile(settings.binary, ["--home", settings.home, "memory", "resolve"], {
+    const child = execFile(settings.binary, ["--home", settings.home, "memory", command], {
       env: { PATH: "" }, timeout: 5000, signal: AbortSignal.any([signal, lifetime.signal]),
     }, (error, stdout) => {
-      if (error) reject(new Error("Private lookup failed. Check the citation and pinned policy in the owner terminal."));
+      if (error) reject(new Error(command === "record" ? "Journal append unconfirmed. Verify the entry before retrying with identical input and key." : "Private lookup failed. Check the citation and pinned policy in the owner terminal."));
       else resolve(stdout);
     });
     child.stdin?.on("error", () => child.kill());
@@ -44,13 +44,23 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
       parameters: z.object({ id: z.string().min(1), revision: z.number().int().positive(), offset: z.number().int().optional(), focus: z.array(z.string().min(1).max(80)).min(1).max(6).optional() }),
       execute: (_call, args, signal, _update, context) => lookup(context, signal, { op: "get", ...args }),
     });
-    ctx.ui.setStatus("agora", "Agora: private, read only");
+    if (grant.journal) pi.registerTool({
+      name: "agora_journal_append", label: "Append private journal entry", approval: "write",
+      description: "Append one concise update to today's private owner journal. Cite a current document id and revision. Choose a unique stable key for this entry; retry only identical input with the same key today. Never include secrets.",
+      parameters: z.object({
+        id: z.string().min(1), revision: z.number().int().positive(),
+        key: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/), body: z.string().min(1).max(2048),
+        status: z.enum(["open", "blocked", "done", "decided"]), next: z.string().max(512).optional(),
+      }),
+      execute: (_call, args, signal, _update, context) => lookup(context, signal, args, "record"),
+    });
+    ctx.ui.setStatus("agora", grant.journal ? "Agora: private, journal append" : "Agora: private, read only");
   });
   const detach = async () => {
     lifetime.abort();
     if (session) {
       session = undefined;
-      await pi.setActiveTools(pi.getActiveTools().filter(name => name !== "agora_memory_search" && name !== "agora_memory_get"));
+      await pi.setActiveTools(pi.getActiveTools().filter(name => name !== "agora_memory_search" && name !== "agora_memory_get" && name !== "agora_journal_append"));
     }
   };
   pi.on("session_branch", detach);

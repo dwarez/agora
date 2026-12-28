@@ -91,9 +91,24 @@ try {
     assert.throws(() => focus(outside, ['test']), e => e.stderr.includes('No current text'));
   }
   assert.throws(() => grant({ op: 'search', query: '', collection: '' }), e => e.stderr.includes('Invalid private'));
+  const record = (request, journal = true) => local(['memory', 'record'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection: 'personal', journal, request }));
+  const entry = { id: updated.id, revision: updated.revision, key: 'trial-1', body: 'Reviewed the API.', status: 'done' };
+  assert.throws(() => record(entry, false), /Journal grant required/);
+  assert.throws(() => record({ ...entry, revision: 1 }), /No current text/);
+  assert.throws(() => record({ ...entry, id: privateDoc.id, revision: 1 }), /No current text/);
+  const receipt = record(entry);
+  assert.deepEqual(record(entry), receipt);
+  assert.throws(() => record({ ...entry, body: 'Different' }), /Nonce reused/);
+  const day = memory('get', receipt.id);
+  assert.equal(day.collection, '');
+  assert.equal(day.thread, null);
+  assert.equal(day.meta.entries.at(-1).source, `agora:memory:${updated.id}:${updated.revision}`);
+  assert.equal(day.body.split('Reviewed the API.').length, 2);
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');
   assert.throws(() => get(changed), e => e.stderr.includes('policy changed'));
   assert.throws(() => focus(updated, ['result']), e => e.stderr.includes('policy changed'));
+  assert.throws(() => record({ ...entry, key: 'trial-2' }), /policy changed/);
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));
   assert.throws(() => memory('run', '--policy', `${changed.id}@2`), e => e.stderr.includes('owner policy'));
   memory('log', 'Check the disputed release\nbefore deployment.', '--day', '2026-12-29', '--status', 'blocked', '--source', 'Überprüfung: Build', '--owner', 'Review', '--next', 'Inspect failure');
@@ -108,7 +123,7 @@ try {
   assert.equal(memory(...filter, '--source', 'unrelated').items.length, 0);
   const exported = join(root, 'exit');
   const report = memory('export', exported);
-  assert.equal(report.counts.documents, 6);
+  assert.equal(report.counts.documents, logged.id === receipt.id ? 6 : 7);
   assert.deepEqual(memory('verify', exported).counts, report.counts);
   const nested = join(root, 'nested');
   await mkdir(join(nested, 'Engineering', 'API'), { recursive: true });

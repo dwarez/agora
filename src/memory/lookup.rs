@@ -78,7 +78,7 @@ fn focused(body: &str, terms: &[String]) -> Result<Value> {
     Ok(Value::Array(excerpts))
 }
 
-pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> Result<Value> {
+pub(super) async fn check(db: &mut Db, pin: &str, collection: &str) -> Result<()> {
     let (policy, version) = pin
         .split_once('@')
         .ok_or_else(|| Error::bad("Pin a current owner policy"))?;
@@ -88,16 +88,21 @@ pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> R
     if collection.trim().is_empty() || collection.len() > 64 {
         return Err(Error::bad("Expected an approved collection"));
     }
-    let request: Request =
-        serde_json::from_value(input).map_err(|_| Error::bad("Invalid private memory request"))?;
-    let mut tx = db.begin().await?;
     let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND actor='owner' AND kind='policy' AND current=1 AND deleted=0 AND collection='' AND thread IS NULL)")
-        .bind(policy).bind(version).fetch_one(&mut *tx).await?;
+        .bind(policy).bind(version).fetch_one(db).await?;
     if !active {
         return Err(Error::forbidden(
             "Owner policy changed. Relaunch with a current pin",
         ));
     }
+    Ok(())
+}
+
+pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> Result<Value> {
+    let request: Request =
+        serde_json::from_value(input).map_err(|_| Error::bad("Invalid private memory request"))?;
+    let mut tx = db.begin().await?;
+    check(&mut tx, pin, collection).await?;
     let result = match request {
         Request::Search { query, offset } => search::search(
             &mut tx,

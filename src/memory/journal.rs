@@ -37,6 +37,21 @@ pub(super) async fn log(
     scope: Option<&str>,
     body: &Value,
 ) -> Result<Document> {
+    if let Some(grant) = body.get("grant") {
+        actor.require_owner()?;
+        if scope.is_some() {
+            return Err(Error::bad("Journal grants are private"));
+        }
+        let collection = text(grant, "collection", 64)?;
+        lookup::check(db, text(grant, "policy", 64)?, collection).await?;
+        let current: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND collection=? AND current=1 AND deleted=0 AND thread IS NULL AND kind!='attachment')")
+            .bind(text(grant,"id",64)?).bind(grant["revision"].as_i64()).bind(collection).fetch_one(&mut *db).await?;
+        if !current {
+            return Err(Error::missing(
+                "No current text at that citation in the approved collection",
+            ));
+        }
+    }
     let day = text(body, "day", 10)?;
     if day.len() != 10 || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err() {
         return Err(Error::bad("Use a local calendar date YYYY-MM-DD"));

@@ -32,6 +32,8 @@ pub(super) enum Memory {
     Run(profile::Run),
     #[command(hide = true)]
     Resolve,
+    #[command(hide = true)]
+    Record,
     /// Select a cited passage or abstain using a trusted offline reader
     Ask(ask::Ask),
     /// Search this scope (private unless a thread is selected)
@@ -167,6 +169,41 @@ impl Memory {
     ) -> Result<()> {
         let output = match self {
             Self::Usage(cmd) => cmd.run()?,
+            Self::Record => {
+                let input: Value = serde_json::from_reader(io::stdin().lock())?;
+                ensure!(input["journal"] == true, "Journal grant required");
+                let request = &input["request"];
+                let key = request["key"].as_str().context("Missing journal key")?;
+                ensure!(
+                    !key.is_empty()
+                        && key.len() <= 80
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+                    "Invalid journal key"
+                );
+                let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let id = request["id"].as_str().context("Missing citation")?;
+                let revision = request["revision"].as_i64().context("Missing revision")?;
+                let body = json!({
+                    "nonce":format!("private-journal:{day}:{key}"),"day":day,
+                    "body":request["body"],"status":request["status"],"next":request["next"],
+                    "source":format!("agora:memory:{id}:{revision}"),
+                    "grant":{"policy":input["policy"],"collection":input["collection"],"id":id,"revision":revision}
+                });
+                let owner = agora::Actor {
+                    id: "owner".into(),
+                    name: "Owner".into(),
+                    thread: None,
+                };
+                agora::dispatch(
+                    &local(home, thread.as_deref(), true).await?,
+                    &owner,
+                    "memory_log",
+                    body,
+                )
+                .await?
+            }
             Self::Resolve => {
                 let mut data: Value = serde_json::from_reader(io::stdin().lock())?;
                 let pool = local(home, thread.as_deref(), false).await?;
