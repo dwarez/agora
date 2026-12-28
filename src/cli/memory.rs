@@ -34,6 +34,8 @@ pub(super) enum Memory {
     Resolve,
     #[command(hide = true)]
     Record,
+    #[command(hide = true)]
+    Amend,
     /// Select a cited passage or abstain using a trusted offline reader
     Ask(ask::Ask),
     /// Search this scope (private unless a thread is selected)
@@ -180,6 +182,27 @@ impl Memory {
     ) -> Result<()> {
         let output = match self {
             Self::Usage(cmd) => cmd.run()?,
+            Self::Amend => {
+                let input: Value = serde_json::from_reader(io::stdin().lock())?;
+                let edit = &input["edit"];
+                let request = &input["request"];
+                let id = edit["id"].as_str().context("Missing project edit grant")?;
+                let revision = edit["revision"]
+                    .as_i64()
+                    .context("Missing project revision")?;
+                let body = json!({
+                    "id":id, "expected":revision, "collection":input["collection"],
+                    "patch":{"policy":input["policy"],"before":request["before"],"after":request["after"]},
+                    "nonce":format!("private-amend:{id}:{revision}")
+                });
+                agora::dispatch(
+                    &local(home, thread.as_deref(), true).await?,
+                    &owner(),
+                    "memory_save",
+                    body,
+                )
+                .await?
+            }
             Self::Record => {
                 let input: Value = serde_json::from_reader(io::stdin().lock())?;
                 ensure!(input["journal"] == true, "Journal grant required");

@@ -243,6 +243,29 @@ try {
   }));
   assert.throws(() => readScratch('personal'), /No current text/);
   assert.equal(readScratch('scratch').body, 'Second decision');
+  const amend = (edit, before, after, options = {}) => local(['memory', 'amend'], offline, JSON.stringify({
+    policy: `${privateDoc.id}@2`, collection: 'scratch', edit, ...options, request: { before, after, id: first.id },
+  }));
+  assert.throws(() => amend(null, 'Second', 'New'), /edit grant/);
+  assert.throws(() => amend(revisedNote, 'Second', 'New', { policy: `${privateDoc.id}@1` }), /policy changed/);
+  assert.throws(() => amend(revisedNote, 'Second', 'New', { collection: 'personal' }), /collection/);
+  assert.throws(() => amend(first, 'uses', 'used', { collection: 'personal' }), /SQL-native/);
+  assert.throws(() => amend(saved, 'First', 'New'), /changed/);
+  assert.throws(() => amend(revisedNote, 'absent', 'New'), /unique exact/);
+  assert.throws(() => amend(revisedNote, 'e', 'New'), /unique exact/);
+  assert.throws(() => amend(revisedNote, '', 'New'), /nonempty/);
+  assert.throws(() => amend(revisedNote, 'Second', 'Second'), /Expected a change/);
+  assert.throws(() => amend(revisedNote, 'Second', 'Ω'.repeat(2049)), /4096/);
+  const retryPatch = () => amend(revisedNote, 'Second', 'Reviewed [[Σ]]');
+  const patched = retryPatch();
+  assert.equal(patched.revision, 3);
+  assert.deepEqual(retryPatch(), patched);
+  assert.throws(() => amend(revisedNote, 'Second', 'Third'), /Nonce reused/);
+  assert.equal(memory('get', saved.id, '--revision', '2').body, 'Second decision');
+  assert.equal(memory('get', saved.id).body, 'Reviewed [[Σ]] decision');
+  assert.equal(memory('search', '--collection', 'scratch', '--backlink', 'Σ').items[0].revision, 3);
+  assert.equal(scratch(nested)[0].revision, 3);
+  assert.throws(() => local(['memory','run','--policy',`${privateDoc.id}@2`,'--collection','scratch','--allow-read','--edit-note',`${saved.id}@3`], offline), /No matching project/);
   assert.throws(() => author(...draft, '--id', saved.id, '--expected', '1'), /changed/);
   console.log('passed: reviewed private import, project routing and ambiguity, long document, disconnected restart, journal, stale policy refusal and export');
 } finally {

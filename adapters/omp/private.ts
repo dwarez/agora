@@ -4,7 +4,7 @@ import type { Settings } from "./automatic";
 import { installBriefings } from "./client";
 import { eligible } from "./model";
 
-export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { policy: string; collection: string; journal?: boolean; readJournal?: boolean }) {
+export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { policy: string; collection: string; journal?: boolean; readJournal?: boolean; edit?: { id: string; revision: number } }) {
   let session: string | undefined;
   const lifetime = new AbortController();
   const owns = (ctx: ExtensionContext) => !lifetime.signal.aborted && ctx.hasUI &&
@@ -17,8 +17,9 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
     const child = execFile(settings.binary, ["--home", settings.home, "memory", command], {
       env: { PATH: "" }, timeout: 5000, signal: AbortSignal.any([signal, lifetime.signal]),
     }, (error, stdout) => {
-      if (error) reject(new Error(command === "record" ? "Journal append unconfirmed. Verify the entry before retrying with identical input and key." : "Private lookup failed. Check the citation and pinned policy in the owner terminal."));
-      else resolve(stdout);
+      if (!error) return resolve(stdout);
+      if (command === "amend") return reject(new Error("Correction unconfirmed. Check the current project revision before continuing."));
+      reject(new Error(command === "record" ? "Journal append unconfirmed. Verify the entry before retrying with identical input and key." : "Private lookup failed. Check the citation and pinned policy in the owner terminal."));
     });
     child.stdin?.on("error", () => child.kill());
     child.stdin?.end(JSON.stringify({ ...grant, request }));
@@ -65,13 +66,20 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
         ...args, supersedes: args.supersedes || undefined,
       }, "record"),
     });
-    ctx.ui.setStatus("agora", grant.journal ? "Agora: private, journal append" : "Agora: private, read only");
+    if (grant.edit) pi.registerTool({
+      name: "agora_note_amend", label: "Correct project note", approval: "write",
+      description: `Make one exact correction to ${grant.edit.id} at revision ${grant.edit.revision}. Read first. Supply a unique verbatim passage and its replacement, each at most 4096 UTF-8 bytes. No secrets. Cite the returned revision thereafter.`,
+      parameters: z.object({ before: z.string().min(1).max(4096), after: z.string().min(1).max(4096) }),
+      execute: (_call, args, signal, _update, context) => lookup(context, signal, args, "amend"),
+    });
+    const rights = [grant.journal && "journal append", grant.edit && "one note edit"].filter(Boolean);
+    ctx.ui.setStatus("agora", `Agora: private, ${rights.join(", ") || "read only"}`);
   });
   const detach = async () => {
     lifetime.abort();
     if (session) {
       session = undefined;
-      const privateTools = ["agora_memory_search", "agora_memory_get", "agora_journal_append", "agora_journal_read"];
+      const privateTools = ["agora_memory_search", "agora_memory_get", "agora_journal_append", "agora_journal_read", "agora_note_amend"];
       await pi.setActiveTools(pi.getActiveTools().filter(name => !privateTools.includes(name)));
     }
   };

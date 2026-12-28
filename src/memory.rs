@@ -259,6 +259,47 @@ async fn check_destination(db: &mut Db, collection: &str, path: &str) -> Result<
     Ok(())
 }
 
+async fn amend(db: &mut Db, previous: &Document, patch: &Value) -> Result<Document> {
+    if previous.deleted
+        || previous.thread.is_some()
+        || previous.collection.is_empty()
+        || previous.origin.is_some()
+        || previous.actor != "owner"
+        || !matches!(previous.kind.as_str(), "note" | "decision")
+    {
+        return Err(Error::forbidden(
+            "Expected a current SQL-native project note",
+        ));
+    }
+    lookup::check(db, text(patch, "policy", 64)?, &previous.collection).await?;
+    let snippet = |key: &str| {
+        patch[key]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 4096)
+            .ok_or_else(|| Error::bad("Supply nonempty before and after text up to 4096 bytes"))
+    };
+    let before = snippet("before")?;
+    let after = snippet("after")?;
+    let start = previous
+        .body
+        .find(before)
+        .filter(|&i| previous.body.rfind(before) == Some(i))
+        .ok_or_else(|| Error::conflict("Expected a unique exact match in the routed note"))?;
+    if before == after {
+        return Err(Error::bad("Expected a change"));
+    }
+    let mut next = Document::new(
+        previous.path.clone(),
+        previous.kind.clone(),
+        previous.body.clone(),
+    );
+    next.body.replace_range(start..start + before.len(), after);
+    next.collection.clone_from(&previous.collection);
+    next.meta.clone_from(&previous.meta);
+    next.meta["links"] = json!(links::links(&next.path, &next.body));
+    append(db, Some(previous), &next).await
+}
+
 async fn save(
     db: &mut Db,
     actor: &Actor,
@@ -314,6 +355,22 @@ async fn save(
         }
         None
     };
+    if let Some(patch) = body.get("patch") {
+        actor.require_owner()?;
+        if delete || collection.is_none() {
+            return Err(Error::bad(
+                "Project corrections require a private collection",
+            ));
+        }
+        return amend(
+            db,
+            previous
+                .as_ref()
+                .ok_or_else(|| Error::bad("Expected an existing project note"))?,
+            patch,
+        )
+        .await;
+    }
     let mut doc = if delete {
         let prev = previous.as_ref().unwrap();
         let mut d = Document::new(prev.path.clone(), prev.kind.clone(), String::new());

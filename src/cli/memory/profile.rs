@@ -139,6 +139,9 @@ pub(in crate::cli) struct Run {
     /// Allow read-only private tools for this collection instead of joining project threads
     #[arg(long, requires = "collection")]
     allow_read: bool,
+    /// Allow one exact correction to the matching SQL-native project note (ID@REVISION)
+    #[arg(long, requires = "allow_read", value_name = "ID@REVISION")]
+    edit_note: Option<String>,
     /// Permit today's private journal appends with a current citation
     #[arg(long, requires = "allow_read")]
     allow_journal: bool,
@@ -230,6 +233,24 @@ impl Run {
                 route["ambiguous"] != true,
                 "Ambiguous project mappings. Inspect memory route before proceeding"
             );
+            if let Some(pin) = self.edit_note {
+                let note = &route["matches"][0];
+                let id = note["id"].as_str().context("No matching project note")?;
+                let revision = note["revision"]
+                    .as_i64()
+                    .context("Missing project revision")?;
+                ensure!(
+                    pin == format!("{id}@{revision}"),
+                    "Pin the current routed project note"
+                );
+                let native: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND kind IN ('note','decision') AND origin IS NULL AND actor='owner' AND current=1 AND deleted=0)")
+                    .bind(id).bind(revision).fetch_one(pool).await?;
+                ensure!(
+                    native,
+                    "Only SQL-native notes and decisions can be corrected"
+                );
+                settings["read"]["edit"] = json!({"id":id,"revision":revision});
+            }
             if let Some(note) = route["matches"].get(0) {
                 context["reference"] = note.clone();
                 evidence.push(note.clone());
