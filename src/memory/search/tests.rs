@@ -167,6 +167,12 @@ async fn journal_filters_include_earlier_entries_and_imported_owners() -> anyhow
         json!({"entries":[{"status":"blocked","source":"Überprüfung: Test 17"},{"status":"done","source":"Incident B"}]}),
     );
     append(&mut db, None, &doc).await?;
+    for (status, source) in [("done", "überprüfung"), ("blocked", "incident")] {
+        assert_eq!(
+            search(&mut db, None, &json!({"status":status,"source":source})).await?["items"],
+            json!([])
+        );
+    }
     for (status, source) in [
         ("blocked", "überprüfung"),
         ("blocked", "tEst 17"),
@@ -190,6 +196,31 @@ async fn journal_filters_include_earlier_entries_and_imported_owners() -> anyhow
         search(&mut db, None, &json!({"status":"open"})).await?["items"],
         json!([])
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn question_modifiers_do_not_hide_evidence_or_relax_literal_searches() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let doc = Document::new(
+        "Roster.md".into(),
+        "note".into(),
+        "Long Beach supervisors rotate weekly.".into(),
+    );
+    append(&mut db, None, &doc).await?;
+    for q in [
+        "How frequently do Long Beach supervisors rotate?",
+        "How long before supervisors rotate?",
+    ] {
+        let answers = search(&mut db, None, &json!({"query":q})).await?;
+        assert_eq!(answers["items"][0]["path"], "Roster.md");
+    }
+    for q in ["frequently rotate", "Where is Short Beach?", "How often?"] {
+        assert_eq!(
+            search(&mut db, None, &json!({"query":q})).await?["items"],
+            json!([])
+        );
+    }
     Ok(())
 }
 

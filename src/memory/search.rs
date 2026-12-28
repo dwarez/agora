@@ -34,7 +34,8 @@ struct Filters<'a> {
 const QUESTION_WORDS: &[&str] = &[
     "a", "an", "the", "what", "who", "when", "where", "which", "why", "how", "many", "much",
     "does", "do", "did", "is", "are", "was", "were", "can", "should", "we", "i", "our", "for",
-    "to", "of", "on", "in", "at", "by", "with", "and", "from",
+    "to", "of", "on", "in", "at", "by", "with", "and", "from", "until", "since", "during",
+    "before", "after", "about", "will", "would", "could", "have", "has", "had", "be", "been",
 ];
 
 fn terms(query: &str) -> Result<String> {
@@ -44,11 +45,25 @@ fn terms(query: &str) -> Result<String> {
     let question = query.ends_with('?');
     let mut expression = String::new();
     let mut count = 0;
+    let mut after_how = false;
     for word in query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
     {
-        if question && QUESTION_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w)) {
+        let measure = after_how
+            && [
+                "long",
+                "often",
+                "frequently",
+                "far",
+                "soon",
+                "early",
+                "late",
+            ]
+            .iter()
+            .any(|w| word.eq_ignore_ascii_case(w));
+        after_how = question && word.eq_ignore_ascii_case("how");
+        if measure || (question && QUESTION_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w))) {
             continue;
         }
         count += 1;
@@ -61,6 +76,23 @@ fn terms(query: &str) -> Result<String> {
 }
 
 impl<'a> Filters<'a> {
+    fn constraints(&self, sql: &mut QueryBuilder<'a, Sqlite>, document: bool) {
+        let field = if document { "d.meta" } else { "value" };
+        if let Some(status) = self.status {
+            sql.push(" AND json_extract(")
+                .push(field)
+                .push(",'$.status') = ")
+                .push_bind(status);
+        }
+        if let Some(source) = self.source.filter(|s| !s.is_empty() && s.is_ascii()) {
+            sql.push(" AND instr(lower(json_extract(")
+                .push(field)
+                .push(",'$.source')),lower(")
+                .push_bind(source)
+                .push(")) > 0");
+        }
+    }
+
     fn apply(&self, sql: &mut QueryBuilder<'a, Sqlite>) {
         for (field, value) in [
             ("d.kind", self.kind),
@@ -71,27 +103,12 @@ impl<'a> Filters<'a> {
                 sql.push(" AND ").push(field).push(" = ").push_bind(value);
             }
         }
-        if let Some(status) = self.status {
-            sql.push(" AND (json_extract(d.meta,'$.status') = ")
-                .push_bind(status)
-                .push(
-                    " OR (d.kind='journal' AND EXISTS (
-                    SELECT 1 FROM json_each(d.meta,'$.entries') WHERE type='object'
-                    AND json_extract(value,'$.status') = ",
-                )
-                .push_bind(status)
-                .push(")))");
-        }
-        if let Some(source) = self.source.filter(|s| !s.is_empty() && s.is_ascii()) {
-            sql.push(" AND (instr(lower(json_extract(d.meta,'$.source')),lower(")
-                .push_bind(source)
-                .push(
-                    ")) > 0 OR (d.kind='journal' AND EXISTS (
-                    SELECT 1 FROM json_each(d.meta,'$.entries') WHERE type='object'
-                    AND instr(lower(json_extract(value,'$.source')),lower(",
-                )
-                .push_bind(source)
-                .push(")) > 0)))");
+        if self.status.is_some() || self.source.is_some_and(|s| !s.is_empty() && s.is_ascii()) {
+            sql.push(" AND ((1");
+            self.constraints(sql, true);
+            sql.push(") OR (d.kind='journal' AND EXISTS (SELECT 1 FROM json_each(d.meta,'$.entries') WHERE type='object'");
+            self.constraints(sql, false);
+            sql.push(")))");
         }
         if let Some(facet) = &self.facet {
             let name = match facet {
@@ -242,9 +259,12 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
         let meta: Value = row.try_get("meta")?;
         if let Some(source) = &unicode_source {
             let matches = |entry: &Value| {
-                entry["source"]
-                    .as_str()
-                    .is_some_and(|s| s.to_lowercase().contains(source))
+                filters
+                    .status
+                    .is_none_or(|status| entry["status"] == status)
+                    && entry["source"]
+                        .as_str()
+                        .is_some_and(|s| s.to_lowercase().contains(source))
             };
             if !(matches(&meta)
                 || (row.try_get::<&str, _>("kind")? == "journal"
