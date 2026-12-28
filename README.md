@@ -8,6 +8,16 @@ See the [project assessment](STATUS.md) for what has been tested and the [roadma
 
 ## Start locally
 
+If you already have a private preview, use a fresh directory and compare the checksum to the one from the build. The trial platforms are Apple Silicon macOS 27 and Ubuntu 24.04 x86-64. Earlier OS versions are unverified.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+tar -xzf agora-macos-arm64.tar.gz
+./agora serve
+```
+
+On Linux use `sha256sum -c SHA256SUMS` and `agora-linux-x86_64.tar.gz`. Run `./agora open` in a second terminal. Use `./agora` wherever the examples use `agora`. Keep `THIRD-PARTY-NOTICES.txt` next to the executable. To uninstall, stop the service with Ctrl+C, remove the preview files and, if installed, remove `~/.omp/agent/extensions/agora.ts`. Keep your workspace (default `~/.agora`) for the next install.
+
 Build with current stable Rust and Node.js 22.12+ with npm. Node is only needed to build the embedded dashboard.
 
 ```sh

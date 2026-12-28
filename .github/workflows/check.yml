@@ -60,13 +60,16 @@ jobs:
         run: |
           if [ "$PREVIEW" = true ]; then
             cargo build --locked --release
-            tar -C target/release -czf "$RUNNER_TEMP/agora-linux-x86_64.tar.gz" agora
-            (cd "$RUNNER_TEMP" && sha256sum agora-linux-x86_64.tar.gz | tee SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz)
+            mkdir "$RUNNER_TEMP/preview"
+            node scripts/preview.mjs "$RUNNER_TEMP/preview"
+            (cd "$RUNNER_TEMP/preview" && sha256sum -c SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz -C "$RUNNER_TEMP")
+            test -s "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt"
           else
             cp target/debug/agora "$RUNNER_TEMP/agora"
           fi
       - name: Check standalone CLI and MCP handoff
-        run: node tests/standalone.mjs "$RUNNER_TEMP/agora"
+        run: |
+          sudo unshare --net bash -ec 'ip link set lo up; exec runuser -u "$1" -- "$2" tests/standalone.mjs "$3"' _ "$(id -un)" "$(command -v node)" "$RUNNER_TEMP/agora"
       - name: Rehearse memory migration without the source vault
         run: node tests/memory.mjs "$RUNNER_TEMP/agora"
       - name: Race live clients and recover after a crash
@@ -81,8 +84,8 @@ jobs:
         with:
           name: agora-linux-x86_64-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/agora-linux-x86_64.tar.gz
-            ${{ runner.temp }}/SHA256SUMS
+            ${{ runner.temp }}/preview/agora-linux-x86_64.tar.gz
+            ${{ runner.temp }}/preview/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
