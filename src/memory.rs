@@ -51,6 +51,20 @@ impl Document {
     }
 }
 
+pub fn validate_collection(label: &str) -> Result<()> {
+    if label.len() > 64
+        || !label.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(Error::bad(
+            "Use a 1-64 character collection label starting with a letter or digit; only ASCII letters, digits, dot, dash and underscore",
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_path(path: &str) -> Result<()> {
     if path.len() > 1024
         || path.contains(['\\', ':'])
@@ -196,6 +210,55 @@ async fn history(db: &mut Db, scope: Option<&str>, body: &Value) -> Result<Value
     Ok(json!({"items":items,"more":more}))
 }
 
+fn validate_routes(meta: &Value) -> Result<()> {
+    for name in ["paths", "repos"] {
+        let Some(items) = meta[name].as_array() else {
+            continue;
+        };
+        for item in items.iter().filter_map(Value::as_str) {
+            if item.trim().is_empty() || item.chars().any(char::is_control) {
+                return Err(Error::bad(format!("Invalid {name} entry")));
+            }
+            if name == "paths"
+                && (!(item.starts_with('/') || item.starts_with("~/"))
+                    || item.starts_with("~//")
+                    || item.strip_suffix('*').unwrap_or(item).contains('*')
+                    || item.split('/').any(|part| matches!(part, "." | "..")))
+            {
+                return Err(Error::bad(
+                    "Use absolute or ~/ project paths with an optional trailing *",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn check_destination(db: &mut Db, collection: &str, path: &str) -> Result<()> {
+    // Import reconciliation also tracks tombstones and the source of a move
+    // resolved with --keep-local, even after subsequent owner edits.
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM memory WHERE thread IS NULL AND collection=?1 AND current=1 AND path=?2
+            UNION ALL
+            SELECT 1 FROM memory i WHERE i.thread IS NULL AND i.collection=?1
+              AND i.actor='owner:import-local' AND i.meta->>'$.import_review.path'=?2
+              AND NOT EXISTS(SELECT 1 FROM memory newer WHERE newer.id=i.id
+                AND newer.revision>i.revision AND newer.actor IN ('owner:import','owner:import-local'))
+        )",
+    )
+    .bind(collection)
+    .bind(path)
+    .fetch_one(db)
+    .await?;
+    if taken {
+        return Err(Error::conflict(
+            "Path already tracked in this collection; review the existing document",
+        ));
+    }
+    Ok(())
+}
+
 async fn save(
     db: &mut Db,
     actor: &Actor,
@@ -203,9 +266,25 @@ async fn save(
     body: &Value,
     delete: bool,
 ) -> Result<Document> {
+    let collection = if let Some(value) = body.get("collection") {
+        actor.require_owner()?;
+        if scope.is_some() {
+            return Err(Error::forbidden("Named collections are private"));
+        }
+        let label = value
+            .as_str()
+            .ok_or_else(|| Error::bad("Expected a collection label"))?;
+        validate_collection(label)?;
+        Some(label)
+    } else {
+        None
+    };
     let expected = integer(body, "expected")?;
     let previous = if !body["id"].is_null() {
         let doc = read(db, scope, text(body, "id", 64)?, None).await?;
+        if collection.is_some_and(|label| label != doc.collection) {
+            return Err(Error::conflict("Cannot change a document's collection"));
+        }
         if doc.kind == "fact" {
             return Err(Error::bad("Use remember to update a fact"));
         }
@@ -259,7 +338,8 @@ async fn save(
             d.meta = prev.meta.clone();
         }
         if let Some(prev) = &previous
-            && !prev.collection.is_empty()
+            && prev.origin.is_some()
+            && body.get("meta").is_some()
         {
             for field in [
                 "frontmatter",
@@ -272,6 +352,8 @@ async fn save(
             ] {
                 if let Some(value) = prev.meta.get(field) {
                     d.meta[field] = value.clone();
+                } else {
+                    d.meta.as_object_mut().unwrap().remove(field);
                 }
             }
         }
@@ -279,13 +361,21 @@ async fn save(
         d
     };
     if let Some(prev) = &previous {
-        if !prev.collection.is_empty() && prev.path != doc.path {
+        if prev.origin.is_some() && prev.path != doc.path {
             return Err(Error::conflict(
                 "Rename imported documents in the source collection",
             ));
         }
-        doc.collection = prev.collection.clone();
-        doc.origin = prev.origin.clone();
+        doc.collection.clone_from(&prev.collection);
+        doc.origin.clone_from(&prev.origin);
+    } else if let Some(label) = collection {
+        doc.collection = label.into();
+    }
+    if !doc.collection.is_empty() && doc.origin.is_none() {
+        validate_routes(&doc.meta)?;
+        if previous.as_ref().is_none_or(|prev| prev.path != doc.path) {
+            check_destination(db, &doc.collection, &doc.path).await?;
+        }
     }
     doc.actor = actor.id.clone();
     doc.thread = scope.map(String::from);

@@ -138,7 +138,7 @@ pub async fn lookup(db: &mut Db, pin: &str, collection: &str, input: Value) -> R
             let mut page = search::search(
                 &mut tx,
                 None,
-                &json!({"query":query,"collection":collection,"limit":5,"brief":true,"offset":offset,"passages":question}),
+                &json!({"query":query,"collection":collection,"limit":5,"brief":true,"offset":offset,"passages":question,"scoped":true}),
             )
             .await?;
             if question {

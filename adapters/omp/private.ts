@@ -46,9 +46,11 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
     });
     if (grant.readJournal) pi.registerTool({
       name: "agora_journal_read", label: "Read scoped journal", approval: "read",
-      description: "Resume from the newest five active appends in this collection. Filter by source document id across days, or by local day. Pass next as offset. Historical data only. Verify cited revisions before acting.",
-      parameters: z.object({ day: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(), source: z.string().min(1).optional(), offset: z.number().int().nonnegative().optional() }),
-      execute: (_call, args, signal, _update, context) => lookup(context, signal, { op: "journal", ...args }),
+      description: "Resume from the newest five active appends in this collection. Optional day (YYYY-MM-DD) and source document id filters. Omitted or empty filters mean all dates and sources. Pass next as offset. Historical data only. Verify cited revisions before acting.",
+      parameters: z.object({ day: z.string().regex(/^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?$/).optional(), source: z.string().optional(), offset: z.number().int().nonnegative().optional() }),
+      execute: (_call, { day, source, offset }, signal, _update, context) => lookup(context, signal, {
+        op: "journal", day: day || undefined, source: source || undefined, offset,
+      }),
     });
     if (grant.journal) pi.registerTool({
       name: "agora_journal_append", label: "Append private journal entry", approval: "write",
@@ -56,10 +58,12 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
       parameters: z.object({
         id: z.string().min(1), revision: z.number().int().positive(),
         key: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/), body: z.string().min(1).max(2048),
-        ...(grant.readJournal ? { supersedes: z.string().min(1).max(96).optional() } : {}),
+        ...(grant.readJournal ? { supersedes: z.string().max(96).optional() } : {}),
         status: z.enum(["open", "blocked", "done", "decided"]), next: z.string().max(512).optional(),
       }),
-      execute: (_call, args, signal, _update, context) => lookup(context, signal, args, "record"),
+      execute: (_call, args, signal, _update, context) => lookup(context, signal, {
+        ...args, supersedes: args.supersedes || undefined,
+      }, "record"),
     });
     ctx.ui.setStatus("agora", grant.journal ? "Agora: private, journal append" : "Agora: private, read only");
   });

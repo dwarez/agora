@@ -83,6 +83,9 @@ pub(super) enum Memory {
         body: String,
         #[arg(long, default_value = "note")]
         kind: String,
+        /// Write directly to a named private collection (local owner only)
+        #[arg(long, value_name = "LABEL")]
+        collection: Option<String>,
         #[arg(long, requires = "expected")]
         id: Option<String>,
         #[arg(long, requires = "id")]
@@ -159,6 +162,14 @@ async fn local(home: &Path, thread: Option<&str>, write: bool) -> Result<SqliteP
     Ok(pool)
 }
 
+fn owner() -> agora::Actor {
+    agora::Actor {
+        id: "owner".into(),
+        name: "Owner".into(),
+        thread: None,
+    }
+}
+
 impl Memory {
     pub(super) async fn run(
         self,
@@ -191,22 +202,33 @@ impl Memory {
                     "source":format!("agora:memory:{id}:{revision}"),
                     "grant":{"policy":input["policy"],"collection":input["collection"],"id":id,"revision":revision}
                 });
+                if request["next"]
+                    .as_str()
+                    .is_some_and(|s| s.trim().is_empty())
+                {
+                    body["next"] = Value::Null;
+                }
                 if !request["supersedes"].is_null() {
                     ensure!(input["readJournal"] == true, "Journal read grant required");
                     body["supersedes"] = request["supersedes"].clone();
                 }
-                let owner = agora::Actor {
-                    id: "owner".into(),
-                    name: "Owner".into(),
-                    thread: None,
-                };
                 agora::dispatch(
                     &local(home, thread.as_deref(), true).await?,
-                    &owner,
+                    &owner(),
                     "memory_log",
                     body,
                 )
                 .await?
+            }
+            cmd @ Self::Save {
+                collection: Some(_),
+                ..
+            } => {
+                // Older services ignore collection on save and would write to the default scope.
+                let pool = local(home, thread.as_deref(), true).await?;
+                let (op, mut data) = cmd.request()?;
+                data["nonce"] = Value::String(nonce.unwrap_or_else(agora::id));
+                agora::dispatch(&pool, &owner(), op, data).await?
             }
             Self::Resolve => {
                 let mut data: Value = serde_json::from_reader(io::stdin().lock())?;
@@ -255,7 +277,6 @@ impl Memory {
                 if let Some(nonce) = nonce {
                     data["nonce"] = json!(nonce);
                 }
-                data.as_object_mut().unwrap().retain(|_, v| !v.is_null());
                 Client::new(url)?
                     .authenticate(Some(home))?
                     .request(op, data)
@@ -269,7 +290,7 @@ impl Memory {
         Ok(())
     }
     fn request(self) -> Result<(&'static str, Value)> {
-        Ok(match self {
+        let (op, mut data) = match self {
             Self::Search {
                 query,
                 brief,
@@ -296,12 +317,13 @@ impl Memory {
                 path,
                 body,
                 kind,
+                collection,
                 id,
                 expected,
                 meta,
             } => (
                 "memory_save",
-                json!({"path":path,"body":input(body)?,"kind":kind,"id":id,"expected":expected,"meta":meta.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}),
+                json!({"path":path,"body":input(body)?,"kind":kind,"collection":collection,"id":id,"expected":expected,"meta":meta.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}),
             ),
             Self::Log {
                 body,
@@ -316,6 +338,8 @@ impl Memory {
             ),
             Self::Sessions { offset } => ("memory_sessions", json!({"offset":offset})),
             _ => unreachable!(),
-        })
+        };
+        data.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        Ok((op, data))
     }
 }

@@ -4,7 +4,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
-use agora::memory::{Document, append, validate_path};
+use agora::memory::{Document, append, validate_collection, validate_path};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use plan::{Action, Plan, Step};
@@ -54,17 +54,7 @@ impl Import {
     }
 
     fn validate(&self) -> Result<()> {
-        ensure!(
-            self.collection.len() <= 64
-                && self
-                    .collection
-                    .starts_with(|c: char| c.is_ascii_alphanumeric())
-                && self
-                    .collection
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')),
-            "Use a 1-64 character collection label starting with a letter or digit; only ASCII letters, digits, dot, dash and underscore"
-        );
+        validate_collection(&self.collection)?;
         for path in &self.exclude {
             validate_path(path.trim_end_matches('/'))?;
             ensure!(

@@ -339,6 +339,53 @@ async fn passage_candidates_respect_scope_revisions_and_specific_identifiers() -
 }
 
 #[tokio::test]
+async fn private_ranking_and_conflict_hints_ignore_unapproved_documents() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let mut doc = Document::new("Cloud.md".into(), "note".into(), "Nimbus latency".into());
+    doc.collection = "approved".into();
+    append(&mut db, None, &doc).await?;
+    doc.body = "Aurora latency".into();
+    for path in ["Sky.md", "Times.md"] {
+        doc.path = path.into();
+        append(&mut db, None, &doc).await?;
+    }
+    let request = json!({"query":"Nimbus Aurora latency?", "passages":true, "scoped":true, "brief":true,"collection":"approved"});
+    let before = search(&mut db, None, &request).await?;
+    assert_eq!(before["items"][0]["path"], "Cloud.md");
+    doc.collection = "unrelated".into();
+    doc.body = "Nimbus latency".into();
+    doc.path = "Cloud.md".into();
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("south".into());
+    doc.collection.clear();
+    for n in 0..6 {
+        doc.path = format!("More {n}.md");
+        append(&mut db, None, &doc).await?;
+    }
+    assert_eq!(search(&mut db, None, &request).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reader_candidates_tolerate_capitalized_prose_but_keep_numeric_constraints()
+-> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let doc = Document::new(
+        "Guide.md".into(),
+        "guide".into(),
+        "Mistral 81 supports rolling deployments.".into(),
+    );
+    append(&mut db, None, &doc).await?;
+    let question = |q: &str| json!({"query": q, "passages": true, "scoped": true});
+    let q = "I use Mistral 81. Must upgrades require downtime?";
+    let page = search(&mut db, None, &question(q)).await?;
+    assert_eq!(page["items"][0]["snippet"], doc.body);
+    let absent = search(&mut db, None, &question("Can I upgrade Mistral 82?")).await?;
+    assert_eq!(absent["items"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn date_questions_match_iso_paths_without_crossing_days_or_relaxing_strict_search()
 -> anyhow::Result<()> {
     let mut db = setup().await?;

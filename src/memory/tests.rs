@@ -61,6 +61,130 @@ async fn private_policy_never_inherits_a_thread_or_a_shared_author() -> anyhow::
 }
 
 #[tokio::test]
+async fn native_project_edits_are_revisioned_and_collection_scoped() -> anyhow::Result<()> {
+    let (_tmp, db, owner, ada) = setup().await?;
+    let create = json!({
+        "collection":"work-1.0", "kind":"note", "path":"projects/widget",
+        "body":"private widget notes", "nonce":"create",
+        "meta":{"paths":["~/src/widget"],"repos":["org/widget"]}
+    });
+    let saved = dispatch(&db, &owner, "memory_save", &create).await?;
+    assert_eq!(dispatch(&db, &owner, "memory_save", &create).await?, saved);
+    let mut edit = json!({
+        "id":saved["id"], "expected":1, "collection":"other", "kind":"note",
+        "path":saved["path"], "body":"new location", "nonce":"edit",
+        "meta":{"paths":["/projects/widget*"],"repos":["org/renamed"],"source":"ticket-77"}
+    });
+    assert!(dispatch(&db, &owner, "memory_save", &edit).await.is_err());
+    edit["collection"] = create["collection"].clone();
+    let revision = dispatch(&db, &owner, "memory_save", &edit).await?;
+    assert_eq!(revision["revision"], 2);
+    edit["nonce"] = json!("stale");
+    assert!(dispatch(&db, &owner, "memory_save", &edit).await.is_err());
+
+    let get = json!({"id":saved["id"]});
+    let current = dispatch(&db, &owner, "memory_get", &get).await?;
+    assert_eq!(current["collection"], create["collection"]);
+    assert_eq!(current["meta"]["paths"], edit["meta"]["paths"]);
+    assert_eq!(current["meta"]["repos"], edit["meta"]["repos"]);
+    assert_eq!(current["meta"]["source"], "ticket-77");
+    assert!(current["origin"].is_null());
+    let shared = json!({"thread":"alpha","id":saved["id"]});
+    for actor in [&owner, &ada] {
+        assert!(dispatch(&db, actor, "memory_get", &shared).await.is_err());
+    }
+    let policy = json!({"kind":"policy","path":"rules","body":"read only","nonce":"rules"});
+    let rules = dispatch(&db, &owner, "memory_save", policy).await?;
+    let pin = format!("{}@1", rules["id"].as_str().unwrap());
+    let query = json!({"op":"get","id":saved["id"],"revision":2});
+    let mut conn = db.acquire().await?;
+    assert!(
+        lookup(&mut conn, &pin, "other", query.clone())
+            .await
+            .is_err()
+    );
+    let found = lookup(&mut conn, &pin, "work-1.0", query).await?;
+    assert_eq!(found["body"], "new location");
+    Ok(())
+}
+
+#[tokio::test]
+async fn named_saves_require_private_owner_text_and_valid_routes() -> anyhow::Result<()> {
+    let (_tmp, db, owner, ada) = setup().await?;
+    let mut data = json!({
+        "collection":"team","kind":"guide","path":"handbook","body":"example","nonce":"a"
+    });
+    assert!(dispatch(&db, &ada, "memory_save", &data).await.is_err());
+    data["thread"] = json!("alpha");
+    for actor in [&owner, &ada] {
+        assert!(dispatch(&db, actor, "memory_save", &data).await.is_err());
+    }
+    data.as_object_mut().unwrap().remove("thread");
+    for (field, invalid) in [
+        ("collection", json!("")),
+        ("collection", json!(" team")),
+        ("collection", json!("../team")),
+        ("collection", json!("x".repeat(65))),
+        ("kind", json!("policy")),
+        ("kind", json!("preference")),
+        ("kind", json!("attachment")),
+        ("meta", json!({"paths":["~/src/../other"]})),
+        ("meta", json!({"repos":["org/project\n"]})),
+        ("meta", json!({"paths":"~/src"})),
+    ] {
+        let mut bad = data.clone();
+        bad[field] = invalid;
+        assert!(dispatch(&db, &owner, "memory_save", bad).await.is_err());
+    }
+    dispatch(&db, &owner, "memory_save", data).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_writes_cannot_occupy_import_paths_or_replace_source_metadata() -> anyhow::Result<()>
+{
+    let (_tmp, db, owner, _) = setup().await?;
+    let mut source = Document::new("old".into(), "decision".into(), "local".into());
+    source.collection = "work".into();
+    source.actor = "owner:import-local".into();
+    source.origin = Some("ab".repeat(32));
+    source.meta = Json(json!({
+        "paths":["~/old"],"repos":["org/old"],"source":"old:1-1",
+        "import_review":{"path":"moved","missing":false}
+    }));
+    let imported = append(&mut *db.acquire().await?, None, &source).await?;
+    let mut data = json!({
+        "collection":"work","kind":"decision","path":"old","body":"changed","nonce":"create"
+    });
+    assert!(dispatch(&db, &owner, "memory_save", &data).await.is_err());
+    data["path"] = json!("moved");
+    assert!(dispatch(&db, &owner, "memory_save", &data).await.is_err());
+    data["collection"] = json!("personal");
+    let native = dispatch(&db, &owner, "memory_save", &data).await?;
+    let delete = json!({"id":native["id"],"expected":1,"nonce":"retire"});
+    dispatch(&db, &owner, "memory_delete", delete).await?;
+    data["nonce"] = json!("replace");
+    assert!(dispatch(&db, &owner, "memory_save", &data).await.is_err());
+
+    let mut edit = json!({
+        "id":imported.id,"expected":1,"kind":"decision","path":"other","body":"edited",
+        "meta":{"paths":["~/other"],"repos":["org/other"],"source":"other","status":"done"},
+        "nonce":"edit"
+    });
+    assert!(dispatch(&db, &owner, "memory_save", &edit).await.is_err());
+    edit["path"] = json!("old");
+    dispatch(&db, &owner, "memory_save", &edit).await?;
+    let current = dispatch(&db, &owner, "memory_get", json!({"id":imported.id})).await?;
+    assert_eq!(current["collection"], "work");
+    assert_eq!(current["origin"], source.origin.as_deref().unwrap());
+    for key in ["paths", "repos", "source", "import_review"] {
+        assert_eq!(current["meta"][key], source.meta[key]);
+    }
+    assert_eq!(current["meta"]["status"], "done");
+    Ok(())
+}
+
+#[tokio::test]
 async fn stale_edits_and_replayed_deletes_do_not_destroy_history() -> anyhow::Result<()> {
     let (_tmp, db, owner, ada) = setup().await?;
     let mut data = json!({"kind":"decision","thread":"alpha","path":"Shape.md","nonce":"a","body":"initial","meta":{"source":"r1"}});

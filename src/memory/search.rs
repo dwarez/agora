@@ -26,6 +26,8 @@ struct Filters<'a> {
     related: bool,
     #[serde(default)]
     passages: bool,
+    #[serde(default)]
+    scoped: bool,
     kind: Option<&'a str>,
     day: Option<&'a str>,
     status: Option<&'a str>,
@@ -131,7 +133,7 @@ impl Match {
         }
     }
 
-    fn passages(query: &str, words: &[&str]) -> Result<Self> {
+    fn passages(query: &str, words: &[&str], candidates: bool) -> Result<Self> {
         if words.len() > 24 {
             return Err(Error::bad(
                 "Ask a shorter question (at most 24 content words)",
@@ -150,7 +152,8 @@ impl Match {
                 date
             } else {
                 if word.chars().any(char::is_numeric)
-                    || (word.starts_with(char::is_uppercase)
+                    || (!candidates
+                        && word.starts_with(char::is_uppercase)
                         && word.chars().skip(1).all(char::is_lowercase)
                         && !query.starts_with(word))
                 {
@@ -232,7 +235,7 @@ impl<'a> Filters<'a> {
     fn apply(&self, sql: &mut QueryBuilder<'a, Sqlite>) {
         for (field, value) in [
             ("d.kind", self.kind),
-            ("d.collection", self.collection),
+            ("d.collection", self.collection.filter(|_| !self.scoped)),
             ("json_extract(d.meta,'$.day')", self.day),
         ] {
             if let Some(value) = value {
@@ -361,7 +364,7 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
         if words.is_empty() {
             return Ok(json!({"items":[], "more":false, "passages":true}));
         }
-        let request = Match::passages(query, &words)?;
+        let request = Match::passages(query, &words, filters.scoped)?;
         let mut page = matches(db, thread, &filters, query, request, limit, offset).await?;
         page["passages"] = true.into();
         return Ok(page);
@@ -416,7 +419,12 @@ async fn matches(
             WHERE current=1 AND deleted=0 AND thread IS ",
     );
     sql.push_bind(thread);
-    if let Some(thread) = thread {
+    if let Some(collection) = filters.collection.filter(|_| filters.scoped) {
+        sql.push(" AND collection=").push_bind(collection);
+    }
+    if let Some(thread) =
+        thread.filter(|_| !filters.scoped || filters.collection.is_none_or(str::is_empty))
+    {
         sql.push(
             " UNION ALL
             SELECT -seq,id,revision,key,'fact',actor,created_at,'',json_object('source',source)
@@ -424,14 +432,24 @@ async fn matches(
         )
         .push_bind(thread);
     }
+    let ranked = filters.passages && filters.scoped;
     if let Some((terms, minimum)) = &request.coverage {
-        sql.push("), coverage AS (SELECT rowid, count(*) AS hits FROM (");
+        sql.push("), coverage AS (SELECT rowid, count(*) AS hits");
+        if ranked {
+            sql.push(", sum(weight) AS rarity");
+        }
+        sql.push(" FROM (");
         for (i, term) in terms.iter().enumerate() {
             if i > 0 {
                 sql.push(" UNION ALL ");
             }
-            sql.push("SELECT rowid FROM memory_fts WHERE memory_fts MATCH ")
-                .push_bind(term);
+            sql.push(if ranked {
+                "SELECT memory_fts.rowid AS rowid,1.0/count(*) OVER () AS weight
+                 FROM memory_fts JOIN visible v ON v.seq=memory_fts.rowid WHERE memory_fts MATCH "
+            } else {
+                "SELECT rowid FROM memory_fts WHERE memory_fts MATCH "
+            })
+            .push_bind(term);
         }
         sql.push(") GROUP BY rowid HAVING count(*) >= ")
             .push_bind(*minimum as i64);
@@ -474,6 +492,9 @@ async fn matches(
     sql.push(" ORDER BY ");
     if request.coverage.is_some() {
         sql.push("coverage.hits DESC, ");
+        if ranked {
+            sql.push("coverage.rarity DESC, ");
+        }
     }
     if !query.is_empty() {
         sql.push(

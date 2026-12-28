@@ -171,6 +171,16 @@ agora memory ask 'Which project owns the import queue?' --reader ~/.local/share/
 
 ### Write and recover evidence
 
+Create project notes directly in a named private SQL collection without a Markdown file or running service. From an owner terminal with an initialized local workspace:
+
+```sh
+agora memory save Work/Build.md 'Build on the remote runner.' --collection work --meta '{"paths":["~/src/build"],"repos":["org/build"]}'
+agora memory route ~/src/build --collection work
+agora memory save Work/Build.md 'Build on the isolated runner.' --collection work --id ID --expected 1
+```
+
+`--collection` on save selects the local workspace, not a remote server. It never moves an existing document between collections. Use a separate label from any active mirror. SQL-native notes can update routing with `--meta` (supply the entire metadata object). Imported notes keep their source routes. Agent journal permissions do not authorize note edits.
+
 ```sh
 agora memory save Decisions/Launch.md 'Wait for review' --kind decision --meta '{"status":"blocked","owner":"ops","source":"review-77"}'
 agora memory save Decisions/Launch.md 'Reviewed' --kind decision --id ID --expected 1 --meta '{"status":"done","source":"review-78"}'

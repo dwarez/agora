@@ -75,8 +75,13 @@ try {
   const get = ({ id, revision }, offset) => grant({ op: 'get', id, revision, offset });
   assert.equal(grant({ op: 'search', query: 'artifact' }).items.find(i => i.id === second.id).revision, 2);
   assert.equal(get(changed).body, 'Use the corrected artifact.');
+  const privateThread = (await workspace.call(workspace.owner, 'create_thread', { title: 'Unrelated' })).id;
+  await workspace.call(workspace.owner, 'memory_save', {
+    thread: privateThread, path: second.path, kind: 'note', body: 'Which artifact should we choose? Never expose this sentinel.',
+  });
   const candidates = grant({ op: 'search', query: 'Which artifact should we choose?', question: true });
   assert(candidates.passages && candidates.warning.includes('abstain'));
+  assert(!JSON.stringify(candidates).includes('sentinel'));
   assert.equal(candidates.items.find(i => i.id === changed.id).snippet, 'Use the corrected artifact.');
   assert(!candidates.items.some(i => i.id === logged.id || i.id === privateDoc.id));
   assert.deepEqual(grant({ op: 'search', question: true, query: 'Who can publish?' }).items, []);
@@ -103,7 +108,7 @@ try {
   assert.throws(() => record(entry, false), /Journal grant required/);
   assert.throws(() => record({ ...entry, revision: 1 }), /No current text/);
   assert.throws(() => record({ ...entry, id: privateDoc.id, revision: 1 }), /No current text/);
-  const receipt = record(entry);
+  const receipt = record({ ...entry, next: '' });
   assert.deepEqual(record(entry), receipt);
   assert.throws(() => record({ ...entry, body: 'Different' }), /Nonce reused/);
   const day = memory('get', receipt.id);
@@ -188,7 +193,7 @@ try {
   assert.equal(memory(...filter, '--source', 'unrelated').items.length, 0);
   const exported = join(root, 'exit');
   const report = memory('export', exported);
-  assert.equal(report.counts.documents, 5 + new Set([logged.id, receipt.id, prior.id]).size);
+  assert.equal(report.counts.documents, 6 + new Set([logged.id, receipt.id, prior.id]).size);
   assert.deepEqual(memory('verify', exported).counts, report.counts);
   const nested = join(root, 'nested');
   await mkdir(join(nested, 'Engineering', 'API'), { recursive: true });
@@ -209,6 +214,27 @@ try {
   assert.deepEqual(route(root).guides, []);
   memory('delete', parent.id, '--expected', '2');
   assert.deepEqual(select().guides, [initial.guides[0]]);
+  const offline = { AGORA_URL: 'http://127.0.0.1:0' };
+  const author = (...args) => local(['memory', 'save', ...args, '--collection', 'scratch'], offline);
+  const draft = ['Scratch.md', 'First decision', '--kind', 'decision', '--meta', JSON.stringify({ paths: [root] })];
+  const create = ['--nonce', 'scratch-note', 'memory', 'save', ...draft, '--collection', 'scratch'];
+  const saved = local(create, offline);
+  assert.deepEqual(local(create, offline), saved);
+  assert.throws(() => local(create, child), denied);
+  assert.throws(() => author(...draft), /already tracked/);
+  const scratch = dir => local(['memory', 'route', dir, '--collection', 'scratch'], offline).matches;
+  assert.equal(scratch(root)[0].id, saved.id);
+  assert.throws(() => local(['memory', 'save', ...draft, '--id', saved.id, '--expected', '1', '--collection', 'personal'], offline), /collection/);
+  const revisedNote = author('Scratch.md', 'Second decision', '--kind', 'decision', '--id', saved.id, '--expected', '1', '--meta', JSON.stringify({ paths: [nested] }));
+  assert.deepEqual(scratch(root), []);
+  assert.equal(scratch(nested)[0].revision, 2);
+  assert.equal(memory('get', saved.id).body, 'Second decision');
+  const readScratch = collection => local(['memory', 'resolve'], offline, JSON.stringify({
+    policy: `${privateDoc.id}@2`, collection, request: { op: 'get', id: revisedNote.id, revision: 2 },
+  }));
+  assert.throws(() => readScratch('personal'), /No current text/);
+  assert.equal(readScratch('scratch').body, 'Second decision');
+  assert.throws(() => author(...draft, '--id', saved.id, '--expected', '1'), /changed/);
   console.log('passed: reviewed private import, project routing and ambiguity, long document, disconnected restart, journal, stale policy refusal and export');
 } finally {
   await workspace.close();
