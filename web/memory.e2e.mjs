@@ -129,6 +129,7 @@ try {
   await dialog.getByLabel('Note path').fill('Plan.md');
   await dialog.getByRole('textbox', { name: 'Body' }).fill('Public plan');
   await button('Save note').click();
+  await dialog.waitFor({ state: 'hidden' });
   await page.getByText('Public plan', { exact: true }).waitFor();
   assert.deepEqual((await scoped('memory_search', { kind: 'note' })).items.map(item => item.path), ['Plan.md']);
   await button('Private').click();
