@@ -209,6 +209,10 @@ impl Memory {
                 let pool = local(home, thread.as_deref(), false).await?;
                 let mut db = pool.acquire().await?;
                 let request = data["request"].take();
+                ensure!(
+                    request["op"] != "journal" || data["readJournal"] == true,
+                    "Journal read grant required"
+                );
                 agora::memory::lookup(
                     &mut db,
                     data["policy"].as_str().context("Missing policy")?,

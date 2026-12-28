@@ -105,10 +105,27 @@ try {
   assert.equal(day.thread, null);
   assert.equal(day.meta.entries.at(-1).source, `agora:memory:${updated.id}:${updated.revision}`);
   assert.equal(day.body.split('Reviewed the API.').length, 2);
+  const recall = (collection = 'personal', offset = 0) => local(['memory', 'resolve'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection, readJournal: true, request: { op: 'journal', day: day.meta.day, offset } }));
+  assert.throws(() => grant({ op: 'journal', day: day.meta.day }), /Journal read grant required/);
+  memory('log', 'Unrelated owner-only text', '--day', day.meta.day);
+  assert.deepEqual(recall('different').items, []);
+  assert.equal(recall().items.length, 1);
+  assert.match(recall().items[0].text, /Reviewed the API/);
+  assert(!JSON.stringify(recall()).includes('Unrelated'));
+  for (let i = 0; i < 5; i++) record({ ...entry, key: `extra-${i}`, body: `Café ${i}` });
+  const latest = recall();
+  assert.equal(latest.next, 5);
+  assert.match(latest.items[0].text, /Café 4/);
+  assert.match(recall('personal', latest.next).items[0].text, /Reviewed the API/);
+  const revised = memory('get', day.id);
+  memory('save', day.path, revised.body.replace('Café 4', 'Secret'), '--kind', 'journal', '--id', day.id, '--expected', String(revised.revision));
+  assert.throws(() => recall(), /Journal changed outside append/);
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');
   assert.throws(() => get(changed), e => e.stderr.includes('policy changed'));
   assert.throws(() => focus(updated, ['result']), e => e.stderr.includes('policy changed'));
   assert.throws(() => record({ ...entry, key: 'trial-2' }), /policy changed/);
+  assert.throws(() => recall(), /policy changed/);
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));
   assert.throws(() => memory('run', '--policy', `${changed.id}@2`), e => e.stderr.includes('owner policy'));
   memory('log', 'Check the disputed release\nbefore deployment.', '--day', '2026-12-29', '--status', 'blocked', '--source', 'Überprüfung: Build', '--owner', 'Review', '--next', 'Inspect failure');

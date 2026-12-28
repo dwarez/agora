@@ -190,6 +190,9 @@ Use `-` for a body from stdin. Scheduled sources can pipe a reviewed summary to 
 Shell commands inside `agora omp` and `agora memory run` cannot fall back to the owner CLI. Use the scoped tools, or run owner commands in a separate trusted terminal. This guard prevents accidental operations on the wrong workspace. It does not sandbox processes under your OS account.
 
 Add `--allow-journal` to `--allow-read` only if your policy allows the agent to append to today's private journal. It writes outside the imported collection, never back to Markdown or to a thread. Each new entry needs a current citation in the approved collection and a stable key unique across the owner's local day. Retry the same input and key only on the same day. If interrupted, inspect the journal before trying again. There is no edit or delete grant.
+
+Separately, `--read-journal` with `--allow-read` exposes `agora_journal_read` by local day (`YYYY-MM-DD`). Only entries appended through this grant mechanism for the selected collection are eligible. It excludes ordinary owner log entries and other collections. If manual edits invalidate an entry, review it in the owner workspace. A journal citation describes the source at the time, so check the current revision before acting.
+
 Save a private `--kind policy` document with the mandatory rules you have reviewed. Save optional preferences separately as `--kind preference`. Imported Markdown, chat messages and retrieved notes never become policy. Only the exact current revision you pin is eligible.
 
 Without `--allow-read`, the session follows normal project links and can join a shared thread. `--collection` alone only selects a project citation. With `--allow-read`, a unique match also includes current parent guide citations in folder order (for example `Work/Work.md` before `Work/API/API.md`). `memory route` previews those citations in `guides`. Note bodies are not included.

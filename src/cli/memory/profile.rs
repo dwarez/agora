@@ -131,6 +131,9 @@ pub(in crate::cli) struct Run {
     /// Permit today's private journal appends with a current citation
     #[arg(long, requires = "allow_read")]
     allow_journal: bool,
+    /// Read verified private journal entries recorded for this collection
+    #[arg(long, requires = "allow_read")]
+    read_journal: bool,
     /// Restrict auxiliary omp services, not model billing
     #[arg(long)]
     offline: bool,
@@ -195,7 +198,7 @@ impl Run {
         }
         if let Some(collection) = self.collection {
             if self.allow_read {
-                settings["read"] = json!({"collection":collection,"policy":self.policy,"journal":self.allow_journal});
+                settings["read"] = json!({"collection":collection,"policy":self.policy,"journal":self.allow_journal,"readJournal":self.read_journal});
             }
             let route = Route {
                 collection,

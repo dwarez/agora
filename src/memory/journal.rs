@@ -1,5 +1,51 @@
 use super::*;
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
+
+fn digest(collection: &str, text: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::new()
+            .chain_update(collection)
+            .chain_update([0])
+            .chain_update(text)
+            .finalize()
+    )
+}
+
+pub(super) async fn recall(db: &mut Db, collection: &str, day: &str, offset: u32) -> Result<Value> {
+    let date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map_err(|_| Error::bad("Use a local calendar date YYYY-MM-DD"))?;
+    let path = date.format("Journal/%Y-%m/%Y-%m-%d.md").to_string();
+    let row: Option<(String, i64, String, Json<Value>)> = sqlx::query_as(
+        "SELECT id,revision,body,meta FROM memory WHERE thread IS NULL AND collection='' AND path=? AND kind='journal' AND current=1 AND deleted=0"
+    ).bind(path).fetch_optional(db).await?;
+    let mut items = Vec::new();
+    if let Some((id, revision, text, meta)) = row {
+        let entries = meta["entries"].as_array().into_iter().flatten().rev();
+        for (index, entry) in entries
+            .filter(|e| e["collection"] == collection)
+            .enumerate()
+            .skip(offset as usize)
+        {
+            if items.len() == 5 {
+                return Ok(json!({"items":items, "next":index}));
+            }
+            let block = entry["start"]
+                .as_u64()
+                .zip(entry["end"].as_u64())
+                .and_then(|(start, end)| text.get(start as usize..end as usize))
+                .filter(|s| entry["digest"] == digest(collection, s))
+                .ok_or_else(|| {
+                    Error::conflict(
+                        "Journal changed outside append. Review it in the owner workspace",
+                    )
+                })?;
+            items.push(json!({"id":id,"revision":revision,"text":block}));
+        }
+    }
+    Ok(json!({"items":items,"next":null}))
+}
 
 pub(super) fn preview<'a, 'b>(
     body: &'a str,
@@ -74,6 +120,7 @@ pub(super) async fn log(
     if !entry.body.ends_with('\n') {
         entry.body.push('\n');
     }
+    let start = entry.body.len();
     writeln!(
         entry.body,
         "- [{}] {}",
@@ -94,6 +141,12 @@ pub(super) async fn log(
             fields[key] = json!(value);
             writeln!(entry.body, "  - {key}: {value}").unwrap();
         }
+    }
+    if let Some(collection) = body["grant"]["collection"].as_str() {
+        fields["collection"] = json!(collection);
+        fields["start"] = json!(start);
+        fields["end"] = json!(entry.body.len());
+        fields["digest"] = json!(digest(collection, &entry.body[start..]));
     }
     let entries = entry
         .meta
