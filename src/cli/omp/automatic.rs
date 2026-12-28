@@ -2,7 +2,6 @@ use std::{
     env, fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -59,7 +58,7 @@ pub(in crate::cli) async fn install(
     let mut temp = tempfile::NamedTempFile::new_in(&extensions)?;
     writeln!(
         temp,
-        "{marker}import {{ automatic }} from {module};\nexport default pi => {{ if (!process.env.AGORA_AUTO && !process.env.AGORA_TOKEN && !process.env.AGORA_THREAD) automatic(pi, {settings}); }};"
+        "{marker}import {{ automatic }} from {module};\nexport default pi => {{ if (!process.env.AGORA_LAUNCHED && !process.env.AGORA_TOKEN && !process.env.AGORA_THREAD) automatic(pi, {settings}); }};"
     )?;
     temp.persist(&loader)?;
     if let Some(thread) = thread {
@@ -79,14 +78,9 @@ impl Launch {
         let mut config = settings(home, url)?;
         config["name"] = json!(self.name);
         config["topics"] = json!(self.topics);
-        let (path, _bundle) = extension(self.extension.as_deref())?;
-        let status = Command::new("omp")
-            .arg("-e")
-            .arg(path)
+        let bundle = extension(self.extension.as_deref())?;
+        let status = super::command(&bundle, &json!({"automatic":config}))?
             .args(self.args)
-            .env_remove("AGORA_OWNER_TOKEN")
-            .env_remove("AGORA_CONNECTION")
-            .env("AGORA_AUTO", config.to_string())
             .status()
             .context("cannot start omp")?;
         ensure!(status.success(), "omp exited with {status}");

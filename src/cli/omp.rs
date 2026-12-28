@@ -121,15 +121,7 @@ impl Snapshot {
     }
 }
 
-pub(super) fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile::TempDir>)> {
-    if let Some(path) = path {
-        ensure!(path.is_absolute(), "--extension requires an absolute path");
-        let path = path
-            .canonicalize()
-            .context("cannot locate Agora extension")?;
-        ensure!(path.is_file(), "expected an omp extension file");
-        return Ok((path, None));
-    }
+pub(super) fn extension(path: Option<&Path>) -> Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -138,8 +130,47 @@ pub(super) fn extension(path: Option<&Path>) -> Result<(PathBuf, Option<tempfile
     }
     let dir = builder.prefix("agora-omp-").tempdir()?;
     let root = dir.path().canonicalize()?;
-    bundle(&root)?;
-    Ok((root.join("index.ts"), Some(dir)))
+    let module = if let Some(path) = path {
+        ensure!(path.is_absolute(), "--extension requires an absolute path");
+        let path = path
+            .canonicalize()
+            .context("cannot locate Agora extension")?;
+        ensure!(path.is_file(), "expected an omp extension file");
+        path
+    } else {
+        bundle(&root)?;
+        root.join("index.ts")
+    };
+    let module = serde_json::to_string(&module)?;
+    let input = serde_json::to_string(&root.join("launch.json"))?;
+    std::fs::write(
+        root.join("launch.ts"),
+        format!(
+            "import {{ bootstrap }} from {module};\nexport default pi => bootstrap(pi, {input});\n"
+        ),
+    )?;
+    Ok(dir)
+}
+
+pub(super) fn command(dir: &tempfile::TempDir, config: &Value) -> Result<Command> {
+    let root = dir.path().canonicalize()?;
+    std::fs::write(root.join("launch.json"), serde_json::to_vec(config)?)?;
+    let mut cmd = Command::new("omp");
+    cmd.arg("-e").arg(root.join("launch.ts"));
+    for key in [
+        "AGORA_HOME",
+        "AGORA_URL",
+        "AGORA_CONNECTION",
+        "AGORA_OWNER_TOKEN",
+        "AGORA_AUTO",
+        "AGORA_THREAD",
+        "AGORA_TOKEN",
+        "AGORA_ASSIST",
+    ] {
+        cmd.env_remove(key);
+    }
+    cmd.env("AGORA_LAUNCHED", "1");
+    Ok(cmd)
 }
 
 fn bundle(root: &Path) -> Result<()> {
@@ -245,25 +276,17 @@ impl Launch {
         Ok((credential, title))
     }
 
-    fn command(&self, extension: PathBuf, origin: &str, thread: &str, token: &str) -> Command {
-        let mut command = Command::new("omp");
-        command
-            .arg("-e")
-            .arg(extension)
-            .args(&self.args)
-            .env_remove("AGORA_HOME")
-            .env_remove("AGORA_CONNECTION")
-            .env_remove("AGORA_OWNER_TOKEN")
-            .env_remove("AGORA_AUTO")
-            .env("AGORA_URL", origin)
-            .env("AGORA_THREAD", thread)
-            .env("AGORA_TOKEN", token);
-        if self.assist {
-            command.env("AGORA_ASSIST", "1");
-        } else {
-            command.env_remove("AGORA_ASSIST");
-        }
-        command
+    fn command(
+        &self,
+        dir: &tempfile::TempDir,
+        origin: &str,
+        thread: &str,
+        token: &str,
+    ) -> Result<Command> {
+        let config = json!({"AGORA_URL":origin,"AGORA_THREAD":thread,"AGORA_TOKEN":token,"AGORA_ASSIST": if self.assist {"1"} else {"0"}});
+        let mut cmd = command(dir, &config)?;
+        cmd.args(&self.args);
+        Ok(cmd)
     }
 
     pub(super) async fn run(
@@ -277,9 +300,14 @@ impl Launch {
             env::var_os("AGORA_TOKEN").is_none(),
             "launch omp from an owner shell with AGORA_TOKEN unset"
         );
-        let (path, _bundle) = extension(self.extension.as_deref())?;
+        let bundle = extension(self.extension.as_deref())?;
         let (credential, _) = self.credential(home, url, thread, nonce, false).await?;
-        let mut command = self.command(path, Client::new(url)?.origin(), thread, &credential.token);
+        let mut command = self.command(
+            &bundle,
+            Client::new(url)?.origin(),
+            thread,
+            &credential.token,
+        )?;
         let status = command
             .status()
             .context("cannot start omp; check that it is installed on PATH")?;

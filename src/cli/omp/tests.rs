@@ -5,7 +5,7 @@ use crate::cli::Cli;
 use clap::Parser;
 
 #[test]
-fn child_receives_only_scoped_credentials_and_literal_arguments() {
+fn descendant_environment_has_no_credentials_or_memory_pointers() {
     let cli = Cli::try_parse_from([
         "agora",
         "--thread",
@@ -23,11 +23,11 @@ fn child_receives_only_scoped_credentials_and_literal_arguments() {
         unreachable!()
     };
     assert!(extension(Some(Path::new("./index.ts"))).is_err());
-    let (path, bundle) = extension(None).unwrap();
-    assert!(path.is_absolute() && path.is_file());
-    drop(bundle);
-    assert!(!path.exists());
-    let command = launch.command(path.clone(), "http://127.0.0.1:4747", "review", "ag_scoped");
+    let bundle = extension(None).unwrap();
+    let path = bundle.path().canonicalize().unwrap().join("launch.ts");
+    let command = launch
+        .command(&bundle, "http://127.0.0.1:4747", "review", "ag_scoped")
+        .unwrap();
     assert_eq!(command.get_program(), "omp");
     assert!(command.get_args().eq([
         OsStr::new("-e"),
@@ -38,12 +38,11 @@ fn child_receives_only_scoped_credentials_and_literal_arguments() {
     let env = command
         .get_envs()
         .collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(
-        env[OsStr::new("AGORA_TOKEN")],
-        Some(OsStr::new("ag_scoped"))
-    );
-    assert_eq!(env[OsStr::new("AGORA_THREAD")], Some(OsStr::new("review")));
     for key in [
+        "AGORA_TOKEN",
+        "AGORA_THREAD",
+        "AGORA_AUTO",
+        "AGORA_URL",
         "AGORA_HOME",
         "AGORA_CONNECTION",
         "AGORA_OWNER_TOKEN",
@@ -51,6 +50,9 @@ fn child_receives_only_scoped_credentials_and_literal_arguments() {
     ] {
         assert_eq!(env[OsStr::new(key)], None);
     }
+    let config = bundle.path().join("launch.json");
+    drop(bundle);
+    assert!(!path.exists() && !config.exists());
 }
 
 fn state(id: &str, agents: Value) -> Snapshot {

@@ -74,9 +74,11 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     }
     recorded = false;
   });
-  pi.on("context", (event, ctx) => {
+  pi.on("context", async (event, ctx) => {
+    const source = bound;
+    const valid = source && source === connection() && (!recorded || await source.canReplay(ctx));
     const active = prepared.filter(m => m.customType === "agora.personal"
-      ? personal?.(ctx) : bound && bound === connection() && bound.live(ctx));
+      ? personal?.(ctx) : valid && source === bound && source === connection() && source.live(ctx));
     if (active.length && !recorded) {
       for (const { customType, content } of active) {
         let chars = 0;
@@ -106,7 +108,8 @@ export class Agora {
   private readonly schemas: { [K in keyof Responses]: { parse(input: unknown): Responses[K] } };
 
   constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
-              private readonly bound: string, z: ExtensionAPI["zod"], readonly assist?: Assistance) {
+              private readonly bound: string, z: ExtensionAPI["zod"], readonly assist: Assistance | undefined,
+              private readonly disable: (client: Agora) => Promise<void>) {
     const id = z.string().min(1);
     const message = z.object({
       id, actor: id, topic: id, body: z.string(), status: id, reply_to: id.nullable(),
@@ -167,6 +170,11 @@ export class Agora {
       if (!response.ok) {
         const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
           ? result.error : `HTTP ${response.status}`;
+        if (op !== "disconnect" && (response.status === 401 ||
+            (op === "heartbeat" && (response.status === 403 || (response.status === 409 && this.assist))))) {
+          await Promise.all([this.close(), this.disable(this)]);
+          this.ctx.ui.notify(`Agora disabled: ${message}`, "warning");
+        }
         throw new Rejected(response.status, message);
       }
       const schema: { parse(input: unknown): Responses[K] } = this.schemas[op];
@@ -244,6 +252,17 @@ export class Agora {
       } catch {
         // If the server is unreachable the lease expires on its own.
       }
+    }
+  }
+
+  async canReplay(ctx: ExtensionContext) {
+    if (!this.live(ctx)) return false;
+    const connection = this.connection;
+    try {
+      await this.request("heartbeat", { connection }, 500);
+      return this.live(ctx) && this.connection === connection;
+    } catch {
+      return false;
     }
   }
 

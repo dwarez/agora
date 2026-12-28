@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Agora, installBriefings } from "./client";
 import { Assistance } from "./assist";
@@ -219,11 +220,23 @@ export function automatic(pi: ExtensionAPI, settings: Settings) {
   installAutomatic(pi, settings, client => registerTools(pi, client));
 }
 
+export function bootstrap(pi: ExtensionAPI, path: string) {
+  if (!existsSync(path)) return;
+  const input = readFileSync(path, "utf8");
+  unlinkSync(path);
+  const settings = JSON.parse(input);
+  if (settings.automatic) automatic(pi, settings.automatic);
+  else named(pi, settings);
+}
+
 export default function agora(pi: ExtensionAPI) {
-  if (process.env.AGORA_AUTO) return automatic(pi, JSON.parse(process.env.AGORA_AUTO));
-  if (!process.env.AGORA_THREAD && !process.env.AGORA_TOKEN) return;
+  named(pi, process.env);
+}
+
+function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
+  if (!env.AGORA_THREAD && !env.AGORA_TOKEN) return;
   let client: Agora | undefined;
-  const assist = process.env.AGORA_ASSIST === "1" ? new Assistance() : undefined;
+  const assist = env.AGORA_ASSIST === "1" ? new Assistance() : undefined;
   if (assist) {
     pi.on("agent_view_changed", event => { assist.focused = event.agentId === undefined; });
     pi.registerCommand("agora", {
@@ -239,9 +252,11 @@ export default function agora(pi: ExtensionAPI) {
     const session = ctx.sessionManager.getSessionId();
     if (!eligible(ctx.mode, ctx.agent.kind, ctx.sessionManager.getHeader()?.parentSession, session)) return;
     try {
-      const config = configuration(process.env);
+      const config = configuration(env);
       if (!config) return;
-      client = new Agora(config, ctx, session, pi.zod, assist);
+      client = new Agora(config, ctx, session, pi.zod, assist, async () => {
+        await pi.setActiveTools(pi.getActiveTools().filter(name => !name.startsWith("agora_")));
+      });
     } catch (error) {
       ctx.ui.notify(`Agora disabled: ${error instanceof Error ? error.message : "invalid settings"}`, "warning");
       return;

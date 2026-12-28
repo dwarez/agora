@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { Agora, installBriefings } from "./client";
@@ -77,7 +76,11 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
     if (!config || !session) throw new Error("Invalid project enrollment");
     const assist = new Assistance();
     assist.focused = focused;
-    client = new Agora({ ...config, label: `${label(state.title)} / ${label(state.name)}` }, ctx, session, pi.zod, assist);
+    client = new Agora({ ...config, label: `${label(state.title)} / ${label(state.name)}` }, ctx, session, pi.zod, assist, async disabled => {
+      if (client !== disabled) return;
+      client = undefined;
+      await hideTools();
+    });
     if (!mounted) {
       mount({ get assist() { return current().assist; }, tool: (...args) => current().tool(...args) });
       mounted = true;
@@ -101,15 +104,13 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
     if (owns(ctx)) ctx.ui.notify(`Agora: ${error instanceof Error ? error.message : "connection failed"}`, "warning");
   }
 
-  let data: string | undefined;
-  installBriefings(pi, () => client, ctx => session && owns(ctx) ? data : undefined);
+  installBriefings(pi, () => client, ctx => session && owns(ctx) ? settings.memory : undefined);
 
   pi.on("session_start", async (_, ctx) => {
     if (pi.getFlag("no-agora") || session || !owns(ctx)) return;
     session = ctx.sessionManager.getSessionId();
     busy = true;
     try {
-      if (settings.memory) data = readFileSync(settings.memory, "utf8");
       bridge = connect(settings, ctx.cwd);
       const state = await bridge.request<State>({ op: "start", name: settings.name, topics: settings.topics });
       await apply(state, ctx);
