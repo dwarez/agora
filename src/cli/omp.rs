@@ -183,6 +183,7 @@ fn bundle(root: &Path) -> Result<()> {
         ("client.ts", include_str!("../../adapters/omp/client.ts")),
         ("model.ts", include_str!("../../adapters/omp/model.ts")),
         ("assist.ts", include_str!("../../adapters/omp/assist.ts")),
+        ("private.ts", include_str!("../../adapters/omp/private.ts")),
     ] {
         std::fs::write(root.join(name), source)?;
     }

@@ -1,5 +1,7 @@
 mod journal;
 pub mod links;
+mod lookup;
+pub use lookup::lookup;
 mod search;
 mod sessions;
 #[cfg(test)]

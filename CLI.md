@@ -150,6 +150,20 @@ Repeat the preview against the same collection to reconcile changes. Identical c
 
 Use `agora memory search 'deployment' --brief` for five compact citations with excerpts and no note metadata. Open one with `agora memory get ID --revision REVISION`. Keyword searches require every term. For a question ending in `?`, `--related` can suggest partial matches if no record matches all content terms. It ranks by term coverage, keeping capitalized names and numbers mandatory. A partial match is a lead, not an answer. Check the citation before relying on it.
 
+### Ask a question locally
+
+`agora memory ask 'Which project owns the import queue?' --reader /absolute/path/to/reader --collection personal` returns one current passage with its source and revision, or an explicit abstention. Use `--thread THREAD_ID` for shared evidence instead. Question search requires some shared vocabulary. Numbers and title-case terms after the first word constrain candidates. The reader ranks up to twelve passages and checks the best matching document section by section. Verify the quoted evidence, especially when comparing similar projects. The reader can miss answers and cannot certify a claim.
+
+Setup is optional. Only these setup commands contact package registries and the Hub. Pick a trusted local directory outside your repositories. The CLI executes that environment's Python, using two pinned CPU models from [MS MARCO MiniLM](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) and [QNLI ELECTRA](https://huggingface.co/cross-encoder/qnli-electra-base). It passes the question, paths and excerpts over stdin, not via a URL. Neither the service nor the default search launches models. `reader_tokens` counts locally processed model inputs, not provider charges.
+
+```sh
+uv venv --python 3.12 ~/.local/share/agora-reader
+uv pip install --python ~/.local/share/agora-reader/bin/python onnxruntime==1.23.2 tokenizers==0.22.1 numpy==2.3.5
+hf download cross-encoder/ms-marco-MiniLM-L6-v2 tokenizer.json onnx/model.onnx --revision 233902d25c440f23af6f7d6e94d2946bac0bee0a --local-dir ~/.local/share/agora-reader/rank
+hf download cross-encoder/qnli-electra-base tokenizer.json onnx/model.onnx --revision c7dea87c98b2269a935686c31336e97e837cbbeb --local-dir ~/.local/share/agora-reader/support
+agora memory ask 'Which project owns the import queue?' --reader ~/.local/share/agora-reader --collection personal
+```
+
 ### Write and recover evidence
 
 ```sh
@@ -166,6 +180,10 @@ Use `-` for a body from stdin. Scheduled sources can pipe a reviewed summary to 
 
 ### Trial without an injected vault
 
+`agora memory run --policy ID@REVISION --collection personal --allow-read` grants the original interactive session two read-only tools instead of joining a thread. They search the entire named private collection and read current citations in 2,000-character chunks. Each lookup checks the policy revision and reads the selected workspace directly, even with its service stopped. No write, thread or attachment-body tools are included. Results can appear in the model provider's requests and in ordinary session history. Forks do not get the grant, but may keep earlier tool results.
+
+Shell commands inside `agora omp` and `agora memory run` cannot fall back to the owner CLI. Use the scoped tools, or run owner commands in a separate trusted terminal. This guard prevents accidental operations on the wrong workspace. It does not sandbox processes under your OS account.
+
 Save a private `--kind policy` document with the mandatory rules you have reviewed. Save optional preferences separately as `--kind preference`. Imported Markdown, chat messages and retrieved notes never become policy. Only the exact current revision you pin is eligible.
 
 ```sh
@@ -175,7 +193,7 @@ agora memory usage --baseline full.jsonl --trial trial.jsonl --kb-root /absolute
 
 The launcher prepares a dedicated omp profile for that policy revision. It generates native `RULES.md` from the approved rules (up to 3,072 UTF-8 bytes), disables context file discovery and uses the bundled extension. The profile has separate settings, authentication and sessions. Optional preferences (up to 1,200 bytes) and the project citation are private agent data and may reach the selected model. Omit `--collection` for no project lookup. The most specific path wins; `--repo owner/project` explicitly permits a repository fallback. Ambiguous matches require review. Missing or superseded mandatory policy stops launch. Optional missing data does not. Launch through `memory run` each time to enforce freshness. Stop the trial by exiting and returning to ordinary `omp`.
 
-Compare matching fresh omp v3 JSONL sessions locally; repeat `--baseline` and `--trial` in task order. Reports include cache usage, later requests, retrieval activity, repeated briefings and available cost estimates without printing transcripts. A model mismatch, missing usage or an incomplete history cannot establish savings. The command does not run models or verify task quality.
+Compare matching fresh omp v3 JSONL sessions locally; repeat `--baseline` and `--trial` in task order. Reports include cache usage, later requests, retrieval activity, repeated briefings and available cost estimates without printing transcripts. `comparison.pairs` checks ordered user inputs, models and completion. Missing billing evidence or a mismatch prevents a cost-saving claim for the batch. The command does not run models or verify task quality.
 
 ### Leave or restore
 

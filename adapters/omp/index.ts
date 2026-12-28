@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Agora, installBriefings } from "./client";
 import { Assistance } from "./assist";
 import { installAutomatic, type Settings } from "./automatic";
+import { installPrivate } from "./private";
 import { configuration, eligible, inboxPage, queueStates, reply } from "./model";
 
 function output(value: unknown) {
@@ -225,7 +226,8 @@ export function bootstrap(pi: ExtensionAPI, path: string) {
   const input = readFileSync(path, "utf8");
   unlinkSync(path);
   const settings = JSON.parse(input);
-  if (settings.automatic) automatic(pi, settings.automatic);
+  if (settings.automatic?.read) installPrivate(pi, settings.automatic, settings.automatic.read);
+  else if (settings.automatic) automatic(pi, settings.automatic);
   else named(pi, settings);
 }
 

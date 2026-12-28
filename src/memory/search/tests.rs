@@ -288,6 +288,57 @@ async fn question_fallback_keeps_scope_names_and_pagination() -> anyhow::Result<
 }
 
 #[tokio::test]
+async fn passage_candidates_respect_scope_revisions_and_specific_identifiers() -> anyhow::Result<()>
+{
+    let mut db = setup().await?;
+    let mut doc = Document::new(
+        "Manual.md".into(),
+        "decision".into(),
+        "Kite 12 export button on the left".into(),
+    );
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("south".into());
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("north".into());
+    let old = append(&mut db, None, &doc).await?;
+    doc.body = format!(
+        "{} Kite 12 downloads are in the toolbar.",
+        "background ".repeat(1200)
+    );
+    let current = append(&mut db, Some(&old), &doc).await?;
+    remember(
+        &mut db,
+        "north",
+        json!({"key":"old.release","value":"Kite 2 export button is hidden"}),
+    )
+    .await?;
+    let ask = |query: &str| json!({"query":query,"passages":true,"brief":true});
+    let found = search(
+        &mut db,
+        Some("north"),
+        &ask("Where is the Kite 12 export button"),
+    )
+    .await?;
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    let item = &found["items"][0];
+    assert_eq!(item["id"], current.id);
+    assert_eq!(item["revision"], 2);
+    assert!(item["snippet"].as_str().unwrap().contains("toolbar"));
+    for question in [
+        "",
+        "How long?",
+        "Where is the Kite 11 button?",
+        "Does Flint 12 export?",
+    ] {
+        assert_eq!(
+            search(&mut db, Some("north"), &ask(question)).await?["items"],
+            json!([])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn filters_and_links_apply_before_pagination() -> anyhow::Result<()> {
     let mut db = setup().await?;
     let mut doc = Document::new("Review.md".into(), "journal".into(), "project entry".into());

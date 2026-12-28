@@ -84,6 +84,10 @@ pub async fn run() -> Result<()> {
         nonce,
         command,
     } = Cli::parse();
+    anyhow::ensure!(
+        std::env::var_os("AGORA_LAUNCHED").is_none() || matches!(command, Command::Health),
+        "An omp child cannot use the owner CLI. Use the session's scoped Agora tools or a separate owner terminal."
+    );
     let home = home.or_else(|| std::env::home_dir().map(|dir| dir.join(".agora")));
     let workspace = || {
         home.as_deref()

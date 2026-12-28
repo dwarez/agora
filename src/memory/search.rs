@@ -24,6 +24,8 @@ struct Filters<'a> {
     brief: bool,
     #[serde(default)]
     related: bool,
+    #[serde(default)]
+    passages: bool,
     kind: Option<&'a str>,
     day: Option<&'a str>,
     status: Option<&'a str>,
@@ -42,11 +44,10 @@ const QUESTION_WORDS: &[&str] = &[
     "before", "after", "about", "will", "would", "could", "have", "has", "had", "be", "been",
 ];
 
-fn terms(query: &str) -> Result<Vec<&str>> {
+fn terms(query: &str, question: bool) -> Result<Vec<&str>> {
     if query.len() > 1024 || query.contains('\0') {
         return Err(Error::bad("query must contain at most 1024 bytes of text"));
     }
-    let question = query.ends_with('?');
     let mut words = Vec::new();
     let mut after_how = false;
     for word in query
@@ -101,6 +102,37 @@ impl Match {
         }
     }
 
+    fn passages(query: &str, words: &[&str]) -> Result<Self> {
+        if words.len() > 24 {
+            return Err(Error::bad(
+                "Ask a shorter question (at most 24 content words)",
+            ));
+        }
+        let mut terms = Vec::new();
+        let mut anchors = Vec::new();
+        for word in words {
+            if word.chars().any(char::is_numeric)
+                || (word.chars().any(char::is_uppercase)
+                    && word.chars().skip(1).all(char::is_lowercase)
+                    && !query.starts_with(word))
+            {
+                anchors.push(*word);
+            }
+            let term = format!("\"{word}\"");
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+        let mut expression = terms.join(" OR ");
+        if !anchors.is_empty() {
+            expression = format!("{} AND ({expression})", conjunction(&anchors));
+        }
+        Ok(Self {
+            expression,
+            coverage: Some((terms, 1)),
+        })
+    }
+
     fn related(query: &str, words: &[&str]) -> Option<Self> {
         if !query.ends_with('?') || !(3..=12).contains(&words.len()) {
             return None;
@@ -139,6 +171,11 @@ impl Match {
 }
 
 impl<'a> Filters<'a> {
+    fn entry_preview(&self) -> bool {
+        self.query.is_none_or(|q| q.trim().is_empty())
+            && (self.status.is_some() || self.source.is_some_and(|s| !s.is_empty()))
+    }
+
     fn constraints(&self, sql: &mut QueryBuilder<'a, Sqlite>, document: bool) {
         let field = if document { "d.meta" } else { "value" };
         if let Some(status) = self.status {
@@ -229,6 +266,19 @@ fn summary(
     } else {
         "Most recent first"
     };
+    let mut excerpt: &str = row.try_get("snippet")?;
+    let mut matched = None;
+    if kind == "journal" && filters.entry_preview() {
+        if let Some((block, entry)) =
+            super::journal::preview(excerpt, &meta, filters.status, filters.source)
+        {
+            excerpt = block;
+            matched = Some(entry);
+        }
+        if let Some((end, _)) = excerpt.char_indices().nth(320) {
+            excerpt = &excerpt[..end];
+        }
+    }
     let mut reason = format!("{selected}, {role} {kind}, current r{revision}");
     if revision > 1 {
         write!(reason, " supersedes r{}", revision - 1).unwrap();
@@ -236,10 +286,13 @@ fn summary(
     if row.try_get::<bool, _>("ambiguous")? {
         reason.push_str(", same path in another source; check for conflicts");
     }
+    if let Some(entry) = matched {
+        write!(reason, ", journal line {}", entry["line"]).unwrap();
+    }
     if filters.brief {
         return Ok(json!({
             "id":row.try_get::<&str,_>("id")?, "revision":revision, "kind":kind,
-            "path":row.try_get::<&str,_>("path")?, "snippet":row.try_get::<&str,_>("snippet")?, "reason":reason,
+            "path":row.try_get::<&str,_>("path")?, "snippet":excerpt, "reason":reason,
         }));
     }
     let mut item = json!({
@@ -247,9 +300,12 @@ fn summary(
         "path":row.try_get::<&str, _>("path")?, "kind":kind, "actor":actor,
         "created_at":row.try_get::<i64, _>("created_at")?,
         "collection":row.try_get::<&str, _>("collection")?,
-        "snippet":row.try_get::<&str, _>("snippet")?,
+        "snippet":excerpt,
     });
     item["reason"] = Value::String(reason);
+    if let Some(entry) = matched {
+        item["entry"] = entry.clone();
+    }
     item["meta"] = meta;
     Ok(item)
 }
@@ -264,7 +320,16 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
         ));
     }
     let query = filters.query.unwrap_or_default().trim();
-    let words = terms(query)?;
+    let words = terms(query, filters.passages || query.ends_with('?'))?;
+    if filters.passages {
+        if words.is_empty() {
+            return Ok(json!({"items":[], "more":false, "passages":true}));
+        }
+        let request = Match::passages(query, &words)?;
+        let mut page = matches(db, thread, &filters, query, request, limit, offset).await?;
+        page["passages"] = true.into();
+        return Ok(page);
+    }
     if !query.is_empty() && words.is_empty() {
         return Ok(json!({"items":[], "more":false}));
     }
@@ -343,22 +408,31 @@ async fn matches(
         .filter(|s| !s.is_ascii())
         .map(str::to_lowercase);
     if query.is_empty() {
-        sql.push(
-            "0 AS exact,0 AS title_hits,0 AS reference_hit,
-            coalesce(substr(memory_fts.body,1,240),'') AS snippet
-            FROM visible d LEFT JOIN memory_fts ON memory_fts.rowid=d.seq WHERE 1",
-        );
+        sql.push("0 AS exact,0 AS title_hits,0 AS reference_hit,coalesce(")
+            .push(if filters.entry_preview() {
+                "CASE WHEN d.kind='journal' THEN memory_fts.body ELSE substr(memory_fts.body,1,240) END"
+            } else { "substr(memory_fts.body,1,240)" })
+            .push(",'') AS snippet FROM visible d LEFT JOIN memory_fts ON memory_fts.rowid=d.seq WHERE 1");
     } else {
         sql.push("d.path COLLATE NOCASE = ").push_bind(query).push(" AS exact,
             length(highlight(memory_fts,0,'+',''))-length(d.path) AS title_hits,
             coalesce(length(highlight(memory_fts,2,'+',''))>length(memory_fts.refs),0) AS reference_hit,
-            substr(snippet(memory_fts,1,'','',' … ',48),1,320) AS snippet
-            FROM memory_fts JOIN visible d ON d.seq=memory_fts.rowid ");
+            ")
+            .push(if filters.passages {
+                "CASE WHEN length(memory_fts.body)<=1800 THEN memory_fts.body ELSE
+                 substr(memory_fts.body, max(1,instr(memory_fts.body,snippet(memory_fts,1,'','','',64))-700),1800) END"
+            } else {
+                "substr(snippet(memory_fts,1,'','',' … ',48),1,320)"
+            })
+            .push(" AS snippet FROM memory_fts JOIN visible d ON d.seq=memory_fts.rowid ");
         if request.coverage.is_some() {
             sql.push("JOIN coverage ON coverage.rowid=d.seq ");
         }
         sql.push("WHERE memory_fts MATCH ")
             .push_bind(request.expression);
+        if filters.passages {
+            sql.push(" AND length(trim(memory_fts.body)) > 0");
+        }
     }
     filters.apply(&mut sql);
     sql.push(" ORDER BY ");
@@ -385,7 +459,7 @@ async fn matches(
     let mut more = false;
     while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
         let row = row?;
-        let meta: Value = if filters.brief && unicode_source.is_none() {
+        let meta: Value = if filters.brief && unicode_source.is_none() && !filters.entry_preview() {
             Value::Null
         } else {
             row.try_get("meta")?

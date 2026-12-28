@@ -22,6 +22,10 @@ Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/t
 
 Run `node tests/memory.mjs ./target/debug/agora` for the two-project import and disconnected-vault rehearsal, and `node web/memory.e2e.mjs ./target/debug/agora /path/to/chromium` for note editing and recovery. `cargo test --lib memory::search -- --nocapture` reports synthetic evidence retrieval and abstentions. These fixtures do not replace a paired trial with real tasks.
 
+For the optional [offline reader](CLI.md#ask-a-question-locally), run `node tests/evidence.mjs ./target/release/agora ~/.local/share/agora-reader /path/to/manifest.json`. The manifest contains `docs` (path, body, optional previous text), `foreign` (unrelated documents) and `cases` (query, expected path and a unique answer substring, both null if missing). The driver creates separate private and thread copies, checks every returned ID, revision and quote, and reports hits, misses, abstentions, reader input tokens and end-to-end latency. Freeze the manifest before evaluation. Never use private notes or rerun a development set as held-out evidence.
+
+`node tests/recovery.mjs PATH_TO_SCHEMA_8_BINARY ./target/release/agora DIRECTORY_WITH_AGE_AND_AGE_KEYGEN` exercises an interrupted encrypted backup, migration, restore and rollback in disposable workspaces.
+
 ## Private Linux preview
 
 In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository only, this packages a Linux x86-64 release binary on Ubuntu 24.04 and runs the live checks on the extracted copy. Only a passing run retains the archive and checksum for one day. Normal checks never upload a build. No tag, release or deployment is created.

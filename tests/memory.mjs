@@ -53,9 +53,40 @@ try {
   assert.equal(memory('get', lead.id, '--revision', String(lead.revision)).path, 'Long.md');
   assert.equal(memory('search', '--day', '2026-12-29', '--status', 'open').items[0].id, logged.id);
   const privateDoc = memory('save', 'Policy.md', 'Confirm before publishing.', '--kind', 'policy');
+  const local = (args, env = {}, input) => JSON.parse(execFileSync(binary, args, {
+    env: { HOME: root, AGORA_HOME: root, AGORA_URL: workspace.url, PATH: '', ...env },
+    cwd: root, timeout: 5000, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+  }));
+  const child = { AGORA_LAUNCHED: '1' };
+  const denied = e => e.stderr.includes('owner CLI');
+  assert.throws(() => local(['memory', 'delete', changed.id, '--expected', '2'], child), denied);
+  assert.throws(() => local(['--url', workspace.url, 'snapshot'], child), denied);
+  assert.throws(() => local(['memory', ...plan], child), denied);
+  const grant = request => local(['memory', 'resolve'], { AGORA_URL: 'http://127.0.0.1:0' },
+    JSON.stringify({ policy: `${privateDoc.id}@1`, collection: 'personal', request }));
+  const get = ({ id, revision }, offset) => grant({ op: 'get', id, revision, offset });
+  assert.equal(grant({ op: 'search', query: 'artifact' }).items.find(i => i.id === second.id).revision, 2);
+  assert.equal(get(changed).body, 'Use the corrected artifact.');
+  assert.equal(get(lead, 200000).body, 'Cited appendix.\n');
+  assert.equal(get(lead).next, 2000);
+  for (const outside of [logged, privateDoc, second]) {
+    assert.throws(() => get(outside), e => e.stderr.includes('No current text'));
+  }
+  assert.throws(() => grant({ op: 'search', query: '', collection: '' }), e => e.stderr.includes('Invalid private'));
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');
+  assert.throws(() => get(changed), e => e.stderr.includes('policy changed'));
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));
   assert.throws(() => memory('run', '--policy', `${changed.id}@2`), e => e.stderr.includes('owner policy'));
+  memory('log', 'Check the disputed release\nbefore deployment.', '--day', '2026-12-29', '--status', 'blocked', '--source', 'Überprüfung: Build', '--owner', 'Review', '--next', 'Inspect failure');
+  memory('log', 'Another update', '--day', '2026-12-29', '--status', 'done', '--source', 'unrelated');
+  const filter = ['search', '--day', '2026-12-29', '--status', 'blocked'];
+  const hit = memory(...filter, '--source', 'überprüfung').items[0];
+  assert.equal(hit.entry.owner, 'Review');
+  assert.equal(hit.entry.next, 'Inspect failure');
+  assert.match(hit.snippet, /^- \[owner\] Check the disputed release\n  before deployment\./);
+  assert(!hit.snippet.includes('Another update'));
+  assert.equal(memory(...filter, '--brief').items[0].snippet, hit.snippet);
+  assert.equal(memory(...filter, '--source', 'unrelated').items.length, 0);
   const exported = join(root, 'exit');
   const report = memory('export', exported);
   assert.equal(report.counts.documents, 6);

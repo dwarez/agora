@@ -1,6 +1,36 @@
 use super::*;
 use std::fmt::Write;
 
+pub(super) fn preview<'a, 'b>(
+    body: &'a str,
+    meta: &'b Value,
+    status: Option<&str>,
+    source: Option<&str>,
+) -> Option<(&'a str, &'b Value)> {
+    let source = source.filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let entry = meta["entries"].as_array()?.iter().rev().find(|e| {
+        status.is_none_or(|s| e["status"] == s)
+            && source.as_ref().is_none_or(|s| {
+                e["source"]
+                    .as_str()
+                    .is_some_and(|v| v.to_lowercase().contains(s))
+            })
+    })?;
+    let line = usize::try_from(entry["line"].as_u64()?).ok()?;
+    if !(2..=body.len()).contains(&line) {
+        return None;
+    }
+    let (_, tail) = body.split_at(body.match_indices('\n').nth(line - 2)?.0 + 1);
+    let actor = tail.strip_prefix("- [")?.split_once("] ")?.0;
+    if entry["actor"] != actor {
+        return None;
+    }
+    Some((
+        tail.split_once("\n- [").map_or(tail, |(block, _)| block),
+        entry,
+    ))
+}
+
 pub(super) async fn log(
     db: &mut Db,
     actor: &Actor,

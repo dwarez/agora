@@ -98,6 +98,9 @@ pub(in crate::cli) struct Run {
     collection: Option<String>,
     #[arg(long, requires = "collection")]
     repo: Option<String>,
+    /// Allow read-only private tools for this collection instead of joining project threads
+    #[arg(long, requires = "collection")]
+    allow_read: bool,
     /// Restrict auxiliary omp services, not model billing
     #[arg(long)]
     offline: bool,
@@ -161,6 +164,9 @@ impl Run {
             context["preferences"] = json!(value);
         }
         if let Some(collection) = self.collection {
+            if self.allow_read {
+                settings["read"] = json!({"collection":collection,"policy":self.policy});
+            }
             let route = Route {
                 collection,
                 directory: env::current_dir()?,

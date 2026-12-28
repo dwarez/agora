@@ -1,3 +1,4 @@
+mod ask;
 mod import;
 mod portable;
 mod profile;
@@ -29,6 +30,10 @@ pub(super) enum Memory {
     Route(profile::Route),
     /// Launch an isolated omp profile with explicitly approved, revision-pinned rules
     Run(profile::Run),
+    #[command(hide = true)]
+    Resolve,
+    /// Select a cited passage or abstain using a trusted offline reader
+    Ask(ask::Ask),
     /// Search this scope (private unless a thread is selected)
     Search {
         #[arg(default_value = "")]
@@ -162,6 +167,23 @@ impl Memory {
     ) -> Result<()> {
         let output = match self {
             Self::Usage(cmd) => cmd.run()?,
+            Self::Resolve => {
+                let mut data: Value = serde_json::from_reader(io::stdin().lock())?;
+                let pool = local(home, thread.as_deref(), false).await?;
+                let mut db = pool.acquire().await?;
+                let request = data["request"].take();
+                agora::memory::lookup(
+                    &mut db,
+                    data["policy"].as_str().context("Missing policy")?,
+                    data["collection"].as_str().context("Missing collection")?,
+                    request,
+                )
+                .await?
+            }
+            Self::Ask(cmd) => {
+                cmd.run(&Client::new(url)?.authenticate(Some(home))?, thread)
+                    .await?
+            }
             Self::Import(cmd) => {
                 cmd.run(&local(home, thread.as_deref(), true).await?)
                     .await?
