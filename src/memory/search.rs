@@ -20,6 +20,10 @@ enum Facet {
 #[derive(Deserialize)]
 struct Filters<'a> {
     query: Option<&'a str>,
+    #[serde(default)]
+    brief: bool,
+    #[serde(default)]
+    related: bool,
     kind: Option<&'a str>,
     day: Option<&'a str>,
     status: Option<&'a str>,
@@ -38,13 +42,12 @@ const QUESTION_WORDS: &[&str] = &[
     "before", "after", "about", "will", "would", "could", "have", "has", "had", "be", "been",
 ];
 
-fn terms(query: &str) -> Result<String> {
+fn terms(query: &str) -> Result<Vec<&str>> {
     if query.len() > 1024 || query.contains('\0') {
         return Err(Error::bad("query must contain at most 1024 bytes of text"));
     }
     let question = query.ends_with('?');
-    let mut expression = String::new();
-    let mut count = 0;
+    let mut words = Vec::new();
     let mut after_how = false;
     for word in query
         .split(|c: char| !c.is_alphanumeric())
@@ -63,16 +66,76 @@ fn terms(query: &str) -> Result<String> {
             .iter()
             .any(|w| word.eq_ignore_ascii_case(w));
         after_how = question && word.eq_ignore_ascii_case("how");
-        if measure || (question && QUESTION_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w))) {
+        if measure
+            || (question
+                && (word == "s" || QUESTION_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w))))
+        {
             continue;
         }
-        count += 1;
-        if count > 64 {
+        if words.len() == 64 {
             return Err(Error::bad("query must contain at most 64 search terms"));
         }
-        write!(expression, "\"{word}\" ").unwrap();
+        words.push(word);
     }
-    Ok(expression)
+    Ok(words)
+}
+
+fn conjunction(words: &[&str]) -> String {
+    let mut text = String::new();
+    for word in words {
+        write!(text, "\"{word}\" ").unwrap();
+    }
+    text
+}
+
+struct Match {
+    expression: String,
+    coverage: Option<(Vec<String>, usize)>,
+}
+
+impl Match {
+    fn strict(words: &[&str]) -> Self {
+        Self {
+            expression: conjunction(words),
+            coverage: None,
+        }
+    }
+
+    fn related(query: &str, words: &[&str]) -> Option<Self> {
+        if !query.ends_with('?') || !(3..=12).contains(&words.len()) {
+            return None;
+        }
+        let mut start = query.split_whitespace();
+        let who = start.next()?.eq_ignore_ascii_case("who") && start.next()? == words[0];
+        let (names, rest): (Vec<_>, Vec<_>) = words
+            .iter()
+            .copied()
+            .partition(|word| word.chars().any(|c| c.is_uppercase() || c.is_numeric()));
+        if names.is_empty() && words.len() == 3 {
+            return who.then(|| Self::strict(&words[1..]));
+        }
+        if rest.is_empty() {
+            return None;
+        }
+        let minimum = words
+            .len()
+            .div_ceil(2)
+            .max(2)
+            .saturating_sub(names.len())
+            .max(1);
+        let terms: Vec<_> = rest.iter().map(|w| format!("\"{w}\"")).collect();
+        let mut expression = conjunction(&names);
+        if !names.is_empty() {
+            expression.push_str("AND ");
+        }
+        expression.push('(');
+        expression.push_str(&terms.join(" OR "));
+        expression.push(')');
+        Some(Self {
+            expression,
+            coverage: Some((terms, minimum)),
+        })
+    }
 }
 
 impl<'a> Filters<'a> {
@@ -173,6 +236,12 @@ fn summary(
     if row.try_get::<bool, _>("ambiguous")? {
         reason.push_str(", same path in another source; check for conflicts");
     }
+    if filters.brief {
+        return Ok(json!({
+            "id":row.try_get::<&str,_>("id")?, "revision":revision, "kind":kind,
+            "path":row.try_get::<&str,_>("path")?, "snippet":row.try_get::<&str,_>("snippet")?, "reason":reason,
+        }));
+    }
     let mut item = json!({
         "id": row.try_get::<&str, _>("id")?, "revision":revision, "thread":thread,
         "path":row.try_get::<&str, _>("path")?, "kind":kind, "actor":actor,
@@ -187,18 +256,59 @@ fn summary(
 
 pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> Result<Value> {
     let filters = Filters::deserialize(body)?;
-    let limit = filters.limit.unwrap_or(30);
-    let mut offset = filters.offset.unwrap_or(0);
+    let limit = filters.limit.unwrap_or(if filters.brief { 5 } else { 30 });
+    let offset = filters.offset.unwrap_or(0);
     if !(1..=100).contains(&limit) || offset < 0 {
         return Err(Error::bad(
             "limit must be 1..100 and offset must be nonnegative",
         ));
     }
     let query = filters.query.unwrap_or_default().trim();
-    let expression = terms(query)?;
-    if !query.is_empty() && expression.is_empty() {
+    let words = terms(query)?;
+    if !query.is_empty() && words.is_empty() {
         return Ok(json!({"items":[], "more":false}));
     }
+    let page = matches(
+        db,
+        thread,
+        &filters,
+        query,
+        Match::strict(&words),
+        limit,
+        offset,
+    )
+    .await?;
+    if filters.related
+        && page["items"].as_array().is_some_and(Vec::is_empty)
+        && let Some(expression) = Match::related(query, &words)
+    {
+        if offset > 0
+            && matches(db, thread, &filters, query, Match::strict(&words), 1, 0).await?["items"][0]
+                .is_object()
+        {
+            return Ok(page);
+        }
+        let mut partial = matches(db, thread, &filters, query, expression, limit, offset).await?;
+        for item in partial["items"].as_array_mut().unwrap() {
+            item["reason"] = json!(format!(
+                "Partial question match, verify against source. {}",
+                item["reason"].as_str().unwrap()
+            ));
+        }
+        return Ok(partial);
+    }
+    Ok(page)
+}
+
+async fn matches(
+    db: &mut Db,
+    thread: Option<&str>,
+    filters: &Filters<'_>,
+    query: &str,
+    request: Match,
+    limit: i64,
+    mut offset: i64,
+) -> Result<Value> {
     let mut sql = QueryBuilder::new(
         "WITH visible AS NOT MATERIALIZED (
             SELECT seq,id,revision,path,kind,actor,created_at,collection,meta FROM memory
@@ -212,6 +322,18 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
             FROM facts WHERE searchable IS NOT NULL AND thread = ",
         )
         .push_bind(thread);
+    }
+    if let Some((terms, minimum)) = &request.coverage {
+        sql.push("), coverage AS (SELECT rowid, count(*) AS hits FROM (");
+        for (i, term) in terms.iter().enumerate() {
+            if i > 0 {
+                sql.push(" UNION ALL ");
+            }
+            sql.push("SELECT rowid FROM memory_fts WHERE memory_fts MATCH ")
+                .push_bind(term);
+        }
+        sql.push(") GROUP BY rowid HAVING count(*) >= ")
+            .push_bind(*minimum as i64);
     }
     sql.push(") SELECT d.*, d.actor IN ('owner','owner:import','owner:import-local') AS owner,
         EXISTS (SELECT 1 FROM visible other WHERE other.path=d.path AND other.seq!=d.seq) AS ambiguous,");
@@ -230,12 +352,19 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
         sql.push("d.path COLLATE NOCASE = ").push_bind(query).push(" AS exact,
             length(highlight(memory_fts,0,'+',''))-length(d.path) AS title_hits,
             coalesce(length(highlight(memory_fts,2,'+',''))>length(memory_fts.refs),0) AS reference_hit,
-            substr(snippet(memory_fts,1,'','',' … ',32),1,320) AS snippet
-            FROM memory_fts JOIN visible d ON d.seq=memory_fts.rowid WHERE memory_fts MATCH ")
-            .push_bind(expression);
+            substr(snippet(memory_fts,1,'','',' … ',48),1,320) AS snippet
+            FROM memory_fts JOIN visible d ON d.seq=memory_fts.rowid ");
+        if request.coverage.is_some() {
+            sql.push("JOIN coverage ON coverage.rowid=d.seq ");
+        }
+        sql.push("WHERE memory_fts MATCH ")
+            .push_bind(request.expression);
     }
     filters.apply(&mut sql);
     sql.push(" ORDER BY ");
+    if request.coverage.is_some() {
+        sql.push("coverage.hits DESC, ");
+    }
     if !query.is_empty() {
         sql.push(
             "exact DESC, title_hits DESC, CASE WHEN title_hits>0 THEN length(d.path) END,
@@ -256,7 +385,11 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
     let mut more = false;
     while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
         let row = row?;
-        let meta: Value = row.try_get("meta")?;
+        let meta: Value = if filters.brief && unicode_source.is_none() {
+            Value::Null
+        } else {
+            row.try_get("meta")?
+        };
         if let Some(source) = &unicode_source {
             let matches = |entry: &Value| {
                 filters
@@ -283,7 +416,7 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
             more = true;
             break;
         }
-        items.push(summary(row, meta, thread, &filters)?);
+        items.push(summary(row, meta, thread, filters)?);
     }
     let mut page = json!({"more": more});
     page["items"] = Value::Array(items);

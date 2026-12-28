@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Assistance } from "./assist";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { briefing, eligible, leaseStatus, notifications, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
+import { briefing, eligible, leaseStatus, notifications, promptContext, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
 
 type QueueState = typeof queueStates[number];
 
@@ -47,6 +47,51 @@ class Rejected extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
+}
+
+export function installBriefings(pi: ExtensionAPI, connection: () => Agora | undefined,
+                                 personal?: (ctx: ExtensionContext) => string | undefined) {
+  type Brief = { role: "custom"; customType: string; display: false; attribution: "agent"; content: string; timestamp: number };
+  let prepared: Brief[] = [];
+  let recorded = false;
+  let bound: Agora | undefined;
+  const clear = () => { prepared = []; bound = undefined; };
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (event.reason !== "prompt") return;
+    clear();
+    const pending = prepared;
+    const client = connection();
+    const thread = await client?.beforePrompt(ctx);
+    if (pending !== prepared || client !== connection()) return;
+    const add = (customType: string, content: string) => {
+      pending.push({ role: "custom", customType, display: false, attribution: "agent", content, timestamp: Date.now() });
+    };
+    const data = personal?.(ctx);
+    if (data) add("agora.personal", data);
+    if (thread) {
+      bound = client;
+      add(thread.message.customType, thread.message.content);
+    }
+    recorded = false;
+  });
+  pi.on("context", (event, ctx) => {
+    const active = prepared.filter(m => m.customType === "agora.personal"
+      ? personal?.(ctx) : bound && bound === connection() && bound.live(ctx));
+    if (active.length && !recorded) {
+      for (const { customType, content } of active) {
+        let chars = 0;
+        for (const _ of content) chars++;
+        pi.appendEntry("agora.brief", { customType, bytes: Buffer.byteLength(content), chars });
+      }
+      recorded = true;
+    }
+    const messages = promptContext<typeof event.messages[number]>(event.messages, active);
+    if (messages !== event.messages) return { messages };
+  });
+  pi.on("agent_end", clear);
+  pi.on("session_clear", clear);
+  pi.on("session_branch", clear);
+  pi.on("session_switch", clear);
 }
 
 export class Agora {
@@ -137,7 +182,7 @@ export class Agora {
       ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), this.bound);
   }
 
-  private live(ctx: ExtensionContext) {
+  live(ctx: ExtensionContext) {
     return this.owns(ctx) && this.connection && leaseStatus(this.renewed, Date.now()) !== "stale";
   }
 

@@ -225,6 +225,69 @@ async fn question_modifiers_do_not_hide_evidence_or_relax_literal_searches() -> 
 }
 
 #[tokio::test]
+async fn question_fallback_keeps_scope_names_and_pagination() -> anyhow::Result<()> {
+    let mut db = setup().await?;
+    let mut doc = Document::new(
+        "Coast.md".into(),
+        "decision".into(),
+        "Coast pump inspections: Rina".into(),
+    );
+    append(&mut db, None, &doc).await?;
+    doc.thread = Some("south".into());
+    doc.body = "Evan schedules Coast pump inspections".into();
+    append(&mut db, None, &doc).await?;
+    let query = "Who schedules Coast pump inspections?";
+    assert_eq!(
+        search(&mut db, None, &json!({"query":query})).await?["items"],
+        json!([])
+    );
+    let page = search(
+        &mut db,
+        None,
+        &json!({"query":query,"related":true,"brief":true}),
+    )
+    .await?;
+    assert!(page["items"][0].get("meta").is_none());
+    assert_eq!(page["items"][0]["snippet"], "Coast pump inspections: Rina");
+    assert!(
+        page["items"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Partial")
+    );
+    for q in [
+        "Who schedules Coast II pump inspections?",
+        "Who schedules Coast 2 pump inspections?",
+        "schedules Coast pump inspections",
+    ] {
+        assert_eq!(
+            search(&mut db, None, &json!({"query":q,"related":true})).await?["items"],
+            json!([])
+        );
+    }
+    doc.thread = None;
+    doc.path = "Signups.md".into();
+    append(&mut db, None, &doc).await?;
+    let exact = search(
+        &mut db,
+        None,
+        &json!({"query":query,"limit":1,"related":true}),
+    )
+    .await?;
+    assert_eq!(exact["items"][0]["path"], "Signups.md");
+    assert_eq!(
+        search(
+            &mut db,
+            None,
+            &json!({"query":query,"offset":1,"related":true})
+        )
+        .await?["items"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn filters_and_links_apply_before_pagination() -> anyhow::Result<()> {
     let mut db = setup().await?;
     let mut doc = Document::new("Review.md".into(), "journal".into(), "project entry".into());

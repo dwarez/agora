@@ -35,6 +35,23 @@ fn pair(a: PathBuf, b: PathBuf) -> Usage {
 }
 
 #[test]
+fn ephemeral_briefing_metrics_include_repeated_utf8_bytes_without_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let brief = json!({"type":"custom","customType":"agora.brief","data":{"customType":"agora.personal","bytes":42,"chars":39}});
+    let trial = file(
+        dir.path(),
+        "trial",
+        &[brief.clone(), call("m", 12), brief, call("m", 14)],
+    );
+    let base = file(dir.path(), "base", &[call("m", 100)]);
+    let report = pair(base, trial).run().unwrap();
+    let recorded = &report["trial"]["context"]["personal"];
+    assert_eq!(recorded["text"], json!({"bytes":84,"chars":78}));
+    assert_eq!(recorded["repeated_text"], json!({"bytes":42,"chars":39}));
+    assert_eq!(report["trial"]["after_repeated_brief"]["records"], 1);
+}
+
+#[test]
 fn first_request_resets_per_pair_and_personal_data_never_leaves() {
     let dir = tempfile::tempdir().unwrap();
     let save = |id, entries: &[Value]| file(dir.path(), id, entries);

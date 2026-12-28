@@ -45,6 +45,12 @@ try {
   await workspace.restart();
   assert.equal(memory('get', route(join(root, projects[1])).matches[0].id).body, 'Use the corrected artifact.');
   assert.equal(memory('search', 'appendix').items[0].path, 'Long.md');
+  const prompt = 'Who owns the cited appendix?';
+  assert.deepEqual(memory('search', prompt).items, []);
+  const lead = memory('search', prompt, '--brief', '--related', '--collection', 'personal').items[0];
+  assert.match(lead.reason, /^Partial/);
+  assert(!('meta' in lead));
+  assert.equal(memory('get', lead.id, '--revision', String(lead.revision)).path, 'Long.md');
   assert.equal(memory('search', '--day', '2026-12-29', '--status', 'open').items[0].id, logged.id);
   const privateDoc = memory('save', 'Policy.md', 'Confirm before publishing.', '--kind', 'policy');
   memory('save', 'Policy.md', 'Ask before any external write.', '--kind', 'policy', '--id', privateDoc.id, '--expected', '1');

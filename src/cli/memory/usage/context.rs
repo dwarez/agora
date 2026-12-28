@@ -1,10 +1,10 @@
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Size {
     chars: usize,
     bytes: usize,
@@ -27,24 +27,29 @@ struct Briefs {
 
 impl Briefs {
     fn add(&mut self, content: &Value, seen: &mut bool) -> Result<bool> {
-        let repeat = *seen;
-        let mut add = |text: &str| {
-            self.text.add(text);
-            if repeat {
-                self.repeated_text.add(text);
-            }
-        };
+        let mut size = Size::default();
         if let Some(text) = content.as_str() {
-            add(text);
+            size.add(text);
         } else {
             for block in content.as_array().context("Invalid briefing")? {
-                add(block["text"].as_str().context("Expected text briefing")?);
+                size.add(block["text"].as_str().context("Expected text briefing")?);
             }
         }
+        Ok(self.record(size, seen))
+    }
+
+    fn record(&mut self, size: Size, seen: &mut bool) -> bool {
+        let repeat = *seen;
+        self.text.bytes += size.bytes;
+        self.text.chars += size.chars;
+        if repeat {
+            self.repeated_text.bytes += size.bytes;
+            self.repeated_text.chars += size.chars;
+            self.repeats += 1;
+        }
         self.count += 1;
-        self.repeats += usize::from(repeat);
         *seen = true;
-        Ok(repeat)
+        repeat
     }
 }
 
@@ -118,6 +123,20 @@ pub(super) struct ContextUsage {
 
 impl ContextUsage {
     pub(super) fn brief(&mut self, entry: &Value, state: &mut BriefState) -> Result<bool> {
+        if entry["type"] == "custom" && entry["customType"] == "agora.brief" {
+            let data = &entry["data"];
+            let (total, seen) = match data["customType"].as_str() {
+                Some("agora.thread") => (&mut self.thread, &mut state.thread),
+                Some("agora.personal") => (&mut self.personal, &mut state.personal),
+                _ => anyhow::bail!("Unknown Agora briefing kind"),
+            };
+            let size = Size::deserialize(data)?;
+            ensure!(
+                size.chars <= size.bytes && size.bytes <= 1024 * 1024,
+                "Invalid briefing size"
+            );
+            return Ok(total.record(size, seen));
+        }
         if entry["excludeFromContext"] == true {
             return Ok(false);
         }

@@ -165,6 +165,9 @@ impl Session {
                 arm.total.add(record)?;
             }
             "custom_message" => self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?,
+            "custom" if entry["customType"] == "agora.brief" => {
+                self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?
+            }
             "custom" if entry["customType"] == "committed-head" => {
                 arm.context.prompt(&entry["data"]["systemPrompt"])?
             }

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { Agora } from "./client";
+import { Agora, installBriefings } from "./client";
 import { Assistance } from "./assist";
 import { installAutomatic, type Settings } from "./automatic";
 import { configuration, eligible, inboxPage, queueStates, reply } from "./model";
@@ -249,10 +249,12 @@ export default function agora(pi: ExtensionAPI) {
     registerTools(pi, client);
     await client.poll();
   });
-  pi.on("before_agent_start", (event, ctx) => {
-    if (event.reason === "prompt") return client?.beforePrompt(ctx);
-  });
-  pi.on("session_branch", () => client?.close());
-  pi.on("session_switch", () => client?.close());
+  installBriefings(pi, () => client);
+  const detach = async () => {
+    if (!client) return;
+    await Promise.all([client.close(), pi.setActiveTools(pi.getActiveTools().filter(name => !name.startsWith("agora_")))]);
+  };
+  pi.on("session_branch", detach);
+  pi.on("session_switch", detach);
   pi.on("session_shutdown", () => client?.close());
 }

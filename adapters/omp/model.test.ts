@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
-import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, reply, type Fact, type Message } from "./model";
+import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, promptContext, reply, type Fact, type Message } from "./model";
 
 const direct: Message = {
   id: "msg", actor: "owner", kind: "direct", topic: "review.api", status: "open", reply_to: null,
@@ -25,6 +25,22 @@ test("only the bound interactive root can use the lease, including after a fork 
   expect(eligible("tui", "main", "ancestor", "a")).toBeFalse();
   expect(eligible("tui", "main", undefined, "b", "a")).toBeFalse();
   expect(eligible("rpc", "main", undefined, "a")).toBeFalse();
+});
+
+test("forks omit personal and thread briefings while tool continuations keep one current copy", () => {
+  const user = { role: "user", content: "issue" };
+  const extension = { role: "custom", customType: "third.party", content: "keep" };
+  const current = { role: "custom", customType: "agora.personal", content: "new" };
+  const old = { ...current, content: "old" };
+  const shared = { role: "hookMessage", customType: "agora.thread", content: "shared" };
+  const pending = { role: "assistant", content: "call" };
+  const result = { role: "toolResult", content: "answer" };
+  const original = [old, extension, shared, user, pending, result];
+  const active = promptContext(original, [current]);
+  expect(active).toEqual([extension, user, current, pending, result]);
+  expect(promptContext(active, [current])).toEqual(active);
+  expect(promptContext(active, [])).toEqual([extension, user, pending, result]);
+  expect(original).toEqual([old, extension, shared, user, pending, result]);
 });
 
 test("a missing heartbeat, clock rollback or suspended terminal cannot authorize stale work", () => {

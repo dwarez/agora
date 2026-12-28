@@ -33,6 +33,12 @@ pub(super) enum Memory {
     Search {
         #[arg(default_value = "")]
         query: String,
+        /// Return compact citations and excerpts without note metadata (default five)
+        #[arg(long)]
+        brief: bool,
+        /// Suggest partial evidence for questions ending in ? when strict search finds nothing
+        #[arg(long)]
+        related: bool,
         #[arg(long)]
         kind: Option<String>,
         #[arg(long)]
@@ -199,6 +205,8 @@ impl Memory {
         Ok(match self {
             Self::Search {
                 query,
+                brief,
+                related,
                 kind,
                 day,
                 status,
@@ -210,7 +218,7 @@ impl Memory {
                 offset,
             } => (
                 "memory_search",
-                json!({"query":query,"kind":kind,"day":day,"status":status,"collection":collection,"backlink":backlink,"source":source,"facet":facet,"limit":limit,"offset":offset}),
+                json!({"query":query,"brief":brief,"related":related,"kind":kind,"day":day,"status":status,"collection":collection,"backlink":backlink,"source":source,"facet":facet,"limit":limit,"offset":offset}),
             ),
             Self::Get { id, revision } => ("memory_get", json!({"id":id,"revision":revision})),
             Self::History { id, offset } => ("memory_history", json!({"id":id,"offset":offset})),

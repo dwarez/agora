@@ -148,6 +148,8 @@ The first command reports the private destination, classifications, exclusions, 
 
 Repeat the preview against the same collection to reconcile changes. Identical content is not imported twice. Unique unchanged moves retain their IDs. For moves with edits use `--rename OLD=NEW`. Absent sources are retained unless you preview and approve `--delete-missing`. Resolve local conflicts with `--keep-local PATH` or `--take-source PATH` and review the new digest. Each change creates a revision. The original source is not a live mirror of later Agora edits.
 
+Use `agora memory search 'deployment' --brief` for five compact citations with excerpts and no note metadata. Open one with `agora memory get ID --revision REVISION`. Keyword searches require every term. For a question ending in `?`, `--related` can suggest partial matches if no record matches all content terms. It ranks by term coverage, keeping capitalized names and numbers mandatory. A partial match is a lead, not an answer. Check the citation before relying on it.
+
 ### Write and recover evidence
 
 ```sh
