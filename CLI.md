@@ -195,6 +195,8 @@ Use `-` for a body from stdin. Scheduled sources can pipe a reviewed summary to 
 
 ### Trial without an injected vault
 
+A trusted private client can use `agora memory route . --collection work --policy ID@REVISION` to obtain `rules` from an explicitly pinned, current owner policy alongside project and guide citations. It requires exactly one match, reads local SQL without the service and never infers policy from project text. Keep this output private. Omitting `--policy` still returns only routing metadata.
+
 `agora memory run --policy ID@REVISION --collection personal --allow-read` grants the original interactive session two read-only tools instead of joining a thread. They search the entire named private collection and read current citations in 2,000-character chunks. Each lookup checks the policy revision and reads the selected workspace directly, even with its service stopped. No write, thread or attachment-body tools are included. Results can appear in the model provider's requests and in ordinary session history. Forks do not get the grant, but may keep earlier tool results.
 
 Use `agora_memory_search` with `question: true` for a natural question instead of requiring all keywords. It returns up to five current candidate passages (up to 1,800 characters each) from the approved collection. These are leads, not verified answers. Check that the passage explicitly supports your answer, cite its id and revision, and abstain if none do. This mode does not start a separate model.

@@ -61,6 +61,14 @@ try {
   assert.equal(memory('get', lead.id, '--revision', String(lead.revision)).path, 'Long.md');
   assert.equal(memory('search', '--day', '2026-12-29', '--status', 'open').items[0].id, logged.id);
   const privateDoc = memory('save', 'Policy.md', 'Confirm before publishing.', '--kind', 'policy');
+  const briefing = (where, policy) => memory('route', where, '--collection', 'personal', '--policy', policy);
+  assert.throws(() => briefing(join(root, projects[0]), `${privateDoc.id}@1`), /exactly one/);
+  assert.throws(() => briefing(root, `${privateDoc.id}@1`), /exactly one/);
+  assert.throws(() => briefing(join(root, projects[1]), `${changed.id}@2`), /owner policy/);
+  const approved = briefing(join(root, projects[1]), `${privateDoc.id}@1`);
+  assert.equal(approved.rules, 'Confirm before publishing.');
+  assert(!JSON.stringify(approved).includes('corrected artifact'));
+  assert(!('rules' in route(join(root, projects[1]))));
   const local = (args, env = {}, input) => JSON.parse(execFileSync(binary, args, {
     env: { HOME: root, AGORA_HOME: root, AGORA_URL: workspace.url, PATH: '', ...env },
     cwd: root, timeout: 5000, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
@@ -180,6 +188,7 @@ try {
   assert.throws(() => record({ ...entry, key: 'trial-2' }), /policy changed/);
   assert.throws(() => recall(), /policy changed/);
   assert.throws(() => memory('run', '--policy', `${privateDoc.id}@1`), e => e.stderr.includes('superseded'));
+  assert.throws(() => briefing(join(root, projects[1]), `${privateDoc.id}@1`), /superseded/);
   assert.throws(() => memory('run', '--policy', `${changed.id}@2`), e => e.stderr.includes('owner policy'));
   memory('log', 'Check the disputed release\nbefore deployment.', '--day', '2026-12-29', '--status', 'blocked', '--source', 'Überprüfung: Build', '--owner', 'Review', '--next', 'Inspect failure');
   memory('log', 'Another update', '--day', '2026-12-29', '--status', 'done', '--source', 'unrelated');

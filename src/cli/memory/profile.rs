@@ -19,6 +19,9 @@ pub(in crate::cli) struct Route {
     /// Trusted owner/repository identifier for fallback; never inferred from an untrusted remote
     #[arg(long)]
     repo: Option<String>,
+    /// Include the approved local owner policy (ID@REVISION) for a trusted private client
+    #[arg(long)]
+    policy: Option<String>,
 }
 
 fn path_score(cwd: &Path, pattern: &str) -> Option<usize> {
@@ -108,7 +111,15 @@ impl Route {
             }
             guides.sort_unstable_by_key(|item| item["path"].as_str().unwrap().matches('/').count());
         }
-        Ok(json!({"ambiguous":chosen.len()>1,"matches":chosen,"guides":guides}))
+        let mut result = json!({"ambiguous":chosen.len()>1,"matches":chosen,"guides":guides});
+        if let Some(pin) = self.policy {
+            ensure!(
+                chosen.len() == 1,
+                "Expected exactly one project for a private briefing"
+            );
+            result["rules"] = json!(rules(pool, &pin, &mut Vec::new()).await?);
+        }
+        Ok(result)
     }
 }
 
@@ -163,6 +174,17 @@ async fn pinned(
     }))
 }
 
+async fn rules(pool: &SqlitePool, pin: &str, evidence: &mut Vec<Value>) -> Result<String> {
+    let rules = pinned(pool, pin, "policy", evidence).await?
+        .filter(|s| !s.trim().is_empty())
+        .context("Missing, retired or superseded owner policy. Review and pin the current policy before launch")?;
+    ensure!(
+        rules.len() <= 3072,
+        "Policy exceeds 3072 UTF-8 bytes. Move optional details to searchable memory"
+    );
+    Ok(rules)
+}
+
 fn publish_rules(dir: &Path, body: &str) -> Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join("RULES.md");
@@ -183,11 +205,7 @@ fn publish_rules(dir: &Path, body: &str) -> Result<()> {
 impl Run {
     pub(super) async fn run(self, pool: &SqlitePool, home: &Path, url: &str) -> Result<()> {
         let mut evidence = Vec::new();
-        let rules=pinned(pool,&self.policy,"policy",&mut evidence).await?.filter(|s|!s.trim().is_empty()).context("Missing, retired or superseded owner policy. Review and pin the current policy before launch")?;
-        ensure!(
-            rules.len() <= 3072,
-            "Policy exceeds 3072 UTF-8 bytes. Move optional details to searchable memory"
-        );
+        let rules = rules(pool, &self.policy, &mut evidence).await?;
         let mut settings = omp::settings(home, url)?;
         let mut context = json!({});
         if let Some(pin) = self.preference
@@ -204,6 +222,7 @@ impl Run {
                 collection,
                 directory: env::current_dir()?,
                 repo: self.repo,
+                policy: None,
             }
             .run(pool)
             .await?;
