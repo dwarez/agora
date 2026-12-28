@@ -55,6 +55,9 @@ fn amount(a: Option<f64>, b: Option<f64>) -> Result<Option<f64>> {
 #[derive(Default, Serialize, Clone, Copy)]
 pub(super) struct Metrics {
     pub(super) records: u64,
+    pub(super) missing_usage_records: u64,
+    pub(super) unpriced_records: u64,
+    pub(super) missing_billing_records: u64,
     tokens: Buckets<u64>,
     prompt_tokens: Option<u64>,
     estimated_usd: Buckets<f64>,
@@ -80,7 +83,16 @@ impl Metrics {
         let missing = Option::<bool>::deserialize(&usage["tokensMissing"])
             .ok()
             .context("Invalid tokensMissing flag")?;
-        if usage.is_null() || missing == Some(true) {
+        let billing_missing = Option::<bool>::deserialize(&usage["aiuMissing"])
+            .ok()
+            .context("Invalid aiuMissing flag")?;
+        record.missing_billing_records = u64::from(billing_missing == Some(true));
+        if usage.is_null()
+            || missing == Some(true)
+            || usage.as_object().is_some_and(|o| o.is_empty())
+        {
+            record.missing_usage_records = 1;
+            record.unpriced_records = 1;
             return Ok(record);
         }
         ensure!(
@@ -111,7 +123,17 @@ impl Metrics {
                 .estimated_usd
                 .add(cost, |_, value| amount(Some(0.0), value))?;
         }
+        record.missing_usage_records = u64::from(
+            record.prompt_tokens.is_none()
+                || tokens.output.is_none()
+                || tokens.total.is_none_or(|n| n == 0),
+        );
+        record.unpriced_records = u64::from(record.estimated_usd.total.is_none_or(|n| n == 0.0));
         Ok(record)
+    }
+
+    pub(super) fn priced(&self) -> bool {
+        self.unpriced_records == 0 && self.missing_billing_records == 0
     }
 
     pub(super) fn add(&mut self, record: Self) -> Result<()> {
@@ -120,6 +142,9 @@ impl Metrics {
             return Ok(());
         }
         self.records += record.records;
+        self.missing_usage_records += record.missing_usage_records;
+        self.unpriced_records += record.unpriced_records;
+        self.missing_billing_records += record.missing_billing_records;
         self.tokens.add(record.tokens, sum)?;
         self.prompt_tokens = sum(self.prompt_tokens, record.prompt_tokens)?;
         self.estimated_usd.add(record.estimated_usd, amount)?;
@@ -128,14 +153,18 @@ impl Metrics {
         Ok(())
     }
 
-    pub(super) fn delta(&self, baseline: &Self) -> Value {
+    pub(super) fn delta(&self, baseline: &Self, cost_comparable: bool) -> Value {
         let tokens =
             |a: Option<u64>, b: Option<u64>| a.zip(b).map(|(x, y)| i128::from(x) - i128::from(y));
         let diff = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(x, y)| x - y);
         json!({
             "prompt_tokens": tokens(self.prompt_tokens, baseline.prompt_tokens),
             "total_tokens": tokens(self.tokens.total, baseline.tokens.total),
-            "estimated_usd": diff(self.estimated_usd.total, baseline.estimated_usd.total),
+            "estimated_usd": if cost_comparable {
+                diff(self.estimated_usd.total, baseline.estimated_usd.total)
+            } else {
+                None
+            },
             "duration_ms": diff(self.duration_ms, baseline.duration_ms),
             "ttft_ms": diff(self.ttft_ms, baseline.ttft_ms),
         })

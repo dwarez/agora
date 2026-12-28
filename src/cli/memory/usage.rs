@@ -3,6 +3,7 @@ mod metrics;
 mod session;
 #[cfg(test)]
 mod tests;
+mod workload;
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -65,6 +66,9 @@ impl Usage {
         let mut unknown = 0;
         let mut side_mismatches = 0;
         let mut side_unknown = 0;
+        let mut comparisons = Vec::with_capacity(pairs);
+        let mut usage_comparable = true;
+        let mut cost_comparable = true;
         for (index, (a, b)) in self.baseline.iter().zip(&self.trial).enumerate() {
             let a = Session::read(a, root, &mut baseline, &mut seen)
                 .with_context(|| format!("Baseline session {}", index + 1))?;
@@ -74,19 +78,48 @@ impl Usage {
                 a.child == b.child && *child_sessions.get_or_insert(a.child) == a.child,
                 "Compare subagents separately; parent task results already include their usage"
             );
-            if a.models.len() > 1
+            let model_match = if a.models.len() > 1
                 || b.models.len() > 1
                 || (!a.models.is_empty() && !b.models.is_empty() && a.models != b.models)
             {
                 mismatches += 1;
+                Some(false)
             } else if a.unknown_model || b.unknown_model {
                 unknown += 1;
-            }
-            if a.unknown_side_model || b.unknown_side_model {
+                None
+            } else {
+                Some(true)
+            };
+            let side_match = if a.unknown_side_model || b.unknown_side_model {
                 side_unknown += 1;
-            } else if a.side_models != b.side_models {
-                side_mismatches += 1;
-            }
+                None
+            } else {
+                let same = a.side_models == b.side_models;
+                side_mismatches += usize::from(!same);
+                Some(same)
+            };
+            let task_match = a.workload.matches(&b.workload);
+            let comparable = task_match == Some(true)
+                && model_match == Some(true)
+                && side_match == Some(true)
+                && a.comparable()
+                && b.comparable();
+            let priced = comparable && a.total.priced() && b.total.priced();
+            usage_comparable &= comparable;
+            cost_comparable &= priced;
+            comparisons.push(json!({
+                "pair": index + 1,
+                "baseline": a.summary(),
+                "trial": b.summary(),
+                "turn_count_match": (a.workload.turns() > 0 && b.workload.turns() > 0)
+                    .then_some(a.workload.turns() == b.workload.turns()),
+                "task_match": task_match,
+                "model_match": model_match,
+                "side_model_set_match": side_match,
+                "usage_comparable": comparable,
+                "cost_comparable": priced,
+                "trial_minus_baseline": b.total.delta(&a.total, priced),
+            }));
         }
         let matched = if mismatches > 0 {
             Some(false)
@@ -102,15 +135,26 @@ impl Usage {
             "unknown_model_pairs": unknown,
             "side_model_set_mismatch_pairs": side_mismatches,
             "unknown_side_model_pairs": side_unknown,
+            "comparison": {
+                "usage_comparable": usage_comparable,
+                "cost_comparable": cost_comparable,
+                "task_quality_verified": false,
+                "pairs": comparisons,
+            },
             "trial_minus_baseline": {
-                "first_request": trial.first_request.delta(&baseline.first_request),
-                "later_requests": trial.later_requests.delta(&baseline.later_requests),
-                "total": trial.total.delta(&baseline.total),
+                "first_request": trial.first_request.delta(&baseline.first_request, cost_comparable),
+                "later_requests": trial.later_requests.delta(&baseline.later_requests, cost_comparable),
+                "after_retrieval": trial.after_retrieval.delta(&baseline.after_retrieval, cost_comparable),
+                "after_repeated_brief": trial.after_repeated_brief.delta(&baseline.after_repeated_brief, cost_comparable),
+                "context": trial.context.delta(&baseline.context),
+                "total": trial.total.delta(&baseline.total, cost_comparable),
             },
             "baseline": baseline,
             "trial": trial,
             "scope": {
-                "turns": "First assistant request per file vs subsequent requests, including tool loops. Model match requires one common provider/model per pair, including recorded upstream routing.",
+                "turns": "Compare ordered, non-synthetic user inputs, not assistant request counts. The first assistant request resets per file; later requests include tool loops. Model match covers the primary provider/model and recorded upstream route and service tier.",
+                "comparison": "Usage comparison requires the same recorded text tasks, matching primary and side models, completed sessions and complete token counts. Missing, rewritten or non-text tasks are unverifiable. Task rollups count toward totals but cannot verify child model histories. Check task quality and equivalent working conditions separately.",
+                "pricing": "USD deltas require comparable usage and a positive estimate on every record without missing billing flags. Aggregate eligibility requires every pair. Raw arm totals and other differences are descriptive, not proof of savings.",
                 "total": "All persisted assistant and side model usage plus reported task rollups. Child model identities and unrecorded spend are not inferred. Costs are omp USD estimates, not invoices.",
                 "context": "Stored text only (Unicode scalars, UTF-8 bytes). Repeats are later briefs of the same kind in one file. Routed snapshots are saved prompt blocks, not per-request injections.",
                 "retrieval": "Explicit memory and thread tools plus absolute read/grep/glob under --kb-root. No shell or eval inference. After-* are overlapping next-request subsets; isolated briefing and retrieval tokens and costs are unknown.",

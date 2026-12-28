@@ -19,11 +19,15 @@ fn file(dir: &Path, id: &str, entries: &[Value]) -> PathBuf {
 
 fn call(model: &str, input: u64) -> Value {
     json!({"type":"message","message":{
-        "role":"assistant","provider":"private-marker","model":model,
+        "role":"assistant","provider":"private-marker","model":model,"stopReason":"stop",
         "content":[{"type":"text","text":"private-marker"}],"duration":64,"ttft":8,
         "usage":{"input":input,"output":3,"cacheRead":20,"cacheWrite":7,"totalTokens":input+32,
             "orchestration":{"output":2},"cost":{"input":0.25,"output":0.125,"cacheRead":0.0625,"cacheWrite":0.0625,"total":0.5}}
     }})
+}
+
+fn user(text: &str) -> Value {
+    json!({"type":"message","message":{"role":"user","content":text}})
 }
 
 fn pair(a: PathBuf, b: PathBuf) -> Usage {
@@ -32,6 +36,184 @@ fn pair(a: PathBuf, b: PathBuf) -> Usage {
         trial: vec![b],
         kb_root: None,
     }
+}
+
+#[test]
+fn matching_work_counts_retrieval_loops_and_side_spend_not_just_the_first_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = "<kb-context mode=\"lean\">private-marker</kb-context>";
+    let snapshot = |blocks: Value| json!({"type":"custom","customType":"committed-head","data":{"systemPrompt":blocks}});
+    let mut side = call("other", 1)["message"].take();
+    side["type"] = json!("model_usage");
+    let base = file(
+        dir.path(),
+        "a",
+        &[
+            snapshot(json!([route])),
+            user("private-marker"),
+            call("m", 100),
+            side.clone(),
+        ],
+    );
+    let mut retrieval = call("m", 5);
+    retrieval["message"]["stopReason"] = json!("toolUse");
+    retrieval["message"]["content"] = json!([{
+        "type":"toolCall","id":"r","name":"agora_memory_get","arguments":{}
+    }]);
+    let trial = file(
+        dir.path(),
+        "b",
+        &[
+            snapshot(json!(["policy"])),
+            json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"private-marker"}]}}),
+            retrieval,
+            json!({"type":"message","message":{"role":"toolResult","toolName":"agora_memory_get","toolCallId":"r","isError":false,"content":[{"type":"text","text":"private-marker"}]}}),
+            call("m", 4),
+            side,
+        ],
+    );
+    let report = pair(base, trial).run().unwrap();
+    assert!(!report.to_string().contains("private-marker"));
+    let comparison = &report["comparison"];
+    assert_eq!(comparison["task_quality_verified"], false);
+    assert_eq!(comparison["cost_comparable"], true);
+    let aligned = &comparison["pairs"][0];
+    assert_eq!(aligned["turn_count_match"], true);
+    assert_eq!(aligned["trial"]["user_turns"], 1);
+    assert_eq!(aligned["trial"]["assistant_requests"], 2);
+    assert_eq!(aligned["trial"]["total"]["estimated_usd"]["total"], 1.5);
+    let delta = &report["trial_minus_baseline"];
+    assert_eq!(delta["first_request"]["prompt_tokens"], -95);
+    assert_eq!(delta["total"]["estimated_usd"], 0.5);
+    assert_eq!(delta["context"]["retrieval_results"], 1);
+    assert_eq!(
+        delta["context"]["routed_snapshot_bytes"],
+        -(route.len() as i64)
+    );
+}
+
+#[test]
+fn ordered_user_tasks_gate_each_pair_and_the_batch_without_pooling_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = |id, tasks: &[&str]| {
+        let entries: Vec<_> = tasks
+            .iter()
+            .flat_map(|text| [user(text), call("m", 3)])
+            .collect();
+        file(dir.path(), id, &entries)
+    };
+    let mut cmd = pair(
+        save("a", &["first", "ab", "c"]),
+        save("b", &["first", "a", "bc"]),
+    );
+    cmd.baseline.push(save("c", &["first"]));
+    cmd.trial.push(save("d", &["first", "second"]));
+    cmd.baseline.push(save("e", &["first", "second"]));
+    cmd.trial.push(save("f", &["first"]));
+    cmd.baseline.push(save("g", &["valid"]));
+    cmd.trial.push(save("h", &["valid"]));
+    let report = cmd.run().unwrap();
+    let pairs = &report["comparison"]["pairs"];
+    assert_eq!(pairs[0]["turn_count_match"], true);
+    assert_eq!(pairs[0]["task_match"], false);
+    assert_eq!(pairs[1]["turn_count_match"], false);
+    assert_eq!(pairs[2]["turn_count_match"], false);
+    assert_eq!(pairs[3]["trial_minus_baseline"]["estimated_usd"], 0.0);
+    assert_eq!(report["comparison"]["usage_comparable"], false);
+    assert_eq!(
+        report["trial_minus_baseline"]["total"]["estimated_usd"],
+        Value::Null
+    );
+}
+
+#[test]
+fn unverified_child_and_side_models_block_total_deltas_even_when_usage_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ask = call("main", 7);
+    ask["message"]["stopReason"] = json!("toolUse");
+    ask["message"]["content"] = json!([{"type":"toolCall","name":"task","id":"t","arguments":{}}]);
+    let result = json!({"type":"message","message":{
+        "role":"toolResult","toolName":"task","toolCallId":"t",
+        "details":{"usage":call("child", 4)["message"]["usage"]}
+    }});
+    let base = file(dir.path(), "a", &[user("q"), call("main", 7)]);
+    let child = file(dir.path(), "b", &[user("q"), ask, result, call("main", 3)]);
+    let report = pair(base.clone(), child).run().unwrap();
+    let row = &report["comparison"]["pairs"][0];
+    assert_eq!(row["trial"]["unverified_task_rollups"], 1);
+    assert_eq!(row["trial"]["total"]["estimated_usd"]["total"], 1.5);
+    assert_eq!(row["cost_comparable"], false);
+    let mut side = call("other", 1)["message"].take();
+    side["type"] = json!("model_usage");
+    let trial = file(dir.path(), "c", &[user("q"), call("main", 7), side]);
+    let report = pair(base, trial).run().unwrap();
+    assert_eq!(
+        report["comparison"]["pairs"][0]["side_model_set_match"],
+        false
+    );
+    assert_eq!(report["comparison"]["cost_comparable"], false);
+}
+
+#[test]
+fn zero_cost_or_missing_billing_on_one_record_blocks_even_positive_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = |id, second| file(dir.path(), id, &[user("q"), call("m", 3), second]);
+    let base = save("a", call("m", 5));
+    for (key, value, counter) in [
+        ("cost", json!({"total":0}), "unpriced_records"),
+        ("cost", Value::Null, "unpriced_records"),
+        ("aiuMissing", json!(true), "missing_billing_records"),
+        ("tokensMissing", json!(true), "missing_usage_records"),
+        ("totalTokens", Value::Null, "missing_usage_records"),
+    ] {
+        let mut second = call("m", 1);
+        second["message"]["usage"][key] = value;
+        let report = pair(base.clone(), save("b", second)).run().unwrap();
+        assert_eq!(report["trial"]["total"][counter], 1);
+        assert_eq!(report["comparison"]["cost_comparable"], false);
+        assert_eq!(
+            report["trial_minus_baseline"]["first_request"]["estimated_usd"],
+            Value::Null
+        );
+        assert_eq!(
+            report["trial_minus_baseline"]["total"]["estimated_usd"],
+            Value::Null
+        );
+    }
+}
+
+#[test]
+fn synthetic_or_unverifiable_tasks_and_failed_or_rerouted_answers_do_not_qualify() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = file(dir.path(), "a", &[user("q"), call("m", 1)]);
+    let compare = |entries: &[Value]| {
+        let report = pair(base.clone(), file(dir.path(), "b", entries))
+            .run()
+            .unwrap();
+        assert_eq!(report["comparison"]["cost_comparable"], false);
+        report["comparison"]["pairs"][0].clone()
+    };
+    let mut synthetic = user("q");
+    synthetic["message"]["synthetic"] = json!(true);
+    assert_eq!(
+        compare(&[synthetic, call("m", 1)])["task_match"],
+        Value::Null
+    );
+    let mut media = user("q");
+    media["message"]["content"] =
+        json!([{"type":"text","text":"q"},{"type":"image","data":"private-marker"}]);
+    assert_eq!(compare(&[media, call("m", 1)])["task_match"], Value::Null);
+    let mut failed = call("m", 1);
+    failed["message"]["stopReason"] = json!("aborted");
+    assert_eq!(compare(&[user("q"), failed])["trial"]["completed"], false);
+    for field in ["upstreamModel", "serviceTier"] {
+        let mut rerouted = call("m", 1);
+        rerouted["message"][field] = json!("different");
+        assert_eq!(compare(&[user("q"), rerouted])["model_match"], false);
+    }
+    let mut unknown = call("m", 1);
+    unknown["message"]["model"] = Value::Null;
+    assert_eq!(compare(&[user("q"), unknown])["model_match"], Value::Null);
 }
 
 #[test]
@@ -99,10 +281,15 @@ fn first_request_resets_per_pair_and_personal_data_never_leaves() {
         arm["context"]["recorded_result_text"],
         json!({"bytes":3,"chars":2})
     );
+    assert_eq!(report["comparison"]["pairs"][0]["task_match"], Value::Null);
     assert_eq!(
         report["trial_minus_baseline"]["total"]["estimated_usd"],
-        -0.5
+        Value::Null
     );
+    let context = &report["trial_minus_baseline"]["context"];
+    assert_eq!(context["memory_reads"], -1);
+    assert_eq!(context["kb_reads"], -1);
+    assert_eq!(context["recorded_result_bytes"], -3);
     assert_eq!(
         report["trial_minus_baseline"]["first_request"]["prompt_tokens"],
         -13
@@ -211,6 +398,7 @@ fn malformed_foreign_forked_or_duplicated_input_fails_without_excerpts_or_paths(
         "{\"type\":\"session\",\"version\":4,\"id\":\"b\"}",
         "{\"type\":\"session\",\"version\":3,\"id\":\"b\",\"forkTrigger\":\"fork\"}",
         "{\"type\":\"session\",\"version\":3,\"id\":\"b\"}\n{\"type\":\"private-marker\"}",
+        "{\"type\":\"session\",\"version\":3,\"id\":\"b\"}\n{\"type\":\"custom\",\"customType\":\"agora.brief\",\"data\":{\"customType\":\"agora.thread\",\"bytes\":\"private-marker\",\"chars\":1}}",
     ] {
         fs::write(&b, format!("{raw}\n{}\n", call("m", 4))).unwrap();
         let error = pair(a.clone(), b.clone()).run().unwrap_err();

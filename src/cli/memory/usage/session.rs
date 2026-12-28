@@ -8,9 +8,9 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use rustix::fs::{Mode, OFlags, open};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Arm, Metrics, context::BriefState};
+use super::{Arm, Metrics, context::BriefState, workload::Workload};
 
 const MAX_RECORD: u64 = 16 * 1024 * 1024;
 
@@ -21,6 +21,7 @@ pub(super) struct Model {
     model: String,
     upstream_provider: Option<String>,
     upstream_model: Option<String>,
+    service_tier: Option<String>,
 }
 
 #[derive(Default)]
@@ -30,6 +31,9 @@ pub(super) struct Session {
     pub(super) unknown_model: bool,
     pub(super) side_models: HashSet<Model>,
     pub(super) unknown_side_model: bool,
+    pub(super) workload: Workload,
+    pub(super) total: Metrics,
+    task_rollups: usize,
     requests: usize,
     briefs: BriefState,
     after_retrieval: bool,
@@ -64,6 +68,24 @@ fn next(reader: &mut BufReader<File>, buf: &mut Vec<u8>) -> Result<Option<Value>
 }
 
 impl Session {
+    fn completed(&self) -> bool {
+        self.workload.completed() && self.tasks.is_empty() && self.retrievals.is_empty()
+    }
+
+    pub(super) fn comparable(&self) -> bool {
+        self.completed() && self.task_rollups == 0 && self.total.missing_usage_records == 0
+    }
+
+    pub(super) fn summary(&self) -> Value {
+        json!({
+            "user_turns": self.workload.turns(),
+            "assistant_requests": self.requests,
+            "completed": self.completed(),
+            "unverified_task_rollups": self.task_rollups,
+            "total": self.total,
+        })
+    }
+
     pub(super) fn read(
         path: &Path,
         root: Option<&Path>,
@@ -127,9 +149,10 @@ impl Session {
             session.entry(&entry, root, arm)?;
         }
         ensure!(session.requests > 0, "No assistant requests in session");
-        for _ in &session.tasks {
-            Self::task(&Value::Null, arm)?;
+        for _ in 0..session.tasks.len() {
+            session.task(&Value::Null, arm)?;
         }
+        arm.total.add(session.total)?;
         Ok(session)
     }
 
@@ -147,13 +170,15 @@ impl Session {
                         }
                         if text(&m["toolName"])? == "task" {
                             ensure!(self.tasks.remove(id), "Unmatched task usage");
-                            Self::task(&m["details"], arm)?;
+                            self.task(&m["details"], arm)?;
                         }
                     }
                     "custom" | "hookMessage" => {
+                        self.workload.message(m);
                         self.after_repeat |= arm.context.brief(m, &mut self.briefs)?
                     }
-                    "user" | "developer" | "bashExecution" | "pythonExecution" | "fileMention"
+                    "user" => self.workload.message(m),
+                    "developer" | "bashExecution" | "pythonExecution" | "fileMention"
                     | "branchSummary" | "compactionSummary" => (),
                     _ => bail!("Unsupported omp message role"),
                 }
@@ -162,9 +187,12 @@ impl Session {
                 Self::model(entry, &mut self.side_models, &mut self.unknown_side_model)?;
                 let record = Metrics::record(entry)?;
                 arm.side_requests.add(record)?;
-                arm.total.add(record)?;
+                self.total.add(record)?;
             }
-            "custom_message" => self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?,
+            "custom_message" => {
+                self.workload.message(entry);
+                self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?
+            }
             "custom" if entry["customType"] == "agora.brief" => {
                 self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?
             }
@@ -173,6 +201,7 @@ impl Session {
             }
             "session_init" => {
                 self.child = true;
+                self.workload.init(entry);
                 arm.context.prompt(&entry["systemPrompt"])?;
             }
             "custom"
@@ -195,11 +224,12 @@ impl Session {
     }
 
     fn model(call: &Value, models: &mut HashSet<Model>, unknown: &mut bool) -> Result<()> {
-        if call["provider"].is_null() || call["model"].is_null() {
+        if ["provider", "model"]
+            .iter()
+            .any(|key| call[key].as_str().is_none_or(|s| s.trim().is_empty()))
+        {
             *unknown = true;
         } else {
-            text(&call["provider"])?;
-            text(&call["model"])?;
             models.insert(
                 Model::deserialize(call)
                     .ok()
@@ -218,7 +248,8 @@ impl Session {
             arm.later_requests.add(record)?;
         }
         self.requests += 1;
-        arm.total.add(record)?;
+        self.workload.assistant(call);
+        self.total.add(record)?;
         if std::mem::take(&mut self.after_retrieval) {
             arm.after_retrieval.add(record)?;
         }
@@ -256,9 +287,10 @@ impl Session {
         Ok(())
     }
 
-    fn task(details: &Value, arm: &mut Arm) -> Result<()> {
+    fn task(&mut self, details: &Value, arm: &mut Arm) -> Result<()> {
         let record = Metrics::record(details)?;
+        self.task_rollups += 1;
         arm.task_rollups.add(record)?;
-        arm.total.add(record)
+        self.total.add(record)
     }
 }

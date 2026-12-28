@@ -2,7 +2,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Default, Deserialize, Serialize)]
 struct Size {
@@ -64,6 +64,14 @@ struct Routed {
 }
 
 impl Routed {
+    fn bytes(&self) -> usize {
+        self.frame.bytes
+            + self.guides.bytes
+            + self.note.bytes
+            + self.siblings.bytes
+            + self.lean.bytes
+    }
+
     fn block(&mut self, block: &str) -> Result<()> {
         self.blocks += 1;
         if block.starts_with("<kb-context mode=\"lean\">") {
@@ -122,6 +130,26 @@ pub(super) struct ContextUsage {
 }
 
 impl ContextUsage {
+    pub(super) fn delta(&self, baseline: &Self) -> Value {
+        let diff = |a: usize, b: usize| a as i128 - b as i128;
+        let routed = self
+            .routed_snapshots
+            .as_ref()
+            .zip(baseline.routed_snapshots.as_ref())
+            .map(|(a, b)| diff(a.bytes(), b.bytes()));
+        json!({
+            "routed_snapshot_bytes": routed,
+            "personal_brief_bytes": diff(self.personal.text.bytes, baseline.personal.text.bytes),
+            "thread_brief_bytes": diff(self.thread.text.bytes, baseline.thread.text.bytes),
+            "memory_reads": diff(self.memory_reads, baseline.memory_reads),
+            "thread_reads": diff(self.thread_reads, baseline.thread_reads),
+            "kb_reads": self.kb_reads.zip(baseline.kb_reads).map(|(a, b)| diff(a, b)),
+            "retrieval_results": diff(self.retrieval_results, baseline.retrieval_results),
+            "retrieval_errors": diff(self.retrieval_errors, baseline.retrieval_errors),
+            "recorded_result_bytes": diff(self.recorded_result_text.bytes, baseline.recorded_result_text.bytes),
+        })
+    }
+
     pub(super) fn brief(&mut self, entry: &Value, state: &mut BriefState) -> Result<bool> {
         if entry["type"] == "custom" && entry["customType"] == "agora.brief" {
             let data = &entry["data"];
@@ -130,7 +158,9 @@ impl ContextUsage {
                 Some("agora.personal") => (&mut self.personal, &mut state.personal),
                 _ => anyhow::bail!("Unknown Agora briefing kind"),
             };
-            let size = Size::deserialize(data)?;
+            let size = Size::deserialize(data)
+                .ok()
+                .context("Invalid briefing size")?;
             ensure!(
                 size.chars <= size.bytes && size.bytes <= 1024 * 1024,
                 "Invalid briefing size"
@@ -153,7 +183,11 @@ impl ContextUsage {
     pub(super) fn prompt(&mut self, prompt: &Value) -> Result<()> {
         let blocks = match prompt {
             Value::String(_) => std::slice::from_ref(prompt),
-            Value::Array(values) => values.as_slice(),
+            Value::Array(values) => {
+                // A recorded block list with no route is evidence of zero, unlike a missing snapshot.
+                self.routed_snapshots.get_or_insert_default();
+                values.as_slice()
+            }
             _ => anyhow::bail!("Missing system prompt blocks"),
         };
         for block in blocks {
