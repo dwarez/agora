@@ -89,21 +89,28 @@ fn focused(body: &str, terms: &[String]) -> Result<Value> {
 }
 
 pub(super) async fn check(db: &mut Db, pin: &str, collection: &str) -> Result<()> {
-    let (policy, version) = pin
-        .split_once('@')
-        .ok_or_else(|| Error::bad("Pin a current owner policy"))?;
-    let version = version
-        .parse::<i64>()
-        .map_err(|_| Error::bad("Invalid policy version"))?;
     if collection.trim().is_empty() || collection.len() > 64 {
         return Err(Error::bad("Expected an approved collection"));
     }
-    let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND actor='owner' AND kind='policy' AND current=1 AND deleted=0 AND collection='' AND thread IS NULL)")
-        .bind(policy).bind(version).fetch_one(db).await?;
-    if !active {
-        return Err(Error::forbidden(
-            "Owner policy changed. Relaunch with a current pin",
+    if pin.len() > 128 || pin.matches(',').count() > 1 {
+        return Err(Error::bad(
+            "Expected a base policy and at most one specialist",
         ));
+    }
+    for part in pin.split(',') {
+        let (policy, version) = part
+            .split_once('@')
+            .ok_or_else(|| Error::bad("Pin a current owner policy"))?;
+        let version = version
+            .parse::<i64>()
+            .map_err(|_| Error::bad("Invalid policy version"))?;
+        let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND actor='owner' AND kind='policy' AND current=1 AND deleted=0 AND collection='' AND thread IS NULL)")
+            .bind(policy).bind(version).fetch_one(&mut *db).await?;
+        if !active {
+            return Err(Error::forbidden(
+                "Owner policy changed. Relaunch with a current pin",
+            ));
+        }
     }
     Ok(())
 }

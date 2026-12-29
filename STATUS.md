@@ -13,6 +13,8 @@ In [two matched interactive tasks](https://github.com/dwarez/agora/issues/6), bo
 | Full project and guide | 2 | $0.2021 | 6.18 s |
 | Private SQL tools | 5 | $0.0966 | 15.01 s |
 
+The [private field workflow](CLI.md#record-paired-field-work) registers attempts before work begins. Keep pending, blocked and unsuccessful work in the comparison. Use a separate workspace for this build. A scoped policy rehearsal, a storage receipt or a delivery count is not a measured pair.
+
 ## What works today
 
 | Area | Available | Boundary |

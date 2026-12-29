@@ -140,6 +140,7 @@ const SCHEMAS: &[&[&str]] = &[
     &[include_str!("budget/revisions.sql")],
     &[include_str!("memory/schema.sql")],
     &[access::SCHEMA],
+    &[include_str!("memory/field.sql")],
 ];
 
 pub fn schema_version() -> i64 {

@@ -1,4 +1,5 @@
 mod context;
+pub(super) mod field;
 mod metrics;
 mod session;
 #[cfg(test)]
@@ -8,7 +9,7 @@ mod workload;
 use std::{collections::HashSet, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use context::ContextUsage;
@@ -28,7 +29,7 @@ pub(in crate::cli) struct Usage {
     kb_root: Option<PathBuf>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Arm {
     first_request: Metrics,
     later_requests: Metrics,
@@ -40,6 +41,57 @@ struct Arm {
     context: ContextUsage,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Alignment {
+    task_match: Option<bool>,
+    model_match: Option<bool>,
+    side_model_set_match: Option<bool>,
+    usage_comparable: bool,
+    cost_comparable: bool,
+}
+
+impl Alignment {
+    fn new(a: &Session, b: &Session) -> Self {
+        let model_match = if a.models.len() > 1
+            || b.models.len() > 1
+            || (!a.models.is_empty() && !b.models.is_empty() && a.models != b.models)
+        {
+            Some(false)
+        } else {
+            (!a.unknown_model && !b.unknown_model).then_some(true)
+        };
+        let side_model_set_match = (!a.unknown_side_model && !b.unknown_side_model)
+            .then(|| a.side_models == b.side_models);
+        let task_match = a.workload.matches(&b.workload);
+        let usage_comparable = task_match == Some(true)
+            && model_match == Some(true)
+            && side_model_set_match == Some(true)
+            && a.comparable()
+            && b.comparable();
+        Self {
+            task_match,
+            model_match,
+            side_model_set_match,
+            usage_comparable,
+            cost_comparable: usage_comparable && a.total.priced() && b.total.priced(),
+        }
+    }
+}
+
+fn check_root(root: Option<&std::path::Path>) -> Result<()> {
+    if let Some(path) = root {
+        ensure!(
+            path.is_absolute()
+                && path.parent().is_some()
+                && !path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir),
+            "Use an absolute --kb-root directory below the filesystem root without .."
+        );
+    }
+    Ok(())
+}
+
 impl Usage {
     pub(super) fn run(self) -> Result<Value> {
         let pairs = self.baseline.len();
@@ -48,16 +100,7 @@ impl Usage {
             "Supply equal numbers of --baseline and --trial sessions in matching order"
         );
         let root = self.kb_root.as_deref();
-        if let Some(path) = root {
-            ensure!(
-                path.is_absolute()
-                    && path.parent().is_some()
-                    && !path
-                        .components()
-                        .any(|c| c == std::path::Component::ParentDir),
-                "Use an absolute --kb-root directory below the filesystem root without .."
-            );
-        }
+        check_root(root)?;
         let mut baseline = Arm::default();
         let mut trial = Arm::default();
         let mut seen = HashSet::new();
@@ -70,41 +113,25 @@ impl Usage {
         let mut usage_comparable = true;
         let mut cost_comparable = true;
         for (index, (a, b)) in self.baseline.iter().zip(&self.trial).enumerate() {
-            let a = Session::read(a, root, &mut baseline, &mut seen)
+            let (a, _) = Session::read(a, root, &mut baseline, &mut seen)
                 .with_context(|| format!("Baseline session {}", index + 1))?;
-            let b = Session::read(b, root, &mut trial, &mut seen)
+            let (b, _) = Session::read(b, root, &mut trial, &mut seen)
                 .with_context(|| format!("Trial session {}", index + 1))?;
             ensure!(
                 a.child == b.child && *child_sessions.get_or_insert(a.child) == a.child,
                 "Compare subagents separately; parent task results already include their usage"
             );
-            let model_match = if a.models.len() > 1
-                || b.models.len() > 1
-                || (!a.models.is_empty() && !b.models.is_empty() && a.models != b.models)
-            {
-                mismatches += 1;
-                Some(false)
-            } else if a.unknown_model || b.unknown_model {
-                unknown += 1;
-                None
-            } else {
-                Some(true)
-            };
-            let side_match = if a.unknown_side_model || b.unknown_side_model {
-                side_unknown += 1;
-                None
-            } else {
-                let same = a.side_models == b.side_models;
-                side_mismatches += usize::from(!same);
-                Some(same)
-            };
-            let task_match = a.workload.matches(&b.workload);
-            let comparable = task_match == Some(true)
-                && model_match == Some(true)
-                && side_match == Some(true)
-                && a.comparable()
-                && b.comparable();
-            let priced = comparable && a.total.priced() && b.total.priced();
+            let Alignment {
+                task_match,
+                model_match,
+                side_model_set_match: side_match,
+                usage_comparable: comparable,
+                cost_comparable: priced,
+            } = Alignment::new(&a, &b);
+            mismatches += usize::from(model_match == Some(false));
+            unknown += usize::from(model_match.is_none());
+            side_mismatches += usize::from(side_match == Some(false));
+            side_unknown += usize::from(side_match.is_none());
             usage_comparable &= comparable;
             cost_comparable &= priced;
             comparisons.push(json!({

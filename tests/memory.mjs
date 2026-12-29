@@ -257,6 +257,32 @@ try {
   assert.throws(() => amend(revisedNote, 'Second', 'Second'), /Expected a change/);
   assert.throws(() => amend(revisedNote, 'Second', 'Ω'.repeat(2049)), /4096/);
   const retryPatch = () => amend(revisedNote, 'Second', 'Reviewed [[Σ]]');
+  const specialist = memory('save', 'Project policy', 'Review the migration before touching storage.', '--kind', 'policy');
+  const basePin = `${privateDoc.id}@2`;
+  const extraPin = `${specialist.id}@1`;
+  const composite = `${basePin},${extraPin}`;
+  const review = ['route', nested, '--collection', 'scratch', '--policy', basePin, '--specialist'];
+  assert.equal(memory(...review, extraPin).rules, 'Ask before any external write.\n\nReview the migration before touching storage.');
+  assert.throws(() => memory(...review, basePin), /distinct specialist/);
+  assert.throws(() => memory(...review, `${revisedNote.id}@2`), /owner policy/);
+  const run = ['run', '--policy', basePin, '--specialist', extraPin, '--collection', 'scratch'];
+  assert.throws(() => memory(...run), /allow-read/);
+  assert.throws(() => memory(...run, '--allow-read'), /matching project/);
+  const specialistRead = policy => local(['memory', 'resolve'], offline, JSON.stringify({
+    policy, collection: 'scratch', request: { op: 'get', id: revisedNote.id, revision: 2 },
+  }));
+  assert.equal(specialistRead(composite).body, 'Second decision');
+  assert.throws(() => specialistRead(`${privateDoc.id}@1,${extraPin}`), /policy changed/);
+  assert.throws(() => specialistRead(`${composite},${extraPin}`), /at most one/);
+  memory('save', 'Project policy', 'Review compatibility first.', '--kind', 'policy', '--id', specialist.id, '--expected', '1');
+  assert.throws(() => memory(...review, extraPin), /superseded/);
+  assert.throws(() => memory(...run, '--allow-read'), /superseded/);
+  assert.throws(() => specialistRead(composite), /policy changed/);
+  assert.throws(() => amend(revisedNote, 'Second', 'New', { policy: composite }), /policy changed/);
+  assert.throws(() => local(['memory', 'record'], offline, JSON.stringify({
+    policy: composite, collection: 'scratch', journal: true, request: { ...entry, key: 'stale-specialist' },
+  })), /policy changed/);
+  assert.equal(specialistRead(basePin).body, 'Second decision');
   const patched = retryPatch();
   assert.equal(patched.revision, 3);
   assert.deepEqual(retryPatch(), patched);

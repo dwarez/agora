@@ -8,7 +8,7 @@ npm --prefix web run build
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-bun test ./adapters/omp/model.test.ts ./web/notes.test.ts ./web/sts.test.ts
+bun test ./adapters/omp/model.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
 cargo test --lib archive::tests::age_roundtrip -- --ignored
 ```
 
@@ -21,6 +21,8 @@ For the end-to-end handoff check, run `cargo build --locked` followed by `node t
 Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/to/chromium`. Use a standalone Chromium test binary, or omit the last argument if the matching Playwright browser is already installed. This opens a temporary headless profile and disposable service. CI uses the Linux runner's Chrome and checks desktop and mobile layouts without any account credentials.
 
 Run `node tests/memory.mjs ./target/debug/agora` for the two-project import and disconnected-vault rehearsal, and `node web/memory.e2e.mjs ./target/debug/agora /path/to/chromium` for note editing and recovery. `cargo test --lib memory::search -- --nocapture` reports synthetic evidence retrieval and abstentions. These fixtures do not replace a paired trial with real tasks.
+
+Run `node tests/field.mjs ./target/debug/agora` for [private handoff measurement](CLI.md#record-paired-field-work), missing sessions, interrupted work, unpriced costs and snapshot recovery. All session fixtures and Git roots are disposable. Do not register test cases in an operator's ledger.
 
 For the optional [offline reader](CLI.md#ask-a-question-locally), run `node tests/evidence.mjs ./target/release/agora ~/.local/share/agora-reader /path/to/manifest.json`. The manifest contains `docs` (path, body, optional previous text), `foreign` (unrelated documents) and `cases` (query, expected path and a unique answer substring, both null if missing). The driver creates separate private and thread copies, checks every returned ID, revision and quote, and reports hits, misses, abstentions, reader input tokens and end-to-end latency. Freeze the manifest before evaluation. Never use private notes or rerun a development set as held-out evidence.
 

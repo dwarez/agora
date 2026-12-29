@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 struct Buckets<T> {
     input: Option<T>,
     output: Option<T>,
-    #[serde(rename(deserialize = "cacheRead"))]
+    #[serde(alias = "cacheRead")]
     cache_read: Option<T>,
-    #[serde(rename(deserialize = "cacheWrite"))]
+    #[serde(alias = "cacheWrite")]
     cache_write: Option<T>,
     #[serde(alias = "totalTokens")]
     total: Option<T>,
@@ -52,7 +52,7 @@ fn amount(a: Option<f64>, b: Option<f64>) -> Result<Option<f64>> {
     Ok(total)
 }
 
-#[derive(Default, Serialize, Clone, Copy)]
+#[derive(Default, Deserialize, Serialize, Clone, Copy)]
 pub(super) struct Metrics {
     pub(super) records: u64,
     pub(super) missing_usage_records: u64,

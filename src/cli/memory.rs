@@ -26,6 +26,9 @@ pub(super) enum Memory {
     Portable(portable::Portable),
     /// Compare local session usage without sending logs anywhere
     Usage(usage::Usage),
+    /// Record real paired handoffs locally, outside searchable memory (owner)
+    #[command(subcommand)]
+    Field(usage::field::Field),
     /// Explain which private note matches this checkout, without trusting imported policy
     Route(profile::Route),
     /// Launch an isolated omp profile with explicitly approved, revision-pinned rules
@@ -206,6 +209,10 @@ impl Memory {
     ) -> Result<()> {
         let output = match self {
             Self::Usage(cmd) => cmd.run()?,
+            Self::Field(cmd) => {
+                let pool = local(home, thread.as_deref(), cmd.writes()).await?;
+                cmd.run(&pool, nonce).await?
+            }
             Self::Amend => {
                 let input: Value = serde_json::from_reader(io::stdin().lock())?;
                 let edit = &input["edit"];

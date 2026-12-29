@@ -17,7 +17,7 @@ impl Size {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Briefs {
     count: usize,
     text: Size,
@@ -53,7 +53,7 @@ impl Briefs {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Routed {
     blocks: usize,
     frame: Size,
@@ -114,11 +114,13 @@ pub(super) struct BriefState {
     personal: bool,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub(super) struct ContextUsage {
     thread: Briefs,
     personal: Briefs,
     routed_snapshots: Option<Routed>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) live_vault: bool,
     tool_calls: usize,
     memory_reads: usize,
     memory_writes: usize,
@@ -130,6 +132,16 @@ pub(super) struct ContextUsage {
 }
 
 impl ContextUsage {
+    pub(super) fn private_brief(&self) -> bool {
+        self.personal.count > 0 && self.personal.text.bytes > 0
+    }
+
+    pub(super) fn vault_observed(&self) -> bool {
+        self.live_vault
+            || self.kb_reads.is_some_and(|n| n > 0)
+            || self.routed_snapshots.as_ref().is_some_and(|r| r.blocks > 0)
+    }
+
     pub(super) fn delta(&self, baseline: &Self) -> Value {
         let diff = |a: usize, b: usize| a as i128 - b as i128;
         let routed = self
@@ -209,14 +221,21 @@ impl ContextUsage {
             "agora_memory_get"
             | "agora_memory_search"
             | "agora_memory_history"
+            | "agora_journal_read"
             | "agora_search"
             | "recall"
             | "reflect" => self.memory_reads += 1,
             "agora_inbox" | "agora_history" | "agora_message" | "agora_trail" => {
                 self.thread_reads += 1
             }
-            "agora_memory_log" | "agora_memory_save" | "agora_remember" | "retain"
-            | "memory_edit" | "learn" => {
+            "agora_memory_log"
+            | "agora_memory_save"
+            | "agora_remember"
+            | "retain"
+            | "agora_journal_append"
+            | "agora_note_amend"
+            | "memory_edit"
+            | "learn" => {
                 self.memory_writes += 1;
                 return false;
             }
@@ -238,13 +257,25 @@ impl ContextUsage {
         true
     }
 
-    pub(super) fn result(&mut self, message: &Value) -> Result<()> {
+    pub(super) fn result(&mut self, message: &Value, live: bool) -> Result<()> {
         self.retrieval_results += 1;
         self.retrieval_errors += usize::from(
             message["isError"]
                 .as_bool()
                 .context("Missing tool result status")?,
         );
+        if live {
+            let size = Size::deserialize(&message["size"])
+                .ok()
+                .context("Missing result size")?;
+            ensure!(
+                size.chars <= size.bytes && size.bytes <= 16 * 1024 * 1024,
+                "Invalid result size"
+            );
+            self.recorded_result_text.bytes += size.bytes;
+            self.recorded_result_text.chars += size.chars;
+            return Ok(());
+        }
         for block in message["content"]
             .as_array()
             .context("Invalid tool result")?

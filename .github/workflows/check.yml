@@ -44,7 +44,7 @@ jobs:
       - name: Check formatting and client policies
         run: |
           cargo fmt --check
-          bun test ./adapters/omp/model.test.ts ./web/notes.test.ts ./web/sts.test.ts
+          bun test ./adapters/omp/model.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
       - name: Build embedded dashboard
         run: |
           npm --prefix web ci --no-fund --no-audit
@@ -71,6 +71,8 @@ jobs:
           sudo unshare --net bash -ec 'ip link set lo up; exec runuser -u "$1" -- "$2" tests/standalone.mjs "$3"' _ "$(id -un)" "$(command -v node)" "$RUNNER_TEMP/agora"
       - name: Rehearse memory migration without the source vault
         run: node tests/memory.mjs "$RUNNER_TEMP/agora"
+      - name: Check private field evidence and restore
+        run: node tests/field.mjs "$RUNNER_TEMP/agora"
       - name: Race live clients and recover after a crash
         run: node tests/endurance.mjs "$RUNNER_TEMP/agora"
       - name: Check browser consent, citations and stale approvals

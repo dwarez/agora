@@ -188,7 +188,7 @@ pub(super) async fn log(
             return Err(Error::bad("Journal grants are private"));
         }
         let collection = text(grant, "collection", 64)?;
-        lookup::check(db, text(grant, "policy", 64)?, collection).await?;
+        lookup::check(db, text(grant, "policy", 128)?, collection).await?;
         let current: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory WHERE id=? AND revision=? AND collection=? AND current=1 AND deleted=0 AND thread IS NULL AND kind!='attachment')")
             .bind(text(grant,"id",64)?).bind(grant["revision"].as_i64()).bind(collection).fetch_one(&mut *db).await?;
         if !current {

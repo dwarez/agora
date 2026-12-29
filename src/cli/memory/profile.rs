@@ -2,6 +2,7 @@ use crate::cli::omp;
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{SqlitePool, types::Json};
 use std::{
     env, fs,
@@ -22,6 +23,9 @@ pub(in crate::cli) struct Route {
     /// Include the approved local owner policy (ID@REVISION) for a trusted private client
     #[arg(long)]
     policy: Option<String>,
+    /// Append one separately reviewed specialist policy to the mandatory rules
+    #[arg(long, requires = "policy", value_name = "ID@REVISION")]
+    specialist: Option<String>,
 }
 
 fn path_score(cwd: &Path, pattern: &str) -> Option<usize> {
@@ -117,7 +121,8 @@ impl Route {
                 chosen.len() == 1,
                 "Expected exactly one project for a private briefing"
             );
-            result["rules"] = json!(rules(pool, &pin, &mut Vec::new()).await?);
+            result["rules"] =
+                json!(rules(pool, &pin, self.specialist.as_deref(), &mut Vec::new()).await?);
         }
         Ok(result)
     }
@@ -128,6 +133,9 @@ pub(in crate::cli) struct Run {
     /// Explicitly approve a current owner policy as ID@REVISION
     #[arg(long)]
     policy: String,
+    /// Require one additional current owner policy in this private profile
+    #[arg(long, requires = "allow_read", value_name = "ID@REVISION")]
+    specialist: Option<String>,
     /// Include these current owner preferences as data, not rules (ID@REVISION)
     #[arg(long)]
     preference: Option<String>,
@@ -153,6 +161,9 @@ pub(in crate::cli) struct Run {
     offline: bool,
     #[arg(long)]
     no_session: bool,
+    /// Enable manual /agora-measure for the original ephemeral terminal only
+    #[arg(long, requires_all = ["no_session", "allow_read"])]
+    measure: bool,
 }
 
 async fn pinned(
@@ -168,7 +179,12 @@ async fn pinned(
         id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()),
         "Invalid memory identifier"
     );
-    let rev = rev.parse::<i64>()?;
+    let revision = rev.parse::<i64>()?;
+    ensure!(
+        revision > 0 && revision.to_string() == rev,
+        "Invalid revision"
+    );
+    let rev = revision;
     let record:Option<(String,String)>=sqlx::query_as("SELECT body,path FROM memory WHERE id=? AND revision=? AND kind=? AND thread IS NULL AND actor='owner' AND collection='' AND current=1 AND deleted=0")
         .bind(id).bind(rev).bind(kind).fetch_optional(pool).await?;
     Ok(record.map(|(body,path)|{
@@ -177,14 +193,32 @@ async fn pinned(
     }))
 }
 
-async fn rules(pool: &SqlitePool, pin: &str, evidence: &mut Vec<Value>) -> Result<String> {
-    let rules = pinned(pool, pin, "policy", evidence).await?
-        .filter(|s| !s.trim().is_empty())
-        .context("Missing, retired or superseded owner policy. Review and pin the current policy before launch")?;
+async fn rules(
+    pool: &SqlitePool,
+    pin: &str,
+    specialist: Option<&str>,
+    evidence: &mut Vec<Value>,
+) -> Result<String> {
     ensure!(
-        rules.len() <= 3072,
-        "Policy exceeds 3072 UTF-8 bytes. Move optional details to searchable memory"
+        specialist != Some(pin),
+        "Choose a distinct specialist policy"
     );
+    let mut rules = String::new();
+    for policy in std::iter::once(pin).chain(specialist) {
+        let body = pinned(pool, policy, "policy", evidence).await?
+            .filter(|s| !s.trim().is_empty())
+            .context("Missing, retired or superseded owner policy. Review and pin the current policy before launch")?;
+        ensure!(
+            body.len() <= 3072,
+            "Policy exceeds 3072 UTF-8 bytes. Move optional details to searchable memory"
+        );
+        if rules.is_empty() {
+            rules = body;
+        } else {
+            rules.push_str("\n\n");
+            rules.push_str(&body);
+        }
+    }
     Ok(rules)
 }
 
@@ -237,7 +271,25 @@ pub(super) async fn check_brief(
 impl Run {
     pub(super) async fn run(self, pool: &SqlitePool, home: &Path, url: &str) -> Result<()> {
         let mut evidence = Vec::new();
-        let rules = rules(pool, &self.policy, &mut evidence).await?;
+        let rules = rules(
+            pool,
+            &self.policy,
+            self.specialist.as_deref(),
+            &mut evidence,
+        )
+        .await?;
+        let (policy, profile) = if let Some(extra) = &self.specialist {
+            let pins = format!("{},{extra}", self.policy);
+            let digest = Sha256::digest(pins.as_bytes());
+            let profile = format!(
+                "agora-{}-1",
+                uuid::Uuid::from_slice(&digest[..16])?.simple()
+            );
+            (pins, profile)
+        } else {
+            let profile = format!("agora-{}", self.policy.replace('@', "-"));
+            (self.policy, profile)
+        };
         let mut settings = omp::settings(home, url)?;
         let mut context = json!({});
         if let Some(pin) = self.preference
@@ -248,19 +300,24 @@ impl Run {
         }
         if let Some(collection) = self.collection {
             if self.allow_read {
-                settings["read"] = json!({"collection":collection,"policy":self.policy,"journal":self.allow_journal,"readJournal":self.read_journal});
+                settings["read"] = json!({"collection":collection,"policy":policy,"journal":self.allow_journal,"readJournal":self.read_journal});
             }
             let route = Route {
                 collection,
                 directory: env::current_dir()?,
                 repo: self.repo,
                 policy: None,
+                specialist: None,
             }
             .run(pool)
             .await?;
             ensure!(
                 route["ambiguous"] != true,
                 "Ambiguous project mappings. Inspect memory route before proceeding"
+            );
+            ensure!(
+                self.specialist.is_none() || route["matches"][0].is_object(),
+                "Specialist policy requires a matching project"
             );
             if let Some(pin) = self.edit_note {
                 let note = &route["matches"][0];
@@ -292,7 +349,6 @@ impl Run {
                 evidence.extend_from_slice(guides);
             }
         }
-        let profile = format!("agora-{}", self.policy.replace('@', "-"));
         let dir = env::home_dir()
             .context("No home directory")?
             .join(".omp/profiles")
@@ -336,10 +392,12 @@ impl Run {
         if self.no_session {
             cmd.arg("--no-session");
         }
-        eprintln!(
-            "Using isolated profile {profile} with owner policy {}",
-            self.policy
-        );
+        if self.measure {
+            let path = bundle.path().canonicalize()?.join("measure.ts");
+            fs::write(&path, include_str!("../../../adapters/omp/measure.ts"))?;
+            cmd.arg("-e").arg(path);
+        }
+        eprintln!("Using isolated profile {profile} with owner policy {policy}");
         let status = cmd.status().context("cannot start omp")?;
         ensure!(status.success(), "omp exited with {status}");
         Ok(())

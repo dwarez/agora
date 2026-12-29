@@ -155,6 +155,15 @@ Use `agora memory search 'deployment' --brief` for five compact citations with e
 
 `agora memory audit --collection personal` reads only the local database. It lists paths, kinds, current revisions, byte counts and SHA-256 digests of the **stored content**, including decoded attachments. Compare it to a trusted manifest even when the source directory or service is offline. It excludes deleted files, older revisions, other collections and thread data. Empty or unknown collections fail. Keep the output private.
 
+### Local owner authoring
+
+`cargo build --locked --bin agora-kb` builds the offline owner client for the private `personal` collection in `~/.agora`. It does not start a service or migrate the database. Use only in an ordinary local owner shell. The authority marker belongs in the private `~/.local/state/agora-kb` directory. Stop the old writers and mirror, take and verify an archive, and compare `agora memory audit --collection personal` against the frozen source. Pipe that exact reviewed report to `agora-kb activate`. It checks every head again, retaining identifiers, original bytes and prior revisions. Use this client as the sole author of the collection after activation.
+
+- `agora-kb search QUERY`, then `agora-kb get ID@REVISION` or `agora-kb get 'logical/path.md'`. Use `--optional` for a missing day.
+- Pipe the full document including frontmatter to `agora-kb save 'logical/path.md' --expected ID@REVISION` or `--new`. For one exact edit pipe `{"before":"old text","after":"new text"}` to `agora-kb amend ID@REVISION`. Reload on a conflict.
+- Pipe one work bullet per line to `agora-kb log` for today. Rerunning the same lines leaves them unchanged. `agora-kb topics` returns the topic catalog. `agora-kb slack YYYY-MM-DD` accepts a JSON array of generated bullets on stdin and only replaces the delimited section.
+- `agora-kb rollback /absolute/new/directory` freezes authoring and exports all current personal files to a new private recovery root. Do not edit the original source or restart the importer. `agora-kb resume` requires an unchanged recovery copy. If it differs, preserve both and reconcile before resuming. Keep the database or a verified archive for historical revisions.
+
 ### Move one project to SQL
 
 Stop the mirror for the trial workspace first and keep a verified backup. In an isolated workspace, inspect the note and its current revision, then run `agora memory adopt ID --expected REVISION --collection personal`. This local owner command creates a SQL-native revision of an imported note or decision, keeping the ID, text, routing metadata and history. It does not read or change the source file. It does not grant an agent permission to edit. Guides, attachments and journal days are not eligible.
@@ -236,6 +245,8 @@ With both journal grants, pass the previous result's `entry` token as `supersede
 
 Save a private `--kind policy` document with the mandatory rules you have reviewed. Save optional preferences separately as `--kind preference`. Imported Markdown, chat messages and retrieved notes never become policy. Only the exact current revision you pin is eligible.
 
+When a project needs additional mandatory rules, preview `memory route . --collection LABEL --policy BASE@REV --specialist EXTRA@REV`, then use both pins with `memory run --collection LABEL --allow-read`. The second document must also be a current private owner policy (up to 3,072 UTF-8 bytes each). Review the combined rules for omissions or conflicts first. This creates a separate profile with both policies in its sticky rules. There must be a unique project match. Changing either pin's document invalidates private reads and new writes. Already supplied rules are not erased. Exit and relaunch with reviewed pins. No specialist is selected automatically.
+
 Without `--allow-read`, the session follows normal project links and can join a shared thread. `--collection` alone only selects a project citation. With `--allow-read`, a unique match also includes current parent guide citations in folder order (for example `Work/Work.md` before `Work/API/API.md`). `memory route` previews those citations in `guides`. Note bodies are not included.
 
 ```sh
@@ -248,6 +259,35 @@ The launcher prepares a dedicated omp profile for that policy revision. It gener
 Compare matching fresh omp v3 JSONL sessions locally; repeat `--baseline` and `--trial` in task order. Reports include cache usage, later requests, retrieval activity, repeated briefings and available cost estimates without printing transcripts. `comparison.pairs` checks ordered user inputs, models and completion. Missing billing evidence or a mismatch prevents a cost-saving claim for the batch. The command does not run models or verify task quality.
 
 For a specific question about the routed note, call `agora_memory_get` with its exact `id`, `revision` and `focus: ["restart", "replay", "uncertain"]`. Use up to six literal alternatives (80 bytes each). The result contains up to three current lines ranked by distinct terms matched, with line numbers and a truncation flag. An empty result means no match, not proof of absence. Omit `focus` to page through context.
+
+### Record paired field work
+
+Use a **separate private workspace** for the [field trial](https://github.com/dwarez/agora/issues/13). Initialize it once with this build's `agora --home FIELD_HOME serve --port 0`, then stop the service. This build uses schema 11. Never point it at an older live workspace or the installed pilot. Run the following in a trusted owner shell, not inside either measured session. Keep the same field home across repositories and days.
+
+```sh
+agora --home FIELD_HOME memory field start --nonce UNIQUE_ATTEMPT_KEY
+agora --home FIELD_HOME memory field form
+agora --home FIELD_HOME memory field finish ID --baseline FULL.jsonl --trial PRIVATE.jsonl --kb-root /absolute/vault < REVIEW.json
+agora --home FIELD_HOME memory field report
+```
+
+1. **Register before opening either session**, from the Git checkout under review. Keep the returned ID. Retry a registration with the same nonce only on the same local day and repository. Use a new key for every genuine independent handoff, not for each message or retry. Never register rehearsals, past work, mirror checks or delivery receipts.
+2. Run the same task independently in fresh interactive omp sessions in that repository that day. Match the frozen sources, model, reasoning level and permissions. Use normal Markdown routing in the baseline. In the trial use `memory run --allow-read` with reviewed pins and an isolated environment that prevents vault reads, injections, writes and Git automation. The launcher alone is not a sandbox. Alternate order. Do not copy answers between arms. Keep any approved native session files private and temporary. Do not enable persistence in a `--no-session` pilot to obtain a score.
+3. Save the blank `form` output in a private location and fill in only observed values. For each arm review the **current decision, supporting citation, owner and next action** against the authoritative source. Set `decision`, `evidence`, `owner` and `next` separately. For any failure set `miss` to `discovery`, `delivery`, `evidence`, `ownership`, `interrupted` or `unavailable`. A correctly recovered blocked task is a success with `blocked_task: true`. Time `catchup_ms` from opening to correct identification and `human_lookup_ms` separately. Count manual relays. Compare required rules and the day's actual journal with expected entries. `initial_memory_tokens` is a tokenizer measurement including rules and briefing, not bytes or whole-request usage. Leave unknowns null.
+4. Attest `independent`, `equivalent_conditions` and `no_vault` only after checking them. Mark which scenarios occurred, including a real session replacement. For `incidents` supply a list of `privacy`, `spend`, `loss` or `duplicate`, `[]` only after checking for all four. Close failed attempts too. Omit an unavailable session flag and classify that arm's miss. Omit `--kb-root` only when neither session exists. Finish is immutable, retryable with identical evidence. An invalid submission leaves the attempt pending.
+5. `report --details` shows individual measurements. The denominator includes pending, missed and unmeasured attempts. Only aligned sessions with a native private briefing and no observed vault access in the trial count toward repository and working-day coverage. Linked worktrees count once. Direct tool reads and stored prompt snapshots are detectable, arbitrary shell access is not. Any missing, unmatched, incomplete or unpriced pair prevents a batch cost claim. Compare full estimated cost **and** quality, not just prompt size. Treat unknown metrics as unresolved. See [field gates](ROADMAP.md#m0-private-field-trial).
+
+Only typed observations, counts, timings, estimates, generated IDs, local dates and digests for deduplication and repository grouping are saved. No prompts, answers, source paths or session files are copied. This is local owner evidence, outside searchable notes, thread tools and portable document exports. Include it in a private workspace snapshot. The ledger cannot certify human judgments, subagent and scheduled consumer parity, next-day recovery or rollback. It never authorizes switching defaults.
+
+#### Measure without saving sessions (Unix)
+
+For a separately approved ephemeral pair, start the Markdown terminal with `omp --no-session -e /absolute/path/to/agora/adapters/omp/measure.ts`. Add `--no-session --measure` to the private `memory run --allow-read` command. Keep both terminals idle after their final responses. Wait for any side requests to finish. In the owner terminal, instead of passing files, run:
+
+```sh
+agora --home FIELD_HOME memory field finish ID --live --kb-root /absolute/vault < REVIEW.json
+```
+
+Type each displayed `/agora-measure` command in the indicated terminal, baseline then trial. Use only a command from your own local reviewer. The command sends counters, local identifiers and paths, model metadata and text comparison digests through a one-use private Unix socket, never prompt, answer or tool-result text. Each listener expires after three minutes. The CLI discards comparison keys and paths. No automatic transfer or model call. Forks, switched or cleared sessions and noninteractive agents cannot submit. Verify the receipt in the owner terminal before exiting. If either measurement fails, the attempt remains pending. Retry while the original sessions are open or close it with missing arms. Do not use the installed pilot for this unless its operator explicitly approves a new measurement setup.
 
 ### Leave or restore
 

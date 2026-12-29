@@ -295,7 +295,7 @@ async fn amend(db: &mut Db, previous: &Document, patch: &Value) -> Result<Docume
             "Expected a current SQL-native project note",
         ));
     }
-    lookup::check(db, text(patch, "policy", 64)?, &previous.collection).await?;
+    lookup::check(db, text(patch, "policy", 128)?, &previous.collection).await?;
     let snippet = |key: &str| {
         patch[key]
             .as_str()

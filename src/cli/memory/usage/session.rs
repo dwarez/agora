@@ -49,7 +49,7 @@ fn text(value: &Value) -> Result<&str> {
         .context("Expected a non-empty omp identifier")
 }
 
-fn next(reader: &mut BufReader<File>, buf: &mut Vec<u8>) -> Result<Option<Value>> {
+fn next(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> Result<Option<Value>> {
     buf.clear();
     let n = reader
         .take(MAX_RECORD + 1)
@@ -91,7 +91,7 @@ impl Session {
         root: Option<&Path>,
         arm: &mut Arm,
         seen: &mut HashSet<String>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Value)> {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let file = File::from(
             open(path, flags, Mode::empty())
@@ -102,7 +102,17 @@ impl Session {
             file.metadata().is_ok_and(|m| m.is_file()),
             "Expected a regular session file"
         );
-        let mut reader = BufReader::new(file);
+        Self::stream(file, root, arm, seen, false)
+    }
+
+    pub(super) fn stream(
+        input: impl Read,
+        root: Option<&Path>,
+        arm: &mut Arm,
+        seen: &mut HashSet<String>,
+        live: bool,
+    ) -> Result<(Self, Value)> {
+        let mut reader = BufReader::new(input);
         let mut buf = Vec::new();
         let mut header = next(&mut reader, &mut buf)?.context("Empty session")?;
         if header["type"] == "title" {
@@ -142,21 +152,33 @@ impl Session {
             arm.context.kb_reads.get_or_insert(0);
         }
         let mut ids = HashSet::new();
+        let mut entries = 0u64;
         while let Some(entry) = next(&mut reader, &mut buf)? {
+            entries += 1;
             if let Some(id) = entry.get("id") {
                 ensure!(ids.insert(text(id)?.to_owned()), "Repeated session entry");
             }
-            session.entry(&entry, root, arm)?;
+            session.entry(&entry, root, arm, live)?;
         }
+        ensure!(
+            !live || header["entries"] == entries,
+            "Incomplete live measurement"
+        );
         ensure!(session.requests > 0, "No assistant requests in session");
         for _ in 0..session.tasks.len() {
             session.task(&Value::Null, arm)?;
         }
         arm.total.add(session.total)?;
-        Ok(session)
+        Ok((session, header))
     }
 
-    fn entry(&mut self, entry: &Value, root: Option<&Path>, arm: &mut Arm) -> Result<()> {
+    fn entry(
+        &mut self,
+        entry: &Value,
+        root: Option<&Path>,
+        arm: &mut Arm,
+        live: bool,
+    ) -> Result<()> {
         match text(&entry["type"])? {
             "message" => {
                 let m = &entry["message"];
@@ -165,7 +187,7 @@ impl Session {
                     "toolResult" => {
                         let id = text(&m["toolCallId"])?;
                         if self.retrievals.remove(id) {
-                            arm.context.result(m)?;
+                            arm.context.result(m, live)?;
                             self.after_retrieval = true;
                         }
                         if text(&m["toolName"])? == "task" {
@@ -197,6 +219,11 @@ impl Session {
                 self.after_repeat |= arm.context.brief(entry, &mut self.briefs)?
             }
             "custom" if entry["customType"] == "committed-head" => {
+                if live {
+                    ensure!(entry["hasVault"].is_boolean(), "Missing route measurement");
+                    arm.context.live_vault |= entry["hasVault"] == true;
+                    return Ok(());
+                }
                 arm.context.prompt(&entry["data"]["systemPrompt"])?
             }
             "session_init" => {
