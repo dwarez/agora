@@ -253,7 +253,7 @@ function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
   if (assist) {
     pi.on("agent_view_changed", event => { assist.focused = event.agentId === undefined; });
     pi.registerCommand("agora", {
-      description: "Review and accept a pending request, send a reviewed result, or disconnect with /agora stop",
+      description: "Review requests and replies, reconnect, or stop Agora",
       async handler(args, ctx) {
         if (!client) return ctx.ui.notify("Agora is not connected in this session.", "warning");
         await assist.command(pi, client, args.trim(), ctx);

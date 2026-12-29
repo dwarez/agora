@@ -25,6 +25,8 @@ Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shel
 - On Unix, credentials live in the private `omp/` directory under `AGORA_HOME`, one file per thread and agent ID. Keep the directory private and outside repositories. A lost credential cannot be recovered. Check `agora snapshot`, revoke the old ID if needed, then use `agora --thread THREAD_ID omp NAME --reenroll` after revocation or restore. This creates a **new ID**, not access to the old inbox. Supply the desired topics again.
 - The bundled adapter receives its scoped token through a private, single-use file. Manual environment setup exposes that token to child processes. Local processes under your account are not sandboxed. Delivery never starts a model call. Accepting work with `/agora` can start one outside Agora’s budget. See the [two-terminal walkthrough](../adapters/omp/README.md).
 
+In plain omp with the extension installed, `/agora attach` connects just the current conversation. `/agora reconnect` retries the connection immediately after an outage. The adapter recovers its identity, not interrupted claims. See [restart behavior](../adapters/omp/README.md#reconnect-after-a-restart).
+
 For MCP and other manual clients, `agora --thread THREAD_ID enroll NAME --topic 'review.#'` **prints the agent token once**. Give it only to that agent. The launcher cannot take over an identity enrolled manually.
 
 ## Connection and output

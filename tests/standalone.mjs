@@ -46,15 +46,30 @@ try {
   const linked = await resumed.call('start');
   assert(linked.token === first.token);
   const target = cli('create-thread', 'Separate');
-  const other = await resumed.call('join', { thread: target.id });
+  const temporary = await resumed.call('join', { thread: target.id, temporary: true });
+  assert.equal(temporary.thread, target.id);
+  const later = bridge();
+  assert.equal((await later.call('start')).thread, first.thread);
+  await later.close();
+  assert.deepEqual(await resumed.call('join', { thread: target.id }), { unchanged: true });
+  await resumed.close();
+  const saved = bridge();
+  const savedState = await saved.call('start');
+  assert.equal(savedState.thread, target.id);
+  assert.equal(savedState.token, temporary.token);
+  const oneOff = await saved.call('create', { title: 'Temporary', temporary: true });
+  assert.notEqual(oneOff.thread, target.id);
+  await saved.close();
+  const returning = bridge();
+  const other = await returning.call('start');
   assert.equal(other.thread, target.id);
   assert(other.token !== first.token);
   const scoped = JSON.parse(execFileSync(binary, ['snapshot'], {
     ...options, env: { ...env, AGORA_TOKEN: other.token, AGORA_THREAD: other.thread },
   }));
   assert.deepEqual(scoped.threads.map(t => t.id), [target.id]);
-  assert.equal((await resumed.call('leave')).private, true);
-  await resumed.close();
+  assert.equal((await returning.call('leave')).private, true);
+  await returning.close();
   const forgotten = bridge();
   assert.equal((await forgotten.call('start')).private, true);
   await forgotten.close();

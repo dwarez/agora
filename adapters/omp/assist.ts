@@ -13,7 +13,7 @@ export class Assistance {
   focused = true;
   private assignment?: Assignment;
   private reviewing = false;
-  private readonly lifetime = new AbortController();
+  private lifetime = new AbortController();
 
   get assigned() {
     return !!this.assignment;
@@ -42,6 +42,11 @@ export class Assistance {
   reset() {
     this.assignment = undefined;
     this.lifetime.abort();
+  }
+
+  leaseLost() {
+    this.reset();
+    this.lifetime = new AbortController();
   }
 
   accept(request: Message, claim: Message, label: string) {
@@ -74,10 +79,8 @@ export class Assistance {
     this.reviewing = true;
     try {
       this.requireIdle(ctx);
-      if (args && args !== "stop") throw new Error("Use /agora to review work or /agora stop to disconnect.");
+      if (args && args !== "stop" && args !== "reconnect") throw new Error("Use /agora, /agora reconnect or /agora stop.");
       const options = { signal: this.lifetime.signal };
-      const tool = client.tool(ctx, crypto.randomUUID(), undefined, true);
-      tool.check();
       if (args === "stop") {
         if (await ctx.ui.confirm("Disconnect Agora?", "Unfinished claims will require owner review. No reply will be sent.", options)) {
           await client.close();
@@ -85,6 +88,12 @@ export class Assistance {
         }
         return;
       }
+      if (args === "reconnect" || !client.live(ctx)) {
+        await client.poll();
+        if (args === "reconnect" || options.signal.aborted) return;
+      }
+      const tool = client.tool(ctx, crypto.randomUUID(), options.signal, true);
+      tool.check();
       if (this.assignment) {
         const task = this.assignment;
         const answer = await ctx.ui.editor(`Private reply: ${task.label}`, display(task.draft ?? ""), options);
@@ -120,6 +129,7 @@ export class Assistance {
       if (!await ctx.ui.confirm(title, `${label}\n\n${display(task.body)}`, options)) return;
       this.requireIdle(ctx, model);
       const claim = await tool.write("claim", { id, attempt });
+      tool.check();
       this.accept(task, claim, label);
       const { messages: [current] } = await tool.read("inbox", { id });
       if (current?.id !== id || current.status !== "claimed" || current.attempt !== claim.attempt) {

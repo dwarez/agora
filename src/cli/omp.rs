@@ -173,18 +173,20 @@ pub(super) fn command(dir: &tempfile::TempDir, config: &Value) -> Result<Command
     Ok(cmd)
 }
 
+const ADAPTER: &[(&str, &str)] = &[
+    (
+        "automatic.ts",
+        include_str!("../../adapters/omp/automatic.ts"),
+    ),
+    ("index.ts", include_str!("../../adapters/omp/index.ts")),
+    ("client.ts", include_str!("../../adapters/omp/client.ts")),
+    ("model.ts", include_str!("../../adapters/omp/model.ts")),
+    ("assist.ts", include_str!("../../adapters/omp/assist.ts")),
+    ("private.ts", include_str!("../../adapters/omp/private.ts")),
+];
+
 fn bundle(root: &Path) -> Result<()> {
-    for (name, source) in [
-        (
-            "automatic.ts",
-            include_str!("../../adapters/omp/automatic.ts"),
-        ),
-        ("index.ts", include_str!("../../adapters/omp/index.ts")),
-        ("client.ts", include_str!("../../adapters/omp/client.ts")),
-        ("model.ts", include_str!("../../adapters/omp/model.ts")),
-        ("assist.ts", include_str!("../../adapters/omp/assist.ts")),
-        ("private.ts", include_str!("../../adapters/omp/private.ts")),
-    ] {
+    for (name, source) in ADAPTER {
         std::fs::write(root.join(name), source)?;
     }
     Ok(())

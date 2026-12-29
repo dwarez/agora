@@ -51,9 +51,22 @@ pub(in crate::cli) async fn install(
             "owner required"
         );
     }
-    let adapter = home.canonicalize()?.join("omp/adapter");
-    fs::create_dir_all(&adapter)?;
-    bundle(&adapter)?;
+    // omp reloads the entry point but caches its imports by path.
+    let mut digest = Sha256::new();
+    for (name, source) in super::ADAPTER {
+        digest.update(name);
+        digest.update([0]);
+        digest.update(source);
+        digest.update([0]);
+    }
+    let base = home.canonicalize()?.join("omp/adapter");
+    let adapter = base.join(format!("{:x}", digest.finalize()));
+    if !adapter.try_exists()? {
+        fs::create_dir_all(&base)?;
+        let stage = tempfile::tempdir_in(&base)?;
+        bundle(stage.path())?;
+        fs::rename(stage.path(), &adapter)?;
+    }
     let module = serde_json::to_string(&adapter.join("index.ts"))?;
     let mut temp = tempfile::NamedTempFile::new_in(&extensions)?;
     writeln!(
@@ -66,7 +79,7 @@ pub(in crate::cli) async fn install(
         println!("Linked {} to {thread}", root.display());
     }
     println!(
-        "Installed {}. Start a new omp session. Use --no-agora to skip.",
+        "Installed {}. Run /reload in omp or start a new session. Use --no-agora to skip.",
         loader.display()
     );
     Ok(())
@@ -99,9 +112,13 @@ enum Request {
     List,
     Join {
         thread: String,
+        #[serde(default)]
+        temporary: bool,
     },
     Create {
         title: String,
+        #[serde(default)]
+        temporary: bool,
     },
     Leave,
 }
@@ -131,6 +148,9 @@ impl Bridge<'_> {
             .as_ref()
             .is_some_and(|(active, _)| active == &thread)
         {
+            if remember {
+                projects::bind(self.home, &self.root, Some(&thread))?;
+            }
             return Ok(json!({"unchanged":true}));
         }
         let name = match &self.name {
@@ -178,8 +198,8 @@ impl Bridge<'_> {
                 let snapshot = self.owner.request("snapshot", json!({})).await?;
                 Ok(json!({"threads":snapshot["threads"],"project":self.root}))
             }
-            Request::Join { thread } => self.join(thread, true).await,
-            Request::Create { title } => {
+            Request::Join { thread, temporary } => self.join(thread, !temporary).await,
+            Request::Create { title, temporary } => {
                 let created = self
                     .owner
                     .request("create_thread", json!({"title":title}))
@@ -189,7 +209,7 @@ impl Bridge<'_> {
                         .as_str()
                         .context("missing thread ID")?
                         .to_owned(),
-                    true,
+                    !temporary,
                 )
                 .await
             }

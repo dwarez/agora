@@ -65,7 +65,7 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
   type Brief = { role: "custom"; customType: string; display: false; attribution: "agent"; content: string; timestamp: number };
   let prepared: Brief[] = [];
   let recorded = false;
-  let bound: Agora | undefined;
+  let bound: string | undefined;
   let withdrawn = false;
   const clear = () => { prepared = []; bound = undefined; };
   pi.on("before_agent_start", async (event, ctx) => {
@@ -81,15 +81,15 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     const data = !withdrawn && personal?.(ctx)?.memory;
     if (data) add("agora.personal", data.content);
     if (thread) {
-      bound = client;
+      bound = thread.connection;
       add(thread.message.customType, thread.message.content);
     }
     recorded = false;
   });
   pi.on("context", async (event, ctx) => {
     const pending = prepared;
-    const source = bound;
-    const valid = source && source === connection() && (!recorded || await source.canReplay(ctx));
+    const source = connection();
+    const valid = source && bound && source.live(ctx) === bound && (!recorded || await source.canReplay(ctx));
     const settings = !withdrawn && pending.some(m => m.customType === "agora.personal") && personal?.(ctx);
     if (settings && !await currentBrief(settings)) {
       withdrawn = true;
@@ -97,7 +97,7 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     }
     const active = pending === prepared ? pending.filter(m => m.customType === "agora.personal"
       ? !withdrawn && settings && settings === personal?.(ctx)
-      : valid && source === bound && source === connection() && source.live(ctx)) : [];
+      : valid && source === connection() && source?.live(ctx) === bound) : [];
     if (active.length && !recorded) {
       for (const { customType, content } of active) {
         let chars = 0;
@@ -123,12 +123,14 @@ export class Agora {
   private renewed = 0;
   private seen = new Set<string>();
   private cancelTimer?: () => void;
+  private polling?: Promise<void>;
   private delay = 0;
   private readonly schemas: { [K in keyof Responses]: { parse(input: unknown): Responses[K] } };
 
   constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
               private readonly bound: string, z: ExtensionAPI["zod"], readonly assist: Assistance | undefined,
-              private readonly disable: (client: Agora) => Promise<void>) {
+              private readonly disable: (client: Agora) => Promise<void>,
+              private readonly manual = false) {
     const id = z.string().min(1);
     const message = z.object({
       id, actor: id, topic: id, body: z.string(), status: id, reply_to: id.nullable(),
@@ -192,8 +194,7 @@ export class Agora {
       if (!response.ok) {
         const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
           ? result.error : `HTTP ${response.status}`;
-        if (op !== "disconnect" && (response.status === 401 ||
-            (op === "heartbeat" && (response.status === 403 || (response.status === 409 && this.assist))))) {
+        if (op !== "disconnect" && (response.status === 401 || (op === "heartbeat" && response.status === 403))) {
           await Promise.all([this.close(), this.disable(this)]);
           this.ctx.ui.notify(`Agora disabled: ${message}`, "warning");
         }
@@ -213,31 +214,48 @@ export class Agora {
 
   private owns(ctx: ExtensionContext) {
     return !this.lifetime.signal.aborted && eligible(ctx.mode, ctx.agent.kind,
-      ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), this.bound);
+      ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), this.bound, this.manual);
   }
 
   live(ctx: ExtensionContext) {
-    return this.owns(ctx) && this.connection && leaseStatus(this.renewed, Date.now()) !== "stale";
+    return this.owns(ctx) && leaseStatus(this.renewed, Date.now()) !== "stale" ? this.connection : undefined;
   }
 
-  async poll() {
+  poll(): Promise<void> {
+    if (this.polling) return this.polling;
+    this.cancelTimer?.();
+    this.polling = this.refresh().finally(() => { this.polling = undefined; });
+    return this.polling;
+  }
+
+  private async inbox(): Promise<Inbox> {
+    if (!this.connection) {
+      const registration = await this.request("register", {
+        session: this.session, harness: "omp", nonce: this.registerNonce,
+      }, 1_000);
+      this.connection = registration.connection;
+      this.registerNonce = crypto.randomUUID();
+    }
+    const now = Date.now();
+    if (leaseStatus(this.renewed, now) !== "current") {
+      await this.request("heartbeat", { connection: this.connection }, 1_000);
+      this.renewed = now;
+    }
+    return this.request("inbox", { connection: this.connection }, 1_000);
+  }
+
+  private async refresh() {
     if (!this.owns(this.ctx)) return this.close();
     const { ui } = this.ctx;
     try {
-      if (!this.connection) {
-        const registration = await this.request("register", {
-          session: this.session, harness: "omp", nonce: this.registerNonce,
-        }, 1_000);
-        this.connection = registration.connection;
-        this.registerNonce = crypto.randomUUID();
-      }
-      // A replayed registration receipt may outlive the connection it names.
-      const now = Date.now();
-      if (leaseStatus(this.renewed, now) !== "current") {
-        await this.request("heartbeat", { connection: this.connection }, 1_000);
-        this.renewed = now;
-      }
-      const { messages, more } = await this.request("inbox", { connection: this.connection }, 1_000);
+      const { messages, more } = await this.inbox().catch(error => {
+        if (!(error instanceof Rejected) || error.status !== 409 || !this.connection || !this.owns(this.ctx)) throw error;
+        this.connection = undefined;
+        this.renewed = 0;
+        this.assist?.leaseLost();
+        ui.notify("Agora lease lost. Review outstanding claims with the owner before continuing work.", "warning");
+        return this.inbox();
+      });
       if (!this.owns(this.ctx)) return this.close();
       const idle = this.assist ? this.assist.available(this.ctx) : this.ctx.isIdle() && !this.ctx.hasPendingMessages();
       const { seen, arrivals } = notifications(this.seen, messages, idle);
@@ -251,13 +269,9 @@ export class Agora {
       if (!this.owns(this.ctx)) return this.close();
       this.renewed = 0;
       if (error instanceof Rejected && error.status < 500) {
-        if (error.status !== 409 || !this.connection || this.assist) {
-          await this.close();
-          ui.notify(`Agora disabled: ${error.message}`, "warning");
-          return;
-        }
-        this.connection = undefined;
-        ui.notify("Agora lease lost. Review outstanding claims with the owner before continuing work.", "warning");
+        await Promise.all([this.close(), this.disable(this)]);
+        ui.notify(`Agora disabled: ${error.message}`, "warning");
+        return;
       }
       this.delay = Math.min(15_000, this.delay * 2 || 1_000);
       ui.setStatus("agora", "Agora: reconnecting");
@@ -306,7 +320,7 @@ export class Agora {
       }, 1_000).catch(() => {
         if (this.live(ctx)) ctx.ui.notify("Agora could not record the briefing references.", "warning");
       });
-      return { message };
+      return { message, connection };
     } catch {
       // Preparing a normal prompt never requires Agora.
       return;

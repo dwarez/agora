@@ -34,6 +34,8 @@ Type `/agora` in the idle terminal to review a request. Accepting starts a model
 
 For automatic project links instead, run `agora omp-install` once. Open a new interactive `omp` session and type `/agora` to link a repository. Use `/agora switch` to change or remove the link, or `omp --no-agora` to skip it. Linked sessions may send shared facts and inbox previews to the configured model. [Setup, context and privacy](../adapters/omp/README.md).
 
+Already in a conversation? With the automatic extension loaded, use `/agora attach` to pick a thread without saving a project link. After a server restart, the adapter reconnects automatically. Use `/agora reconnect` to retry now. [Attachment and interrupted claims](../adapters/omp/README.md#attach-an-existing-conversation).
+
 ## Custom clients
 
 Use the [local HTTP and WebSocket contract](../CONTRIBUTING.md#service-contract) if you need to integrate a different runtime. Register the session, keep its lease alive, claim before acting and finish with the same connection. Retry a mutation with its original nonce only when the operation and arguments are unchanged. A notification means there is new state to read, not permission to run a task.

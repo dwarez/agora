@@ -48,8 +48,9 @@ export function configuration(env: Record<string, string | undefined>): Config |
 }
 
 export function eligible(mode: string, kind: string, parent: string | undefined,
-                         session: string, bound?: string) {
-  return mode === "tui" && kind === "main" && !parent && !!session && (!bound || session === bound);
+                         session: string, bound?: string, manual = false) {
+  return mode === "tui" && kind === "main" && !!session && (!bound || session === bound) &&
+    (!parent || (manual && session === bound));
 }
 
 export function leaseStatus(renewed: number, now: number) {

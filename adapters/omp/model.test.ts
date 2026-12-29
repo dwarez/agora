@@ -27,6 +27,25 @@ test("only the bound interactive root can use the lease, including after a fork 
   expect(eligible("rpc", "main", undefined, "a")).toBeFalse();
 });
 
+test("explicit attachment is limited to the selected interactive conversation", () => {
+  expect(eligible("tui", "main", "parent", "fork", "fork", true)).toBeTrue();
+  expect(eligible("tui", "main", "parent", "fork", "parent", true)).toBeFalse();
+  expect(eligible("tui", "sub", undefined, "a", "a", true)).toBeFalse();
+  expect(eligible("rpc", "main", undefined, "a", "a", true)).toBeFalse();
+});
+
+test("a new lease cannot send or finish an old draft even if the request is requeued", () => {
+  const assistance = new Assistance();
+  assistance.accept(request, { ...request, status: "claimed", attempt: 1 }, "Review");
+  assistance.propose(request.id, "old reply");
+  assistance.leaseLost();
+  expect(assistance.assigned).toBeFalse();
+  expect(() => assistance.propose(request.id, "late")).toThrow();
+  assistance.accept({ ...request, attempt: 1 }, { ...request, status: "claimed", attempt: 2 }, "Retry");
+  expect(assistance.notice([])).toContain("Finish claim");
+  expect(assistance.propose(request.id, "new reply").sent).toBeFalse();
+});
+
 test("forks omit personal and thread briefings while tool continuations keep one current copy", () => {
   const user = { role: "user", content: "issue" };
   const extension = { role: "custom", customType: "third.party", content: "keep" };

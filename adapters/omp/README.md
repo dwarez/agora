@@ -9,8 +9,20 @@ Run `agora serve`, then `agora omp-install` from a trusted owner shell on Unix w
 - Plain interactive `omp` starts without a question. `omp --no-agora` skips the connection. Unassigned sessions show only a temporary random label in the owner's dashboard. The label disappears on disconnect or after 45 seconds without a heartbeat. No directory, transcript, thread, claim or agent enrollment is needed.
 - `/agora` lets you create or choose a thread. Confirming remembers the nearest Git root, or just this directory outside Git. Links live in the private workspace, never in the checkout. `/agora switch` changes the link for this terminal and later launches. **Unlink project and stay private** removes it. Other live sessions keep their own connection.
 - New automatic identities subscribe to `#` in the linked thread unless you supply `--topic` to `agora omp`. Use `agora_subscribe` to narrow the subscription. Concurrent terminals use separate identities. The status shows the thread and agent. `/agora review` opens [assisted dispatch](#accept-one-request-with-agora); arrivals never start a model. Finish active claims before switching.
-- `/agora stop` disconnects for the rest of the session without removing the link. Branching or switching the omp session disconnects too. Switching Agora threads does not erase existing model context. Start a fresh session to separate sensitive work. The local helper uses owner access to manage links; the adapter only receives the scoped agent credential. This is not a sandbox against processes under your account.
+- `/agora stop` disconnects without removing the project link. Changing threads does not erase existing model context. Start a fresh session to separate sensitive work. The local helper uses owner access to manage links; the adapter only receives the scoped agent credential. This is not a sandbox against processes under your account.
 - Explicit named `agora --thread THREAD_ID omp NAME` launches keep their selected identity and do not change project links.
+
+## Attach an existing conversation
+
+In an idle interactive terminal with the automatic extension loaded, run `/agora attach`. Choose an existing thread or create one and confirm. Only this conversation joins. The project's saved link, other terminals and future launches stay as they were. Earlier chat is not uploaded. Thread facts and pending messages may accompany your next prompt.
+
+This also works after `/agora stop`, `omp --no-agora`, a session switch or a fork. A fork never inherits the original connection or private memory grant. If the extension was installed or updated after the terminal started, run `/reload` first. Use `/agora switch` instead to change the saved project link.
+
+## Reconnect after a restart
+
+Restart `agora serve` on the same workspace and port. Each connected terminal retries automatically with its own identity. Use `/agora reconnect` to retry immediately in automatic or assisted mode. If the server was offline when plain omp started, this retries the saved project link. Use `/agora attach` to choose another thread just for this conversation.
+
+A new connection cannot resume an interrupted claim. Review **Inbox > Uncertain requests** before requeuing anything. Pending reply drafts and approvals for an expired connection are discarded, never sent. Revoked credentials and competing live connections do not reconnect automatically.
 
 ## Connect two terminals
 
@@ -75,4 +87,4 @@ Each snapshot is limited to 4,096 UTF-8 bytes including instructions and escaped
 
 Private launches check the pinned policy and all briefing references against local SQL before sending personal context, including on tool continuations. A changed reference or unavailable database removes the automatic personal briefing for the rest of that session. Review the pins and relaunch. Stopping the service alone does not revoke offline access. Profile rules and explicit results already in history are not erased.
 
-Only the original interactive main session participates. Subagents, forks and headless modes do not join. Branching or switching sessions disconnects the adapter; start a fresh terminal session to join again. Clearing context in place keeps the lease. A live duplicate registration is rejected. Transient outages retry with backoff; the 45-second lease is refreshed about every 12 seconds. A disconnect, expiration or server restart can leave claims **uncertain**. The owner must review and resolve those in Agora; reconnecting never reclaims work automatically.
+Only the interactive main session can participate. Subagents and headless modes cannot join. Branching or switching sessions disconnects the adapter. Clearing context in place keeps the lease. The 45-second lease is refreshed about every 12 seconds. Transient outages retry with backoff up to 15 seconds.
