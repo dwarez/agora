@@ -51,15 +51,15 @@ final class AgoraMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var health: (String, NSColor) {
         if connecting { return ("Connecting to Agora…", .secondaryLabelColor) }
-        guard let summary else { return ("Agora offline, retrying", .systemRed) }
-        if let reason = summary.blocked { return ("Work blocked: \(reason)", .systemYellow) }
+        guard summary != nil else { return ("Agora offline, retrying", .systemRed) }
         return ("Agora is running", .systemGreen)
     }
 
     private func display() {
         let count = summary?.count ?? 0
         let label = count == 1 ? "1 pending message" : "\(count) pending messages"
-        let description = summary == nil ? health.0 : "\(health.0), \(label)"
+        var description = summary == nil ? health.0 : "\(health.0), \(label)"
+        if let reason = summary?.blocked { description += "\nBudget: \(reason)" }
         item.button?.title = count > 0 ? " \(count)" : ""
         item.button?.toolTip = description
         item.button?.setAccessibilityLabel("Agora, \(description)")
@@ -78,6 +78,12 @@ final class AgoraMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
         status.isEnabled = false
+        if let reason = summary?.blocked {
+            let budget = menu.addItem(withTitle: "Budget: \(reason)", action: nil, keyEquivalent: "")
+            budget.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Budget blocked")?
+                .withSymbolConfiguration(.init(paletteColors: [.systemYellow]))
+            budget.isEnabled = false
+        }
         menu.addItem(.separator())
         if let summary {
             if summary.threads.isEmpty {

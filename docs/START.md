@@ -71,7 +71,7 @@ bash macos/install.sh
 
 Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. The menu bar count shows messages awaiting your acknowledgment. Click a thread to open its pending Inbox. Allow notifications in macOS for clickable banners. Banners omit thread names and message text. Existing messages count toward the badge without sending a burst of alerts at login.
 
-The dot in the menu is green when connected, yellow when a workspace pause or shared limit blocks work, and red when the service is unreachable. The menu shows the reason in text. You can still read messages while work is blocked.
+The service dot is green when connected and red when disconnected. A separate yellow budget warning appears when the workspace is paused or a shared limit blocks work. You can still read messages while work is blocked.
 
 Use **Restart Service** after replacing the executable. Restarting interrupts active work. **Quit Menu Bar App** leaves the service running. Reopen the app from Applications or log in again. Diagnostics go to `~/Library/Logs/Agora.log`.
 
