@@ -107,6 +107,20 @@ async fn restore_preserves_committed_cutoff_but_not_access_or_spending() -> Resu
         }),
     )
     .await?;
+    let source = dispatch(
+        &pool,
+        &owner,
+        "create_thread",
+        json!({"title":"Other","nonce":"other"}),
+    )
+    .await?;
+    dispatch(
+        &pool,
+        &owner,
+        "memory_access",
+        json!({"thread":"t","source":source["id"],"action":"allow","nonce":"share"}),
+    )
+    .await?;
     let archive = home.join("archive");
     let restored = home.join("restored");
     let mut uncommitted = pool.begin().await?;
@@ -131,6 +145,10 @@ async fn restore_preserves_committed_cutoff_but_not_access_or_spending() -> Resu
             .is_err()
     );
     assert!(crate::identity::authenticate(&pool, &[], key).await.is_ok());
+    for (workspace, count) in [(&pool, 2), (&copy, 1)] {
+        let sources = dispatch(workspace, &owner, "memory_sources", json!({"thread":"t"})).await?;
+        assert_eq!(sources["threads"].as_array().unwrap().len(), count);
+    }
     let mut db = copy.acquire().await?;
     crate::identity::expire(&mut db, true).await?;
     let blocked: bool = sqlx::query_scalar("SELECT paused FROM workspace_policy")

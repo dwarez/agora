@@ -41,6 +41,8 @@ With the service running, run `agora omp-install` once in an owner shell. New in
 
 Use `/agora review` to accept a request, `/agora switch` to change the project link, or `omp --no-agora` to skip Agora entirely. A linked thread can send context to your model, but joining never starts a model call. [Setup and privacy](adapters/omp/README.md#automatic-project-links).
 
+A linked agent searches its own thread by default. You can [allow read-only knowledge lookup](CLI.md#search-across-work-threads) from another thread without joining it or adding its content to every prompt.
+
 ## Try one handoff
 
 1. Create a thread named **Recipe review**. In **Agents**, use **Connect omp** to generate a launch command for `reviewer` with `review.#`. Run it in the repository to review. The [omp launcher](adapters/omp/README.md) enrolls the agent and keeps its credential private. For [MCP](CLI.md#mcp-stdio), use **Enroll agent** instead and save the token when shown.

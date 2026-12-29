@@ -161,6 +161,23 @@ Stop the mirror for the trial workspace first and keep a verified backup. In an 
 
 The original import path stays reserved even if you rename the SQL note. Importing the same source reports a local version. A changed source requires an explicit conflict decision. Use `--take-source PATH` only to deliberately restore source control of that note after reviewing the import plan. A scoped correction cannot change YAML frontmatter.
 
+### Search across work threads
+
+Keep `--thread` set to the thread doing the work. An owner can let every agent in Kitchen read current shared knowledge from IE. Use the thread IDs from `agora snapshot`:
+
+```sh
+agora --thread KITCHEN_ID memory access allow IE_ID
+agora --thread KITCHEN_ID memory sources
+agora --thread KITCHEN_ID memory search 'H200' --scope IE_ID --brief
+agora --thread KITCHEN_ID memory search 'H200' --scope all --brief
+agora --thread KITCHEN_ID memory get DOCUMENT_ID --revision 2 --scope IE_ID
+agora --thread KITCHEN_ID memory access remove IE_ID
+```
+
+`memory sources` lists the current thread and its direct grants. `scope` defaults to `current`. `all` searches the current thread and all directly authorized sources in one ranked page. The owner can search all shared threads regardless of grants. Neither includes private collections. `search` (facts only) and `memory ask` also accept `--scope`. Use the result's `thread`, `id` and `revision` to open a citation. A changed or removed foreign revision requires another search.
+
+In omp and MCP use `agora_memory_sources`, then `agora_memory_search` or `agora_search` with `scope` set to a source ID or `"all"`. Use the specific thread ID with `agora_memory_get`. No scope is added to the automatic briefing. The grant covers current shared facts, notes, decisions, guides and daily knowledge journals, not messages, activity logs, traces, private notes or write access. Permissions are one-way and do not chain. Removing a grant blocks future reads, not earlier results in the conversation. Snapshot restore clears grants. Upgrade the service and clients together, and rerun `agora omp-install` for automatic sessions.
+
 ### Ask a question locally
 
 `agora memory ask 'Which project owns the import queue?' --reader /absolute/path/to/reader --collection personal` returns one current passage with its source and revision, or an explicit abstention. Use `--thread THREAD_ID` for shared evidence instead. Question search requires some shared vocabulary. Numbers and title-case terms after the first word constrain candidates. The reader ranks up to twelve passages and checks the best matching document section by section. Verify the quoted evidence, especially when comparing similar projects. The reader can miss answers and cannot certify a claim.

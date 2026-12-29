@@ -218,6 +218,9 @@ async fn prepare(data: &Path) -> Result<(Db, usize)> {
     )
     .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM memory_access")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM candidates")
         .execute(&mut *tx)
         .await?;

@@ -233,6 +233,9 @@ pub(super) enum Operation {
     /// Search current facts
     Search {
         query: String,
+        /// Current (default), a source thread ID, or all authorized threads
+        #[arg(long)]
+        scope: Option<String>,
         /// Last fact ID on the previous page
         #[arg(long)]
         before: Option<String>,
@@ -463,7 +466,14 @@ impl Operation {
                 "remember",
                 json!({"key": key, "value": value, "source": source, "expected": expected}),
             ),
-            Self::Search { query, before } => ("search", json!({"query": query, "before": before})),
+            Self::Search {
+                query,
+                before,
+                scope,
+            } => (
+                "search",
+                json!({"query": query, "before": before, "scope":scope}),
+            ),
             Self::Revisions { key, before } => ("revisions", json!({"key": key, "before": before})),
             Self::Context { query } => ("context", json!({"query": query})),
             Self::Trace { title, file } => {

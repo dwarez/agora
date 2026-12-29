@@ -29,7 +29,8 @@ interface Responses {
     more: boolean;
   };
   context: { facts: Fact[] };
-  search: { facts: Fact[] };
+  search: { facts: (Fact & { thread: string })[] };
+  memory_sources: { current: string; threads: {id: string; title: string}[] };
   claim: Message;
   finish: { id: string; status: "acked"; reply_id: string };
   ack: Message;
@@ -37,8 +38,8 @@ interface Responses {
   subscribe: { topics: string[] };
   remember: Fact;
   memory_attached: { ok: true };
-  memory_search: { items: { id: string; revision: number; path: string; kind: string; snippet: string; reason: string }[]; more: boolean };
-  memory_get: { id: string; revision: number; path: string; kind: string; body: string; current: boolean; deleted: boolean };
+  memory_search: { items: { id: string; revision: number; thread: string; thread_title: string; source: string | null; path: string; kind: string; snippet: string; reason: string }[]; more: boolean };
+  memory_get: { id: string; revision: number; thread: string; source: string | null; path: string; kind: string; body: string; current: boolean; deleted: boolean };
   memory_log: { id: string; revision: number; path: string };
   memory_save: { id: string; revision: number; path: string };
 }
@@ -116,9 +117,10 @@ export class Agora {
       kind: z.enum(["direct", "event", "request"]), claimed_by: id.nullable(), acks: z.array(id),
       attempt: z.number(), withdrawal: z.string().nullable(),
     });
-    const fact = z.object({
+    const factFields = {
       id, key: id, actor: id, revision: z.number(), source: z.string().nullable(), value: z.string(),
-    });
+    };
+    const fact = z.object(factFields);
     const facts = z.object({ facts: z.array(fact) });
     const me = z.object({ id, name: id });
     const agent = z.object({ id, name: id, online: z.boolean(), revoked: z.boolean(), local: z.boolean(), topics: z.array(id) });
@@ -130,6 +132,7 @@ export class Agora {
       created_at: z.number(), state, subscribers: z.number(), online: z.number(),
     });
     const doc = { id, revision: z.number(), path: id };
+    const citation = { ...doc, thread: id, source: z.string().nullable() };
     this.schemas = {
       register: z.object({ connection: id }), heartbeat: ok, disconnect: ok,
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
@@ -143,11 +146,12 @@ export class Agora {
         topic: id, status: id, preview: z.string(), depth: z.number(), created_at: z.number(),
         claimed_by: id.nullable(), attempt: z.number(),
       })) }),
-      context: facts, search: facts, claim: message, ack: message, send: message,
+      context: facts, search: z.object({ facts: z.array(z.object({ ...factFields, thread: id })) }), claim: message, ack: message, send: message,
+      memory_sources: z.object({ current: id, threads: z.array(z.object({id, title: id})) }),
       subscribe: z.object({ topics: z.array(id) }), remember: fact,
       memory_attached: ok,
-      memory_search: z.object({ items: z.array(z.object({ ...doc, kind: id, snippet: z.string(), reason: z.string() })), more: z.boolean() }),
-      memory_get: z.object({ ...doc, kind: id, body: z.string(), current: z.boolean(), deleted: z.boolean() }),
+      memory_search: z.object({ items: z.array(z.object({ ...citation, thread_title: id, kind: id, snippet: z.string(), reason: z.string() })), more: z.boolean() }),
+      memory_get: z.object({ ...citation, kind: id, body: z.string(), current: z.boolean(), deleted: z.boolean() }),
       memory_log: z.object(doc), memory_save: z.object(doc),
     };
   }
@@ -176,6 +180,10 @@ export class Agora {
           this.ctx.ui.notify(`Agora disabled: ${message}`, "warning");
         }
         throw new Rejected(response.status, message);
+      }
+      if ("scope" in args && args.scope !== undefined &&
+          !(result && typeof result === "object" && "scope" in result && result.scope === args.scope)) {
+        throw new Rejected(400, "Upgrade the Agora service for scoped retrieval.");
       }
       const schema: { parse(input: unknown): Responses[K] } = this.schemas[op];
       return schema.parse(result);
@@ -296,7 +304,7 @@ export class Agora {
     };
     return {
       check,
-      read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue" | "memory_search" | "memory_get">(op: K, args: object = {}) => {
+      read: async <K extends "inbox" | "snapshot" | "message" | "trail" | "history" | "search" | "queue" | "memory_sources" | "memory_search" | "memory_get">(op: K, args: object = {}) => {
         check();
         const result = await this.request(op, { ...args, connection }, 4_000, signal);
         check();

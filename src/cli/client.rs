@@ -169,6 +169,12 @@ impl Client {
             let error = result["error"].as_str().unwrap_or("request rejected");
             bail!("{op} ({status}): {error}");
         }
+        if let Some(scope) = body.get("scope") {
+            ensure!(
+                result["scope"] == *scope,
+                "Upgrade the Agora service for scoped retrieval"
+            );
+        }
         Ok(result)
     }
 }

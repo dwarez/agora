@@ -494,11 +494,34 @@ pub(crate) async fn handle(
     body: &Value,
 ) -> Result<Value> {
     match op {
-        "memory_search" => search::search(db, scope, body).await,
+        "memory_search" => {
+            let selected = crate::access::Scope::resolve(db, actor, scope, body).await?;
+            search::search(db, selected, body).await
+        }
         "memory_history" => history(db, scope, body).await,
         "memory_get" => {
-            let doc = read(db, scope, text(body, "id", 64)?, integer(body, "revision")?).await?;
-            Ok(serde_json::to_value(doc)?)
+            let crate::access::Scope::One(selected) =
+                crate::access::Scope::resolve(db, actor, scope, body).await?
+            else {
+                return Err(Error::bad(
+                    "Use the thread ID from the search result, not all",
+                ));
+            };
+            let doc = read(
+                db,
+                selected,
+                text(body, "id", 64)?,
+                integer(body, "revision")?,
+            )
+            .await?;
+            if selected != scope && (!doc.current || doc.deleted || doc.kind == "attachment") {
+                return Err(Error::missing("No current shared text at that citation"));
+            }
+            let mut item = serde_json::to_value(&doc)?;
+            if selected.is_some() {
+                item["source"] = doc.meta["source"].clone();
+            }
+            Ok(item)
         }
         "memory_sessions" | "memory_attached" => sessions::handle(db, actor, scope, op, body).await,
         "memory_save" | "memory_delete" | "memory_log" => {

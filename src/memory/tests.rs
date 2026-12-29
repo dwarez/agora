@@ -61,6 +61,124 @@ async fn private_policy_never_inherits_a_thread_or_a_shared_author() -> anyhow::
 }
 
 #[tokio::test]
+async fn shared_scopes_exclude_private_data_and_never_grant_reciprocal_reads() -> anyhow::Result<()>
+{
+    let (_tmp, db, owner, ada) = setup().await?;
+    let mut private =
+        json!({"path":"Sizing.md","kind":"note","body":"H200 private","nonce":"private"});
+    let note = dispatch(&db, &owner, "memory_save", &private).await?;
+    private["collection"] = json!("personal");
+    private["nonce"] = json!("personal");
+    dispatch(&db, &owner, "memory_save", private).await?;
+    let beta = dispatch(
+        &db,
+        &owner,
+        "enroll",
+        json!({"thread":"beta","name":"Beta","topics":[],"nonce":"enroll"}),
+    )
+    .await?;
+    let bob = crate::identity::authenticate(&db, &[], beta["token"].as_str().unwrap()).await?;
+    let remote = dispatch(
+        &db,
+        &owner,
+        "remember",
+        json!({"thread":"beta","key":"H200","value":"shared","source":"ticket","nonce":"fact"}),
+    )
+    .await?;
+    let local = dispatch(
+        &db,
+        &owner,
+        "remember",
+        json!({"thread":"alpha","key":"H200","value":"local","nonce":"local"}),
+    )
+    .await?;
+    let query = json!({"thread":"alpha","scope":"all","query":"H200","brief":true});
+    assert_eq!(
+        dispatch(&db, &owner, "memory_search", &query).await?["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    dispatch(
+        &db,
+        &owner,
+        "memory_access",
+        json!({"thread":"alpha","source":"beta","action":"allow","nonce":"grant"}),
+    )
+    .await?;
+    let result = dispatch(&db, &ada, "memory_search", &query).await?;
+    assert_eq!(result["items"].as_array().unwrap().len(), 2);
+    assert!(!result.to_string().contains("private"));
+    assert_eq!(result["items"][0]["id"], local["id"]);
+    assert_eq!(result["items"][1]["source"], "ticket");
+    assert_eq!(
+        dispatch(
+            &db,
+            &ada,
+            "search",
+            json!({"thread":"alpha","scope":"all","query":"","before":local["id"]})
+        )
+        .await?["facts"][0]["id"],
+        remote["id"]
+    );
+    let get = json!({"thread":"alpha","scope":"beta","id":remote["id"],"revision":1});
+    assert_eq!(
+        dispatch(&db, &ada, "memory_get", get).await?["body"],
+        "shared"
+    );
+    assert!(
+        dispatch(
+            &db,
+            &ada,
+            "memory_get",
+            json!({"thread":"alpha","scope":"beta","id":note["id"]})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        dispatch(
+            &db,
+            &bob,
+            "memory_search",
+            json!({"thread":"beta","scope":"alpha"})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        dispatch(&db, &owner, "memory_search", json!({"scope":"all"}))
+            .await
+            .is_err()
+    );
+    assert!(dispatch(&db, &ada, "context", &query).await.is_err());
+    assert_eq!(
+        dispatch(&db, &ada, "context", json!({"thread":"alpha"})).await?["facts"][0]["value"],
+        "local"
+    );
+    assert!(
+        dispatch(
+            &db,
+            &ada,
+            "remember",
+            json!({"thread":"alpha","scope":"beta","key":"H200","value":"new","nonce":"denied"})
+        )
+        .await
+        .is_err()
+    );
+    dispatch(
+        &db,
+        &owner,
+        "revoke",
+        json!({"thread":"alpha","agent":"ada","nonce":"revoke"}),
+    )
+    .await?;
+    assert!(dispatch(&db, &ada, "memory_search", query).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_project_edits_are_revisioned_and_collection_scoped() -> anyhow::Result<()> {
     let (_tmp, db, owner, ada) = setup().await?;
     let create = json!({

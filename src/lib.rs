@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod access;
 pub mod archive;
 mod budget;
 mod identity;
@@ -138,6 +139,7 @@ const SCHEMAS: &[&[&str]] = &[
     &[include_str!("messaging/attempts.sql")],
     &[include_str!("budget/revisions.sql")],
     &[include_str!("memory/schema.sql")],
+    &[access::SCHEMA],
 ];
 
 pub fn schema_version() -> i64 {
@@ -224,6 +226,7 @@ pub fn readonly(op: &str) -> bool {
             | "traces"
             | "rules"
             | "memory_search"
+            | "memory_sources"
             | "memory_get"
             | "memory_history"
             | "memory_sessions"
@@ -256,6 +259,11 @@ pub async fn dispatch(
     }
     if !body.is_object() {
         return Err(Error::bad("Expected an object"));
+    }
+    if body.get("scope").is_some() && !matches!(op, "memory_search" | "memory_get" | "search") {
+        return Err(Error::bad(
+            "scope is only valid for knowledge search and citation reads",
+        ));
     }
     let global = workspace_operation(op);
     if global {
@@ -315,8 +323,16 @@ pub async fn dispatch(
         Some((nonce, digest))
     };
     let t = thread.unwrap_or_default();
-    let result = match op {
+    let mut result = match op {
         _ if global => budget::workspace::handle(&mut tx, op, body).await?,
+        "memory_sources" | "memory_access" => {
+            let home = thread.ok_or_else(|| Error::bad("Select a reader thread"))?;
+            if op == "memory_sources" {
+                access::sources(&mut tx, home).await?
+            } else {
+                access::change(&mut tx, actor, home, body).await?
+            }
+        }
         _ if op.starts_with("memory_") => memory::handle(&mut tx, actor, thread, op, body).await?,
         "snapshot" => views::snapshot(&mut tx, actor, thread).await?,
         "review" => review::summary(&mut tx, actor, thread).await?,
@@ -335,6 +351,9 @@ pub async fn dispatch(
         }
         _ => return Err(Error::missing("Unknown operation")),
     };
+    if let Some(scope) = body.get("scope") {
+        result["scope"] = scope.clone();
+    }
     if let Some((nonce, digest)) = stamp {
         let encoded = if op == "enroll" {
             String::new()

@@ -38,10 +38,21 @@ pub(super) enum Memory {
     Amend,
     /// Select a cited passage or abstain using a trusted offline reader
     Ask(ask::Ask),
+    /// List current and additional knowledge sources for agents in --thread
+    Sources,
+    /// Allow or remove read-only knowledge access from --thread to another thread (owner)
+    Access {
+        #[arg(value_parser = ["allow", "remove"])]
+        action: String,
+        source: String,
+    },
     /// Search this scope (private unless a thread is selected)
     Search {
         #[arg(default_value = "")]
         query: String,
+        /// With --thread: current (default), a source thread ID, or all authorized threads
+        #[arg(long, conflicts_with = "collection")]
+        scope: Option<String>,
         /// Return compact citations and excerpts without note metadata (default five)
         #[arg(long)]
         brief: bool,
@@ -70,6 +81,9 @@ pub(super) enum Memory {
     /// Open a citation, including older revisions
     Get {
         id: String,
+        /// Source thread ID from a shared search result
+        #[arg(long)]
+        scope: Option<String>,
         #[arg(long)]
         revision: Option<u64>,
     },
@@ -332,8 +346,13 @@ impl Memory {
     }
     fn request(self) -> Result<(&'static str, Value)> {
         let (op, mut data) = match self {
+            Self::Sources => ("memory_sources", json!({})),
+            Self::Access { action, source } => {
+                ("memory_access", json!({"action":action,"source":source}))
+            }
             Self::Search {
                 query,
+                scope,
                 brief,
                 related,
                 kind,
@@ -347,9 +366,16 @@ impl Memory {
                 offset,
             } => (
                 "memory_search",
-                json!({"query":query,"brief":brief,"related":related,"kind":kind,"day":day,"status":status,"collection":collection,"backlink":backlink,"source":source,"facet":facet,"limit":limit,"offset":offset}),
+                json!({"query":query,"scope":scope,"brief":brief,"related":related,"kind":kind,"day":day,"status":status,"collection":collection,"backlink":backlink,"source":source,"facet":facet,"limit":limit,"offset":offset}),
             ),
-            Self::Get { id, revision } => ("memory_get", json!({"id":id,"revision":revision})),
+            Self::Get {
+                id,
+                revision,
+                scope,
+            } => (
+                "memory_get",
+                json!({"id":id,"revision":revision,"scope":scope}),
+            ),
             Self::History { id, offset } => ("memory_history", json!({"id":id,"offset":offset})),
             Self::Delete { id, expected } => {
                 ("memory_delete", json!({"id":id,"expected":expected}))

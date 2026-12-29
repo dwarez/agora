@@ -3,7 +3,7 @@ mod evaluation;
 #[cfg(test)]
 mod tests;
 
-use crate::{Db, Error, Result};
+use crate::{Db, Error, Result, access::Scope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, Row, Sqlite, sqlite::SqliteRow};
@@ -278,12 +278,8 @@ impl<'a> Filters<'a> {
     }
 }
 
-fn summary(
-    row: SqliteRow,
-    meta: Value,
-    thread: Option<&str>,
-    filters: &Filters<'_>,
-) -> Result<Value> {
+fn summary(row: SqliteRow, meta: Value, filters: &Filters<'_>) -> Result<Value> {
+    let thread: Option<&str> = row.try_get("thread")?;
     let actor: &str = row.try_get("actor")?;
     let kind: &str = row.try_get("kind")?;
     let revision: i64 = row.try_get("revision")?;
@@ -328,20 +324,26 @@ fn summary(
     if let Some(entry) = matched {
         write!(reason, ", journal line {}", entry["line"]).unwrap();
     }
-    if filters.brief {
-        return Ok(json!({
-            "id":row.try_get::<&str,_>("id")?, "revision":revision, "kind":kind,
-            "path":row.try_get::<&str,_>("path")?, "snippet":excerpt, "reason":reason,
-        }));
-    }
     let mut item = json!({
-        "id": row.try_get::<&str, _>("id")?, "revision":revision, "thread":thread,
-        "path":row.try_get::<&str, _>("path")?, "kind":kind, "actor":actor,
-        "created_at":row.try_get::<i64, _>("created_at")?,
-        "collection":row.try_get::<&str, _>("collection")?,
-        "snippet":excerpt,
+        "id":row.try_get::<&str,_>("id")?, "revision":revision, "kind":kind,
+        "path":row.try_get::<&str,_>("path")?, "snippet":excerpt, "reason":reason,
     });
-    item["reason"] = Value::String(reason);
+    if thread.is_some() {
+        item["thread"] = json!(thread);
+        item["thread_title"] = json!(row.try_get::<&str, _>("thread_title")?);
+        item["source"] = json!(
+            matched
+                .and_then(|entry| entry["source"].as_str())
+                .or(row.try_get::<Option<&str>, _>("source")?)
+        );
+    }
+    if filters.brief {
+        return Ok(item);
+    }
+    item["thread"] = json!(thread);
+    item["actor"] = json!(actor);
+    item["created_at"] = json!(row.try_get::<i64, _>("created_at")?);
+    item["collection"] = json!(row.try_get::<&str, _>("collection")?);
     if let Some(entry) = matched {
         item["entry"] = entry.clone();
     }
@@ -349,7 +351,12 @@ fn summary(
     Ok(item)
 }
 
-pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> Result<Value> {
+pub(super) async fn search<'a>(
+    db: &mut Db,
+    scope: impl Into<Scope<'a>>,
+    body: &Value,
+) -> Result<Value> {
+    let thread = scope.into();
     let filters = Filters::deserialize(body)?;
     let limit = filters.limit.unwrap_or(if filters.brief { 5 } else { 30 });
     let offset = filters.offset.unwrap_or(0);
@@ -406,7 +413,7 @@ pub(super) async fn search(db: &mut Db, thread: Option<&str>, body: &Value) -> R
 
 async fn matches(
     db: &mut Db,
-    thread: Option<&str>,
+    thread: Scope<'_>,
     filters: &Filters<'_>,
     query: &str,
     request: Match,
@@ -415,22 +422,22 @@ async fn matches(
 ) -> Result<Value> {
     let mut sql = QueryBuilder::new(
         "WITH visible AS NOT MATERIALIZED (
-            SELECT seq,id,revision,path,kind,actor,created_at,collection,meta FROM memory
-            WHERE current=1 AND deleted=0 AND thread IS ",
+            SELECT seq,id,revision,path,kind,actor,created_at,collection,meta,thread FROM memory
+            WHERE current=1 AND deleted=0 AND ",
     );
-    sql.push_bind(thread);
+    thread.predicate(&mut sql);
     if let Some(collection) = filters.collection.filter(|_| filters.scoped) {
         sql.push(" AND collection=").push_bind(collection);
     }
-    if let Some(thread) =
-        thread.filter(|_| !filters.scoped || filters.collection.is_none_or(str::is_empty))
+    if !matches!(thread, Scope::One(None))
+        && (!filters.scoped || filters.collection.is_none_or(str::is_empty))
     {
         sql.push(
             " UNION ALL
-            SELECT -seq,id,revision,key,'fact',actor,created_at,'',json_object('source',source)
-            FROM facts WHERE searchable IS NOT NULL AND thread = ",
-        )
-        .push_bind(thread);
+            SELECT -seq,id,revision,key,'fact',actor,created_at,'',json_object('source',source),thread
+            FROM facts WHERE searchable IS NOT NULL AND ",
+        );
+        thread.predicate(&mut sql);
     }
     let ranked = filters.passages && filters.scoped;
     if let Some((terms, minimum)) = &request.coverage {
@@ -454,7 +461,8 @@ async fn matches(
         sql.push(") GROUP BY rowid HAVING count(*) >= ")
             .push_bind(*minimum as i64);
     }
-    sql.push(") SELECT d.*, d.actor IN ('owner','owner:import','owner:import-local') AS owner,
+    sql.push(") SELECT d.*, (SELECT title FROM threads WHERE id=d.thread) AS thread_title,
+        d.meta->>'$.source' AS source, d.actor IN ('owner','owner:import','owner:import-local') AS owner,
         EXISTS (SELECT 1 FROM visible other WHERE other.path=d.path AND other.seq!=d.seq) AS ambiguous,");
     // SQLite's lower() only folds ASCII; filter other citations before paging in Rust.
     let unicode_source = filters
@@ -547,7 +555,7 @@ async fn matches(
             more = true;
             break;
         }
-        items.push(summary(row, meta, thread, filters)?);
+        items.push(summary(row, meta, filters)?);
     }
     let mut page = json!({"more": more});
     page["items"] = Value::Array(items);

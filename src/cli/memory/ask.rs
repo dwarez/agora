@@ -15,6 +15,9 @@ pub(in crate::cli) struct Ask {
     reader: PathBuf,
     #[arg(long)]
     collection: Option<String>,
+    /// With --thread: current (default), a source thread ID, or all authorized threads
+    #[arg(long, conflicts_with = "collection")]
+    scope: Option<String>,
     #[arg(long)]
     kind: Option<String>,
     #[arg(long)]
@@ -66,7 +69,7 @@ impl Ask {
             python.is_file(),
             "Reader environment not installed. See CLI.md for offline setup"
         );
-        let mut request = json!({"thread":thread,"collection":self.collection,"kind":self.kind,"day":self.day,
+        let mut request = json!({"thread":thread,"scope":self.scope,"collection":self.collection,"kind":self.kind,"day":self.day,
             "query":question,"passages":true,"brief":true,"limit":12});
         request.as_object_mut().unwrap().retain(|_, v| !v.is_null());
         let mut response = client.request("memory_search", request).await?;

@@ -2,7 +2,7 @@ pub(crate) mod sts;
 #[cfg(test)]
 mod tests;
 
-use crate::{Actor, Db, Error, Result, id, now, record, text};
+use crate::{Actor, Db, Error, Result, access::Scope, id, now, record, text};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -34,7 +34,7 @@ struct Trace {
 }
 
 pub async fn snapshot(db: &mut Db, thread: &str) -> Result<Value> {
-    let facts = current(db, thread, "", None, SNAPSHOT).await?;
+    let facts = current(db, Scope::One(Some(thread)), "", None, SNAPSHOT).await?;
     let traces = traces(db, thread, None, SNAPSHOT).await?;
     Ok(json!({"facts": facts, "traces": traces}))
 }
@@ -55,9 +55,14 @@ pub async fn handle(
                 Some(Value::String(s)) if s.trim().is_empty() => "",
                 _ => text(body, "query", 200)?,
             };
+            let scope = if compact {
+                Scope::One(Some(thread))
+            } else {
+                Scope::resolve(db, actor, Some(thread), body).await?
+            };
             let mut facts = current(
                 db,
-                thread,
+                scope,
                 query,
                 before(body)?,
                 if compact { CONTEXT_FACTS } else { PAGE },
@@ -200,23 +205,30 @@ async fn remember(db: &mut Db, actor: &Actor, thread: &str, body: &Value) -> Res
 
 async fn current(
     db: &mut Db,
-    thread: &str,
+    scope: Scope<'_>,
     query: &str,
     before: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Fact>> {
-    Ok(sqlx::query_as(
+    let mut sql = sqlx::QueryBuilder::new(
         "SELECT id, thread, key, value, source, revision, actor, created_at FROM facts
-         WHERE thread = ?1 AND searchable IS NOT NULL AND (?2 = '' OR instr(searchable, ?2))
-           AND (?3 IS NULL OR seq < (SELECT seq FROM facts WHERE thread = ?1 AND id = ?3))
-         ORDER BY seq DESC LIMIT ?4",
-    )
-    .bind(thread)
-    .bind(query.to_lowercase())
-    .bind(before)
-    .bind(limit)
-    .fetch_all(db)
-    .await?)
+         WHERE searchable IS NOT NULL AND ",
+    );
+    scope.predicate(&mut sql);
+    if !query.is_empty() {
+        sql.push(" AND instr(searchable, ")
+            .push_bind(query.to_lowercase())
+            .push(")");
+    }
+    if let Some(cursor) = before {
+        sql.push(" AND seq < (SELECT seq FROM facts WHERE id=")
+            .push_bind(cursor)
+            .push(" AND ");
+        scope.predicate(&mut sql);
+        sql.push(")");
+    }
+    sql.push(" ORDER BY seq DESC LIMIT ").push_bind(limit);
+    Ok(sql.build_query_as().fetch_all(db).await?)
 }
 
 async fn store_trace(db: &mut Db, actor: &Actor, thread: &str, body: &Value) -> Result<Value> {
