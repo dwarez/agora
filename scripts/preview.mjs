@@ -33,6 +33,22 @@ function collect(name, dir) {
   for (const file of files.sort()) include(name, file, read(join(dir, file)));
 }
 
+function collectInline(component, dir) {
+  const grant = /permission is hereby granted|permission to use, copy|redistribution and use in source|all copies or substantial portions/i;
+  for (const file of readdirSync(dir, { recursive: true })) {
+    if (!/\.(?:rs|c|h|inl|s|asm)$/i.test(file)) continue;
+    const source = read(join(dir, file));
+    if (!grant.test(source)) continue;
+    let found = false;
+    for (const [block] of source.matchAll(/^\/\*[^]*?\*\/|^(?:\/\/[^\n]*\n)+/gm)) {
+      if (!/copyright/i.test(block) || !grant.test(block)) continue;
+      include(component, file, block);
+      found = true;
+    }
+    assert(found, `Review unrecognized inline terms: ${component}/${file}`);
+  }
+}
+
 const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { cwd: root, encoding: 'utf8' }).trim();
 const library = read(join(sysroot, 'share/doc/rust/COPYRIGHT-library.html'));
 assert(library.includes('The Rust Standard Library'), 'Review the Rust library notices');
@@ -65,12 +81,7 @@ for (const { name, version, manifest_path, license } of metadata.packages) {
   if (name === 'ring') {
     for (const sub of ['src/polyfill/once_cell', 'third_party/fiat']) collect(`${key} ${sub}`, join(dir, sub));
   }
-  if (name === 'futures-channel' || name === 'tracing-subscriber') {
-    const path = name === 'futures-channel' ? 'src/mpsc/queue.rs' : 'src/fmt/time/datetime.rs';
-    const header = read(join(dir, path)).match(/^(?:\/\*[^]*?\*\/|(?:\/\/[^\n]*\n)+)/)?.[0];
-    assert(header?.includes('Copyright') && header.includes('WARRANT'), `Review ${key} inline terms`);
-    include(key, path, header);
-  }
+  collectInline(key, dir);
 }
 assert.deepEqual([...graph], [], 'Unresolved Cargo dependencies');
 const web = join(root, 'web');
@@ -87,7 +98,8 @@ include('Departure Mono', 'OFL-1.1', read(join(web, 'public/DepartureMono-LICENS
 const text = [
   'Declared licenses of runtime packages and dashboard build helpers',
   ...inventory.sort(),
-  'Departure Mono: OFL-1.1',
+  'Departure Mono 1.500 (modified web font): OFL-1.1, https://github.com/rektdeckard/departure-mono/releases/tag/v1.500',
+  `Font SHA-256: ${createHash('sha256').update(readFileSync(join(web, 'src/assets/departure-mono.woff2'))).digest('hex')}`,
   'SQLite (bundled by libsqlite3-sys): public domain, https://sqlite.org/copyright.html',
   'Rust standard library: see COPYRIGHT-library.html',
   '',

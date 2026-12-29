@@ -37,6 +37,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Verify the public repository accepts confidential reports
+        if: github.event.repository.private == false && github.event.repository.fork == false && github.event_name != 'pull_request'
+        run: |
+          curl --fail --silent --show-error "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/private-vulnerability-reporting" |
+            jq -e '.enabled == true'
+        shell: bash
       - name: Scan history, workflows, scripts and locked dependencies
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal

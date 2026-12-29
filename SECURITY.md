@@ -2,9 +2,12 @@
 
 ## Reporting a problem
 
-During the private preview, reply directly to the maintainer who provided your build or access. If you have repository access but no direct contact, use **Issues > New issue** in the **private** repository to request a confidential conversation. Use the title `Security contact requested` and no technical details. Repository issues are visible to collaborators and may become public later. Never put a vulnerability report in an issue, pull request or shared thread.
+Do not post vulnerability details in Agora issues, pull requests, discussions or work threads. Even a private project issue may later become public.
 
-Send the details only over the agreed private channel. Include the build revision from `BUILD.txt`, platform, expected behavior, observed impact and steps using synthetic data. Omit tokens, browser launch URLs, real messages, traces and database files. A public release requires a verified public-facing private reporting route first.
+- **Private preview:** reply privately to the maintainer who gave you access. If you have no direct contact, create an empty **private** repository on your own GitHub account, invite only [@dwarez](https://github.com/dwarez) as a collaborator and wait for acceptance. Confirm the repository is private before adding a report. Keep the invitation, repository name and description free of sensitive details. Do not upload a copy of Agora.
+- **Public repository:** use [Report a vulnerability](https://github.com/dwarez/agora/security/advisories/new) under **Security**. GitHub does not offer this form for private repositories. If it is unavailable, use the private contact method above.
+
+Include the revision from `BUILD.txt` or the source commit, platform, expected behavior, impact and steps to reproduce with synthetic data. Omit tokens, browser launch URLs, real messages, traces and database files. Coordinate any public disclosure with the maintainer in the same private conversation.
 
 ## Versions and upgrades
 

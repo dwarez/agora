@@ -66,9 +66,26 @@ cmp "$first/SHA256SUMS" "$second/SHA256SUMS"
 
 This checks repeatability on one toolchain, not identical output across different operating systems or compilers. Test the extracted executable with `tests/standalone.mjs`, `tests/endurance.mjs` and the dashboard checks above. Rehearse a [fresh restore](docs/ARCHIVE.md#local-only) and the [first handoff](docs/START.md) without the source tree. Have an independent tester record the platform, revision, elapsed time, slowest step, corrections and whether they could find the archived reply without help. Do not collect transcripts or credentials.
 
-Review the declarations at the top of `THIRD-PARTY-NOTICES.txt` against the bundled texts. Check both terms for `ring` and `matchit`, the MIT and ISC portions of Lucide, Unicode data, the web PKI root data license and Departure Mono's SIL Open Font License. Retain the Rust library notices, the [SQLite public domain statement](https://sqlite.org/copyright.html) and the project license. The other named fonts are system fallbacks. Model weights and external clients are not distributed. Recheck changed dependencies and assets before redistribution.
+### Redistribution
 
-Before publishing, scan history, source, extracted files and binary strings for secrets and local paths. Confirm a private disclosure route works, review the candidate independently and obtain explicit approval before tagging or releasing. Rebuild the same revision from the approved tag and compare checksums.
+Agora source, the temple icon and the example screenshots ship under [Apache-2.0](LICENSE). Keep `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` with each distribution. The project license does not replace third-party terms. For source redistribution retain the font license and existing notices, identify modified files and preserve applicable attributions.
+
+- The bundled [Departure Mono 1.500](https://github.com/rektdeckard/departure-mono/releases/tag/v1.500) web font differs from the upstream file. Keep the font under the SIL Open Font License with its copyright, reproduced in `THIRD-PARTY-NOTICES.txt`. The supplied license designates no reserved font name. Other fonts are system fallbacks. Lucide includes both ISC and Feather MIT terms.
+- Preserve both licenses for `matchit` and `ring`, including nested and source-specific notices. Keep the Unicode data terms, the CDLA-Permissive-2.0 terms for the web PKI roots and the [SQLite public domain statement](https://sqlite.org/copyright.html). Where offered a choice, use MIT or Apache-2.0. Rust's library notices cover additional targets, including the Fortanix SGX dependency, which these two builds do not target.
+- Review new runtime code, generated helpers and assets against the original terms, including any notices inside source files. The archive does not include model weights, external clients or system fonts.
+
+Private preview CI compares the extracted license, Rust library notices and platform-specific third-party notices against reviewed SHA-256 digests. The latter include the font digest and package versions. If a check fails, compare the affected files with the previous package and review the upstream changes before updating `scripts/ci-preview.sh`. A matching digest does not check for newly added files outside the inventory.
+
+### Publication
+
+Before publishing, scan history, source, extracted files and binary strings for secrets and local paths. Review the candidate independently and obtain explicit approval before changing visibility, tagging or releasing. Rebuild the same revision from the approved tag and compare checksums.
+
+GitHub only supports [private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) on public repositories. Immediately after an approved visibility change, an administrator should run the following in the repository, then confirm **Report a vulnerability** opens from a non-admin account before releasing. Do not file a test report. Keep the [private fallback](SECURITY.md) available.
+
+```sh
+gh api --method PUT 'repos/{owner}/{repo}/private-vulnerability-reporting'
+gh api 'repos/{owner}/{repo}/private-vulnerability-reporting' | jq -e '.enabled == true'
+```
 
 ## Service contract
 

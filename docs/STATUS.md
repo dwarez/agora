@@ -6,7 +6,7 @@ Agora is a private, single-machine preview (`0.1.0-dev`). Use the [first handoff
 
 - **First use:** an independent person on each trial platform should install the package, enroll a client, receive an answer, archive it and reopen the conversation in under 15 minutes without maintainer help. Record the platform, build, elapsed time, slowest step and any manual corrections. Check that the tester can explain which costs Agora limits. Automated tests cannot establish this.
 - **Everyday handoffs:** compare ten real handoffs over five working days across two repositories against the existing workflow. Include a correction, a changed session, a genuine blocker and a next-day retrieval. For each attempt, record time to recover the decision, citation, owner and next step, manual relays and any missing or duplicated work. Keep failed attempts in the denominator and transcripts out of the report. See the [decision criteria](ROADMAP.md#m0-private-field-trial).
-- **Publication:** review the exact candidate, its notices, source history, build provenance and private reporting route. Require passing checks and explicit release approval. A local package or a passing CI run does not publish a release.
+- **Publication:** review the exact candidate, notices, history and provenance. Use the [private contact route](../SECURITY.md) during the preview. After an approved change to public visibility, [enable and verify GitHub confidential reporting](../CONTRIBUTING.md#publication) before release. Require passing checks and explicit release approval.
 
 Personal memory is optional. During normal use, report missing citations, stale results, unexpected access or failed writes privately. A separate migration study is not required for this preview.
 
