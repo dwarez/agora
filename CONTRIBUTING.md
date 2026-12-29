@@ -80,7 +80,7 @@ Private preview CI compares the extracted license, Rust library notices and plat
 
 Before publishing, scan history, source, extracted files and binary strings for secrets and local paths. Review the candidate independently and obtain explicit approval before changing visibility, tagging or releasing. Rebuild the same revision from the approved tag and compare checksums.
 
-GitHub only supports [private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) on public repositories. Immediately after an approved visibility change, an administrator should run the following in the repository, then confirm **Report a vulnerability** opens from a non-admin account before releasing. Do not file a test report. Keep the [private fallback](SECURITY.md) available.
+GitHub only supports [private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) on public repositories. Immediately after an approved visibility change, an administrator should run the following in the repository, then confirm **Report a vulnerability** opens from a non-admin account before releasing. Do not file a test report.
 
 ```sh
 gh api --method PUT 'repos/{owner}/{repo}/private-vulnerability-reporting'

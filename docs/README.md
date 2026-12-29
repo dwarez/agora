@@ -15,7 +15,7 @@ Start with [installation and your first handoff](START.md). For a source build, 
 - [Memory commands](CLI.md#personal-memory): preview an import, find citations, grant access and export your documents.
 - [Budgets](BUDGET.md): see what $0 allows, pause automation and reconcile costs.
 - [Backup, upgrade and recovery](ARCHIVE.md): test a snapshot, upgrade safely, roll back or share a reviewed trace.
-- [Security](../SECURITY.md): understand who can read your data and how to report a problem privately.
+- [Security](../SECURITY.md): check supported versions and report a vulnerability privately.
 
 ## Project
 
