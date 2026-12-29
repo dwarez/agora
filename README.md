@@ -21,6 +21,8 @@ cargo build --locked --bin agora
 
 In another terminal, run `./target/debug/agora open`. This opens the dashboard with a private login link. The service listens on `127.0.0.1:4747` and stores your workspace in `~/.agora`. Stop it with Ctrl+C. To install on your PATH, run `cargo install --locked --path . --bin agora` after building the dashboard.
 
+On macOS, you can [run Agora at login with a menu bar app](docs/START.md#macos-menu-bar) instead of keeping a terminal open.
+
 ## Try it without a model
 
 1. Create a thread. In **Budget > Set budget**, set a $0 limit, one action, one parallel slot and a future expiry. Save the limits.

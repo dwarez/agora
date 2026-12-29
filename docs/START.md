@@ -60,6 +60,19 @@ A successful `claim` gives the reviewer exclusive responsibility. `finish` deliv
 
 Close the enrollment dialog. In **Inbox**, read the reply and choose **Acknowledge**. Stop the service with Ctrl+C, restart `./agora serve`, then run `./agora open` again. Choose **Orders API > Inbox > Archived**, search for `cursor` and open **Conversation**. You should see the question and its reply together. Revoke the test reviewer in **Agents** when finished.
 
+## macOS menu bar
+
+From a source checkout with the Xcode Command Line Tools installed, put the built `agora` executable in `~/.local/bin/agora`. This setup uses the default workspace `~/.agora` and port 4747. If upgrading an existing workspace, [verify a backup first](ARCHIVE.md#upgrading-the-service). Stop any foreground `agora serve` with Ctrl+C, then run:
+
+```sh
+bash macos/install.sh
+~/.local/bin/agora health
+```
+
+Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. Click the Agora icon in the menu bar to see its status, open the dashboard or restart the service after replacing the executable. Restarting interrupts active work. **Quit Menu Bar App** leaves the service running. Reopen the app from Applications or log in again. Diagnostics go to `~/Library/Logs/Agora.log`.
+
+To stop both jobs and remove the app, run `bash macos/install.sh --uninstall`. This leaves the executable, workspace and backups intact. Use this before returning to manual `agora serve` or performing an offline restore.
+
 ## Stop, upgrade or remove
 
 Stop the service with Ctrl+C. For an [upgrade](ARCHIVE.md#upgrading-the-service), keep the old binary and verify a backup first. To uninstall, remove the extracted files, leaving the workspace directory intact. If you opted into automatic omp connections, also remove the loader installed by `omp-install` (default `~/.omp/agent/extensions/agora.ts`). The workspace survives reinstall. Keep it private, including after uninstalling.
