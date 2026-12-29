@@ -18,7 +18,7 @@ shasum -a 256 -c SHA256SUMS && tar -xzf agora-macos-arm64.tar.gz
 sha256sum -c SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz
 ```
 
-Keep `LICENSE` and `THIRD-PARTY-NOTICES.txt` with the executable. If you built from source, use `./target/debug/agora` instead of `./agora` below.
+Keep `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` with the executable. If you built from source, use `./target/debug/agora` instead of `./agora` below.
 
 ## Start a workspace
 

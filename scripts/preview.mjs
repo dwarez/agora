@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,9 @@ function collect(name, dir) {
   for (const file of files.sort()) include(name, file, read(join(dir, file)));
 }
 
+const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { cwd: root, encoding: 'utf8' }).trim();
+const library = read(join(sysroot, 'share/doc/rust/COPYRIGHT-library.html'));
+assert(library.includes('The Rust Standard Library'), 'Review the Rust library notices');
 const version = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' });
 const host = version.match(/^host: (.+)$/m)[1];
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -41,14 +44,18 @@ const modified = git('status', '--porcelain') !== '';
 const buildInfo = [
   `Source: ${revision}${modified ? ' (modified checkout)' : ''}`,
   `Target: ${host}`, version.split('\n')[0], `Node.js ${process.version}`,
+  `npm ${execFileSync('npm', ['--version'], { cwd: root, encoding: 'utf8' }).trim()}`,
 ].join('\n') + '\n';
 const graph = new Set(cargo('tree', '--target', host, '--edges', 'normal,no-proc-macro', '--prefix', 'none')
   .trim().split('\n').slice(1).map(line => line.replace(/ \(\*\)$/, '')));
 const metadata = JSON.parse(cargo('metadata', '--format-version', '1', '--filter-platform', host));
 const crates = graph.size;
-for (const { name, version, manifest_path } of metadata.packages) {
+const inventory = [];
+for (const { name, version, manifest_path, license } of metadata.packages) {
   const key = `${name} v${version}`;
   if (!graph.delete(key)) continue;
+  assert(license, `Review missing license declaration for ${key}`);
+  inventory.push(`${key}: ${license}`);
   const dir = dirname(manifest_path);
   collect(key, dir);
   if (name === 'ring') {
@@ -68,10 +75,20 @@ for (const [path, pkg] of Object.entries(JSON.parse(read(join(web, 'package-lock
   const dir = join(web, path);
   const actual = JSON.parse(read(join(dir, 'package.json')));
   assert.equal(actual.version, pkg.version, `Reinstall locked dashboard packages: ${path}`);
+  assert(pkg.license && actual.license === pkg.license, `Review dashboard license for ${path}`);
+  inventory.push(`${actual.name} ${actual.version}: ${pkg.license}`);
   collect(`${actual.name} ${actual.version}`, dir);
 }
 include('Departure Mono', 'OFL-1.1', read(join(web, 'public/DepartureMono-LICENSE.txt')));
-const text = [...notices].map(([license, sources]) => `${sources.sort().join('\n')}\n\n${license}\n`).sort().join('\n--------\n\n');
+const text = [
+  'Declared licenses of runtime packages and dashboard build helpers',
+  ...inventory.sort(),
+  'Departure Mono: OFL-1.1',
+  'SQLite (bundled by libsqlite3-sys): public domain, https://sqlite.org/copyright.html',
+  'Rust standard library: see COPYRIGHT-library.html',
+  '',
+  ...[...notices].map(([license, sources]) => `${sources.sort().join('\n')}\n\n${license}\n`).sort(),
+].join('\n');
 const paths = new Map([
   [homedir(), '/builder'],
   [process.env.CARGO_HOME || join(homedir(), '.cargo'), '/cargo'],
@@ -83,12 +100,12 @@ const rustflags = process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ??
 for (const [path, replacement] of paths) rustflags.push(`--remap-path-prefix=${path}=${replacement}`);
 execFileSync('npm', ['run', 'build'], { cwd: web, stdio: 'inherit' });
 const build = join(root, 'target/preview');
-execFileSync('cargo', ['build', '--locked', '--release', '--target-dir', build, '--bin', 'agora'], {
+execFileSync('cargo', ['build', '--locked', '--offline', '--release', '--target-dir', build, '--bin', 'agora'], {
   cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join('\x1f') },
 });
 const binary = readFileSync(join(build, 'release/agora'));
 for (const path of paths.keys()) {
-  assert(!binary.includes(`${path}/`) && !text.includes(`${path}/`), 'Local build path in preview');
+  assert(!binary.includes(`${path}/`) && !text.includes(`${path}/`) && !library.includes(`${path}/`), 'Local build path in preview');
 }
 const stage = mkdtempSync(join(tmpdir(), 'agora-preview-'));
 try {
@@ -97,12 +114,14 @@ try {
   function add(name, data, mode = 0o644) {
     const file = join(stage, name);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, data, { mode });
+    writeFileSync(file, data);
+    chmodSync(file, mode);
     utimesSync(file, 0, 0);
     files.push(name);
   }
   add('agora', binary, 0o755);
   add('THIRD-PARTY-NOTICES.txt', text);
+  add('COPYRIGHT-library.html', library);
   add('BUILD.txt', buildInfo);
   for (const name of [
     'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'adapters/omp/README.md',
@@ -114,9 +133,16 @@ try {
   const owner = process.platform === 'darwin'
     ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root']
     : ['--owner=0', '--group=0', '--numeric-owner'];
-  execFileSync(tar, ['-czf', join(output, archive), '--format=ustar', ...owner, '-C', stage, ...files], {
+  const raw = join(stage, 'preview.tar');
+  execFileSync(tar, ['-cf', raw, '--format=ustar', ...owner, '-C', stage, ...files], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
   });
+  const fd = openSync(join(output, archive), 'wx');
+  try {
+    execFileSync('/usr/bin/gzip', ['-nc', raw], { stdio: ['ignore', fd, 'inherit'] });
+  } finally {
+    closeSync(fd);
+  }
   const checksum = createHash('sha256').update(readFileSync(join(output, archive))).digest('hex');
   writeFileSync(join(output, 'SHA256SUMS'), `${checksum}  ${archive}\n`);
   console.log(`${checksum}  ${archive} (${crates} Rust runtime packages)`);

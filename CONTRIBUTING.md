@@ -44,6 +44,26 @@ tar -xzf agora-linux-x86_64.tar.gz
 
 Use `./agora open` in a second terminal. The dashboard and omp adapter are embedded. The external `omp`, `age` and `hf` programs are needed only for their respective integrations.
 
+### Review a candidate
+
+Build from a clean checkout of the exact candidate revision. Use the same host OS, SDK, compiler, Node.js and npm versions for both builds, the checked-in lockfiles and no custom compiler flags. Keep the output directories outside the checkout. Compare `BUILD.txt` with the intended revision and toolchain. A modified checkout is for development only.
+
+```sh
+npm --prefix web ci
+cargo fetch --locked
+first=$(mktemp -d)
+second=$(mktemp -d)
+node scripts/preview.mjs "$first"
+node scripts/preview.mjs "$second"
+cmp "$first/SHA256SUMS" "$second/SHA256SUMS"
+```
+
+This checks repeatability on one toolchain, not identical output across different operating systems or compilers. Test the extracted executable with `tests/standalone.mjs`, `tests/endurance.mjs` and the dashboard checks above. Rehearse a [fresh restore](docs/ARCHIVE.md#local-only) and the [first handoff](docs/START.md) without the source tree. Have an independent tester record the platform, revision, elapsed time, slowest step, corrections and whether they could find the archived reply without help. Do not collect transcripts or credentials.
+
+Review the declarations at the top of `THIRD-PARTY-NOTICES.txt` against the bundled texts. Check both terms for `ring` and `matchit`, the MIT and ISC portions of Lucide, Unicode data, the web PKI root data license and Departure Mono's SIL Open Font License. Retain the Rust library notices, the [SQLite public domain statement](https://sqlite.org/copyright.html) and the project license. The other named fonts are system fallbacks. Model weights and external clients are not distributed. Recheck changed dependencies and assets before redistribution.
+
+Before publishing, scan history, source, extracted files and binary strings for secrets and local paths. Confirm a private disclosure route works, review the candidate independently and obtain explicit approval before tagging or releasing. Rebuild the same revision from the approved tag and compare checksums.
+
 ## Service contract
 
 `GET /health` reports the package version without authentication. All operations use `POST /api/{op}` with `Authorization: Bearer TOKEN`, `Content-Type: application/json` and a JSON object. The CLI's `api` command is a convenient client. Use `snapshot` to find participant and thread IDs. Most commands require `thread`; an enrolled actor cannot switch threads. Failures use HTTP status codes, with an `error` field for command errors. Timestamps are Unix milliseconds. Budget amounts are integer USD microdollars.

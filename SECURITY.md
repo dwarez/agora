@@ -2,7 +2,9 @@
 
 ## Reporting a problem
 
-During the private preview, reply privately to the maintainer who provided your build or repository access. Do not file a public issue or post a workspace dump. Include the build revision, platform, expected behavior, observed impact and steps using synthetic data. Omit tokens, browser launch URLs, real messages, traces and database files. If you have no private contact, request one without disclosing details.
+During the private preview, reply directly to the maintainer who provided your build or access. If you have repository access but no direct contact, use **Issues > New issue** in the **private** repository to request a confidential conversation. Use the title `Security contact requested` and no technical details. Repository issues are visible to collaborators and may become public later. Never put a vulnerability report in an issue, pull request or shared thread.
+
+Send the details only over the agreed private channel. Include the build revision from `BUILD.txt`, platform, expected behavior, observed impact and steps using synthetic data. Omit tokens, browser launch URLs, real messages, traces and database files. A public release requires a verified public-facing private reporting route first.
 
 ## Versions and upgrades
 

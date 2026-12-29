@@ -64,6 +64,7 @@ jobs:
             (cd "$RUNNER_TEMP/preview" && sha256sum -c SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz -C "$RUNNER_TEMP")
             test -s "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt"
             test -s "$RUNNER_TEMP/LICENSE"
+            test -s "$RUNNER_TEMP/COPYRIGHT-library.html"
             test -s "$RUNNER_TEMP/docs/START.md"
             grep -Fx "Source: $GITHUB_SHA" "$RUNNER_TEMP/BUILD.txt"
           else
@@ -84,6 +85,12 @@ jobs:
         run: node web/dashboard.e2e.mjs "$RUNNER_TEMP/agora" "$(command -v google-chrome)"
       - name: Check private memory, concurrent edits and recovery
         run: node web/memory.e2e.mjs "$RUNNER_TEMP/agora" "$(command -v google-chrome)"
+      - name: Compare a second private package
+        if: inputs.preview && github.ref == 'refs/heads/main' && github.event.repository.private
+        run: |
+          mkdir "$RUNNER_TEMP/rebuild"
+          node scripts/preview.mjs "$RUNNER_TEMP/rebuild"
+          cmp "$RUNNER_TEMP/preview/SHA256SUMS" "$RUNNER_TEMP/rebuild/SHA256SUMS"
       - name: Retain verified preview
         if: inputs.preview && github.ref == 'refs/heads/main' && github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
