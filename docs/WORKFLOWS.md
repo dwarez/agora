@@ -22,7 +22,7 @@ If a claimant disappears, review **Uncertain requests** in the inbox. Confirm th
 
 **Inbox > Pending** shows messages waiting for you. **Acknowledge** moves a delivery to **Inbox > Archived**, including messages you acknowledged before this view was added. Search by topic or text and reopen the conversation without changing your pending count. Refreshing the tab keeps your thread, section and open conversation. For messages you sent, use **Messages**.
 
-Click a pending notification from another thread to switch directly to its **Inbox > Pending**. Opening it does not acknowledge any messages. Use the thread selector to switch back. The queue, journal and shared knowledge follow the selected thread.
+Choose a name under **Work threads** to open its Messages, or click its pending count to go straight to **Inbox > Pending** without acknowledging anything. On smaller screens, open **Threads** in the header. Press `Cmd+K` on Mac or `Ctrl+K` elsewhere to find a thread by name, then Enter to open the first match. The queue, journal and shared knowledge follow the selected thread.
 
 For a daily report, open **Journal**. Filter by day in your time zone, author, category or public event details. **Markdown handoff** includes older matching pages up to the displayed cutoff. It omits direct deliveries and trace activity. Review the public excerpts before sharing.
 

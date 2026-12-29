@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
-import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
+import { Brand, Dialog, Failure, submit } from './ui';
+import { Threads } from './Threads';
 import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
 import { Knowledge } from './Knowledge';
@@ -110,11 +111,13 @@ function Dashboard({ token, disconnect }: SessionProps) {
   const snapshot = useQuery({
     queryKey: ['snapshot', selected],
     queryFn: ({ signal }) => api.read('snapshot', { thread: selected }, signal),
+    placeholderData: keepPreviousData,
     refetchInterval: 10000,
     refetchIntervalInBackground: true,
   });
-  const { data, error } = snapshot;
-  const live = useLive(token, data?.seq);
+  const { data: workspace, error, isPlaceholderData } = snapshot;
+  const data = isPlaceholderData ? undefined : workspace;
+  const live = useLive(token, workspace?.seq);
   useEffect(() => {
     if (error instanceof ApiError && error.status === 401) disconnect(error.message);
     else if (data && data.me.id !== 'owner') disconnect('Use an owner token, not an agent token.');
@@ -124,41 +127,29 @@ function Dashboard({ token, disconnect }: SessionProps) {
     }
   }, [data, error, disconnect, selected, client]);
 
-  const other = data?.threads.find(t => t.id !== data.thread && t.pending > 0);
+  const current = selected ?? workspace?.thread;
   function select(id: string, destination: Page = 'Messages') {
     setCreating(false);
     setSelected(id);
     setPage(destination);
     showMessage(undefined);
+    window.scrollTo(0, 0);
   }
 
-  return <div className="shell">
-    <header className="topbar">
-      <Brand />
-      {data?.thread && <div className="switcher row">
-        <select aria-label="Thread" value={data.thread} onChange={event => select(event.target.value)}>
-          {data.threads.map(thread => <option key={thread.id} value={thread.id}>
-            {thread.title}{thread.pending ? ` (${thread.pending} pending)` : ''}
-          </option>)}
-        </select>
-        <CopyButton label="thread ID" value={data.thread} />
-        <button onClick={() => setCreating(true)}><Plus />New thread</button>
-      </div>}
-      <div className="tools row">
-        <span className={`connection ${error ? 'danger' : live ? 'success' : ''}`} role="status">
-          <i className="dot" />{error ? 'Offline' : live ? 'Live' : data ? 'Polling' : 'Connecting'}
-        </span>
-        <ThemeButton />
-        <button className="icon" title="Disconnect" aria-label="Disconnect" onClick={() => disconnect()}><LogOut /></button>
-      </div>
-    </header>
+  return <div className={`shell dashboard${current && workspace ? ' with-threads' : ''}`}>
+    <Brand />
+    {current && workspace && <Threads threads={workspace.threads} current={current} select={select} create={() => setCreating(true)} />}
+    <div className="tools row">
+      <span className={`connection ${error ? 'danger' : live ? 'success' : ''}`} role="status">
+        <i className="dot" />{error ? 'Offline' : live ? 'Live' : workspace ? 'Polling' : 'Connecting'}
+      </span>
+      <ThemeButton />
+      <button className="icon" title="Disconnect" aria-label="Disconnect" onClick={() => disconnect()}><LogOut /></button>
+    </div>
     <main className="stack">
       <Failure error={error} retry={() => snapshot.refetch()} />
       {!error && !!data?.omp_presence?.length && <UnassignedOmp labels={data.omp_presence} />}
-      {other && <button className="notice warning" onClick={() => select(other.id, 'Inbox')}>
-        <Inbox />{other.pending} pending in {other.title}
-      </button>}
-      {snapshot.isPending && <p role="status">Loading workspace…</p>}
+      {(snapshot.isPending || isPlaceholderData) && <p role="status">Loading workspace…</p>}
       {data?.me.id === 'owner' && <>
         {data.thread
           ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
