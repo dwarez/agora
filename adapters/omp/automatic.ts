@@ -5,7 +5,10 @@ import { Agora, installBriefings } from "./client";
 import { Assistance } from "./assist";
 import { configuration, eligible } from "./model";
 
-export type Settings = { binary: string; home: string; url: string; name?: string; topics?: string[]; memory?: string };
+export type Settings = {
+  binary: string; home: string; url: string; name?: string; topics?: string[];
+  memory?: { seq: number; session: string; content: string };
+};
 type Directory = { threads: {id: string; title: string}[]; project: string };
 type State = { name: string; private: true } | { name: string; title: string; thread: string; token: string } | { unchanged: true };
 
@@ -104,7 +107,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
     if (owns(ctx)) ctx.ui.notify(`Agora: ${error instanceof Error ? error.message : "connection failed"}`, "warning");
   }
 
-  installBriefings(pi, () => client, ctx => session && owns(ctx) ? settings.memory : undefined);
+  installBriefings(pi, () => client, ctx => session && owns(ctx) ? settings : undefined);
 
   pi.on("session_start", async (_, ctx) => {
     if (pi.getFlag("no-agora") || session || !owns(ctx)) return;

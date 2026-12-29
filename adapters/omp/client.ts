@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import type { Settings } from "./automatic";
 import type { Assistance } from "./assist";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { briefing, eligible, leaseStatus, notifications, promptContext, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
@@ -50,12 +52,21 @@ class Rejected extends Error {
   }
 }
 
+function currentBrief({ binary, home, memory }: Settings): Promise<boolean> {
+  if (!memory) return Promise.resolve(false);
+  return new Promise(resolve => {
+    execFile(binary, ["--home", home, "memory", "check-brief", String(memory.seq), memory.session],
+      { env: { PATH: "" }, timeout: 5000 }, error => resolve(!error));
+  });
+}
+
 export function installBriefings(pi: ExtensionAPI, connection: () => Agora | undefined,
-                                 personal?: (ctx: ExtensionContext) => string | undefined) {
+                                 personal?: (ctx: ExtensionContext) => Settings | undefined) {
   type Brief = { role: "custom"; customType: string; display: false; attribution: "agent"; content: string; timestamp: number };
   let prepared: Brief[] = [];
   let recorded = false;
   let bound: Agora | undefined;
+  let withdrawn = false;
   const clear = () => { prepared = []; bound = undefined; };
   pi.on("before_agent_start", async (event, ctx) => {
     if (event.reason !== "prompt") return;
@@ -67,8 +78,8 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     const add = (customType: string, content: string) => {
       pending.push({ role: "custom", customType, display: false, attribution: "agent", content, timestamp: Date.now() });
     };
-    const data = personal?.(ctx);
-    if (data) add("agora.personal", data);
+    const data = !withdrawn && personal?.(ctx)?.memory;
+    if (data) add("agora.personal", data.content);
     if (thread) {
       bound = client;
       add(thread.message.customType, thread.message.content);
@@ -76,10 +87,17 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     recorded = false;
   });
   pi.on("context", async (event, ctx) => {
+    const pending = prepared;
     const source = bound;
     const valid = source && source === connection() && (!recorded || await source.canReplay(ctx));
-    const active = prepared.filter(m => m.customType === "agora.personal"
-      ? personal?.(ctx) : valid && source === bound && source === connection() && source.live(ctx));
+    const settings = !withdrawn && pending.some(m => m.customType === "agora.personal") && personal?.(ctx);
+    if (settings && !await currentBrief(settings)) {
+      withdrawn = true;
+      if (personal?.(ctx)) ctx.ui.notify("Agora omitted the private briefing. Review current pins before relaunching.", "warning");
+    }
+    const active = pending === prepared ? pending.filter(m => m.customType === "agora.personal"
+      ? !withdrawn && settings && settings === personal?.(ctx)
+      : valid && source === bound && source === connection() && source.live(ctx)) : [];
     if (active.length && !recorded) {
       for (const { customType, content } of active) {
         let chars = 0;

@@ -31,6 +31,8 @@ pub(super) enum Memory {
     /// Launch an isolated omp profile with explicitly approved, revision-pinned rules
     Run(profile::Run),
     #[command(hide = true)]
+    CheckBrief { seq: i64, session: String },
+    #[command(hide = true)]
     Resolve,
     #[command(hide = true)]
     Record,
@@ -314,6 +316,11 @@ impl Memory {
             Self::Portable(cmd) => {
                 cmd.run(Some(&local(home, thread.as_deref(), false).await?))
                     .await?
+            }
+            Self::CheckBrief { seq, session } => {
+                let pool = local(home, thread.as_deref(), false).await?;
+                let mut db = pool.acquire().await?;
+                return profile::check_brief(&mut db, seq, &session).await;
             }
             Self::Route(cmd) => {
                 cmd.run(&local(home, thread.as_deref(), false).await?)

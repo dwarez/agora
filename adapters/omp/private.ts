@@ -9,7 +9,7 @@ export function installPrivate(pi: ExtensionAPI, settings: Settings, grant: { po
   const lifetime = new AbortController();
   const owns = (ctx: ExtensionContext) => !lifetime.signal.aborted && ctx.hasUI &&
     eligible(ctx.mode, ctx.agent.kind, ctx.sessionManager.getHeader()?.parentSession, ctx.sessionManager.getSessionId(), session);
-  installBriefings(pi, () => undefined, ctx => session && owns(ctx) ? settings.memory : undefined);
+  installBriefings(pi, () => undefined, ctx => session && owns(ctx) ? settings : undefined);
 
   async function lookup(ctx: ExtensionContext, signal: AbortSignal, request: object, command = "resolve") {
     if (!session || !owns(ctx)) throw new Error("Private memory is not available in this session");
