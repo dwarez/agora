@@ -136,11 +136,6 @@ nav button[aria-current] svg { color: var(--green); }
   .queue-item { grid-template-columns: 1fr; gap: 10px; }
   .queue-item .row { flex-wrap: wrap; }
 }
-.review-line { display: grid; grid-template-columns: 134px minmax(0, 1fr); align-items: start; gap: 14px; padding: 9px 0; }
-.review-line .prose { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-@media (max-width: 600px) {
-  .review-line { grid-template-columns: 1fr; gap: 7px; justify-items: start; }
-}
 .fields, .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
 .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 335px), 1fr)); gap: var(--gap); }
 .panel, .empty, dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }

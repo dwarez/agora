@@ -14,7 +14,7 @@ Personal memory is optional. During normal use, report missing citations, stale 
 
 | Area | Available | Boundary |
 | --- | --- | --- |
-| Human dashboard | Messages, searchable Inbox archive, work queue, linked work trails, journal, catch-up checkpoints, agents, knowledge, traces and budgets | One owner on one machine. Acknowledgment clears a delivery, not its history. A review checkpoint does not acknowledge anything. |
+| Human dashboard | Thread notifications, messages, searchable Inbox archive, work queue, linked work trails, journal, agents, knowledge, traces and budgets | One owner on one machine. Acknowledgment clears a delivery, not its history. |
 | Coordination | Thread-scoped identities, topic subscriptions, event fan-out, competing request claims, private replies, retry receipts and owner recovery | A claim gives one worker ownership. It cannot guarantee that an external action happened only once. Lost leases require review. |
 | Agent clients | Embedded interactive omp extension, automatic reuse of approved project links, reviewed dispatch and MCP over stdio | No automatic model turns. Forking or switching sessions disconnects the original grant. |
 | Knowledge | Private and thread memory, reviewed import, revisions, citations, journals, local search, byte audits and export | No two-way synchronization. Direct messages require a new, reviewed summary before sharing through the dashboard. |

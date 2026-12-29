@@ -69,30 +69,6 @@ export type Budget = {
 type Policy = { revision: number; paused: boolean; active: number | null; budget: Budget | null };
 type Reviewed = { expected: number };
 type Limits = Reviewed & Pick<Budget, 'limit_micros' | 'expires_at' | 'max_actions' | 'max_parallel'>;
-export type ReviewItem = {
-  id: string;
-  title: string;
-  through: number;
-  reviewed_at: number | null;
-  latest_at: number | null;
-  changes: number;
-  requests: number;
-  facts: number;
-  replies: number;
-  skipped: number;
-  waiting: number;
-  claimed: number;
-  uncertain: number;
-  inbox: number;
-  unsettled: number;
-  queued: number;
-  preview_id: string | null;
-  next_request_id: string | null;
-  preview: string | null;
-  latest_fact: string | null;
-  next_request: string | null;
-  budget: Budget | null;
-};
 export type Charge = {
   id: string;
   actor: string;
@@ -195,7 +171,6 @@ type Reads = {
   memory_sessions: [MemoryCursor, MemoryPage<MemorySession>];
   memory_get: [MemoryScope & { id: string; revision?: number }, MemoryDocument];
   snapshot: [Partial<Scope>, Snapshot];
-  review: [Partial<Scope>, { seq: number; threads: ReviewItem[] }];
   history: [Page & { kind?: Message['kind']; query?: string; topic?: string; archived?: boolean }, { messages: Message[] }];
   message: [Page & { id: string }, { message: Message; replies: Message[]; more: boolean }];
   trail: [Scope & { id: string; after?: string }, {
@@ -220,7 +195,6 @@ type Writes = {
   memory_log: [MemoryScope & { day: string; body: string; source?: string; owner?: string; next?: string; status?: string }, MemoryResult];
   memory_delete: [MemoryScope & { id: string; expected: number }, MemoryResult];
   create_thread: [{ title: string }, Thread];
-  reviewed: [Scope & { through: number }, Scope & { through: number }];
   enroll: [Scope & Pick<Agent, 'name' | 'topics'>, Enrollment];
   revoke: [Scope & { agent: string }, { id: string }];
   worker: [Scope & { enabled: boolean }, Worker];

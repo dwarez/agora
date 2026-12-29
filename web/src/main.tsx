@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, CheckCheck, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
+import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, CopyButton, Dialog, Failure, submit } from './ui';
@@ -12,7 +12,6 @@ import { Memory } from './Memory';
 import { clearMemoryDrafts } from './MemoryEditor';
 import { Journal, Traces } from './Records';
 import { Spending, WorkspaceGuard } from './Spending';
-import { Review } from './Review';
 import { Queue } from './Queue';
 import './styles.css';
 
@@ -97,7 +96,10 @@ function Dashboard({ token, disconnect }: SessionProps) {
   const api = useMemo(() => new Client(token), [token]);
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | undefined>(() => history.state?.thread);
-  const [page, setPage] = useState<Page>(() => history.state?.page ?? 'Messages');
+  const [page, setPage] = useState<Page>(() => {
+    const saved = history.state?.page;
+    return saved === 'Archived' || tabs.some(([label]) => label === saved) ? saved : 'Messages';
+  });
   const [message, showMessage] = useState<string | undefined>(() => history.state?.message);
   useEffect(() => {
     const memory = page === 'Memory' ? history.state?.memory : undefined;
@@ -122,11 +124,11 @@ function Dashboard({ token, disconnect }: SessionProps) {
   }, [data, error, disconnect, selected, client]);
 
   const other = data?.threads.find(t => t.id !== data.thread && t.pending > 0);
-  function select(id: string, destination: Page = 'Messages', target?: string) {
+  function select(id: string, destination: Page = 'Messages') {
     setCreating(false);
     setSelected(id);
     setPage(destination);
-    showMessage(target);
+    showMessage(undefined);
   }
 
   return <div className="shell">
@@ -152,14 +154,14 @@ function Dashboard({ token, disconnect }: SessionProps) {
     <main className="stack">
       <Failure error={error} retry={() => snapshot.refetch()} />
       {!error && !!data?.omp_presence?.length && <UnassignedOmp labels={data.omp_presence} />}
-      {other && page !== 'Catch up' && <button className="notice warning" onClick={() => setPage('Catch up')}>
+      {other && <button className="notice warning" onClick={() => select(other.id, 'Inbox')}>
         <Inbox />{other.pending} pending in {other.title}
       </button>}
       {snapshot.isPending && <p role="status">Loading workspace…</p>}
       {data?.me.id === 'owner' && <>
         {data.thread
           ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
-              select={select} message={message} showMessage={showMessage} />
+              message={message} showMessage={showMessage} />
           : <nav aria-label="Workspace sections">
             <button aria-current={page !== 'Memory' ? 'page' : undefined} onClick={() => setPage('Messages')}><Plus />First thread</button>
             <button aria-current={page === 'Memory' ? 'page' : undefined} onClick={() => setPage('Memory')}><Notebook />Memory</button>
@@ -182,13 +184,13 @@ function Dashboard({ token, disconnect }: SessionProps) {
 
 const tabs = [
   ['Messages', MessagesSquare], ['Inbox', Inbox], ['Queue', ListChecks], ['Agents', Users], ['Knowledge', BookOpen],
-  ['Memory', Notebook], ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet], ['Catch up', CheckCheck],
+  ['Memory', Notebook], ['Journal', ClipboardList], ['Traces', ScrollText], ['Budget', Wallet],
 ] as const;
 type Page = (typeof tabs)[number][0] | 'Archived';
 
-function ThreadView({ api, data, thread, page, setPage, select, message, showMessage }: {
+function ThreadView({ api, data, thread, page, setPage, message, showMessage }: {
   api: Client; data: Snapshot; thread: string; page: Page;
-  setPage: (page: Page) => void; select: (id: string, page: Page, target?: string) => void;
+  setPage: (page: Page) => void;
   message?: string; showMessage: (id?: string) => void;
 }) {
   const client = useQueryClient();
@@ -225,7 +227,6 @@ function ThreadView({ api, data, thread, page, setPage, select, message, showMes
     {page === 'Journal' && <Journal />}
     {page === 'Traces' && <Traces />}
     {page === 'Budget' && <Spending />}
-    {page === 'Catch up' && <Review jump={select} />}
     {message && <MessageDialog key={message} id={message} close={() => showMessage(undefined)} />}
   </Workspace.Provider>;
 }

@@ -5,7 +5,7 @@ import type { Budget, Charge, Rule } from './api';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, submit, Time } from './ui';
 import { useCommand, useSpace } from './workspace';
 
-export function dollars(micros: number) {
+function dollars(micros: number) {
   const whole = Math.floor(micros / 1_000_000);
   const fraction = String(micros % 1_000_000).padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
   return `${whole}.${fraction}`;

@@ -167,6 +167,19 @@ try {
     await button(pause).waitFor();
     assert.equal((await read()).paused, false);
   }
+  const { id: other } = await call(owner, 'create_thread', { title: 'Client' });
+  const sender = await call(owner, 'enroll', { thread: other, name: 'SDK', topics: [] });
+  const incoming = await call(sender, 'send', { kind: 'direct', topic: 'client.ready', to: 'owner', body: 'Client is ready' });
+  await button('1 pending in Client').click();
+  await page.getByText(incoming.body, { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Thread', { exact: true }).inputValue(), other);
+  assert.equal(await button('Pending').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Catch up').count(), 0);
+  assert.equal(await page.getByText(dm.body, { exact: true }).count(), 0);
+  await page.reload();
+  await page.getByText(incoming.body, { exact: true }).waitFor();
+  assert.equal(await button('Pending').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual((await call(owner, 'inbox', { thread: other })).messages.map(m => m.id), [incoming.id]);
   await button('Disconnect').click();
   await page.getByLabel('Owner token').waitFor();
   assert.equal(await page.evaluate(() => history.state), null);
