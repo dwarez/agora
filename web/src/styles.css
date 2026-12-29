@@ -116,6 +116,7 @@ button.more { align-self: center; }
 .thread-search { position: relative; }
 .thread-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .thread-search input { padding-left: 32px; }
+.thread-search kbd { display: none; }
 .thread-order { display: flex; align-items: center; gap: 7px; color: var(--muted); padding-left: 9px; }
 .thread-order select { font-size: 13px; padding: 4px; min-height: 31px; border-color: transparent; background: transparent; color: var(--body); }
 .thread-order select:hover { border-color: var(--line); }
@@ -141,10 +142,14 @@ dialog .thread-list { max-height: calc(100dvh - 170px); }
   .dashboard.with-threads { width: min(1392px, calc(100% - 48px)); column-gap: 24px; }
   .dashboard:has(.thread-sidebar:not([hidden])) { grid-template-columns: 248px minmax(0, 1fr) auto; }
   .thread-sidebar:not([hidden]) ~ main { grid-column: 2 / -1; }
-  .thread-sidebar:not([hidden]) { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-self: start; gap: 15px; padding: 10px 18px 0 0; border-right: 1px solid var(--line); position: sticky; top: 20px; height: calc(100dvh - 108px); }
-  .thread-sidebar kbd { font: inherit; font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
+  .thread-sidebar:not([hidden]) { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-self: start; gap: 12px; padding: 6px 18px 0 0; border-right: 1px solid var(--line); position: sticky; top: 20px; height: calc(100dvh - 108px); }
+  .thread-sidebar kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; font: inherit; font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
+  .thread-sidebar .thread-search:not(:focus-within) kbd { display: block; }
   .thread-sidebar .thread-search { flex: none; }
   .thread-toggle { display: inline-flex; }
+  .dashboard:has(> .thread-toggle) { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .dashboard > .thread-toggle { grid-area: 1 / 1; }
+  .dashboard:has(> .thread-toggle) .tools { grid-column: 4; }
   .thread-sidebar:not([hidden]) ~ .thread-alert, .thread-picker { display: none; }
 }
 .tools { margin-left: auto; flex: none; }

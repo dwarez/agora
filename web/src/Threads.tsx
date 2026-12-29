@@ -26,6 +26,7 @@ function ThreadList({ threads, current, select, create, order, sort }: ListProps
   return <div className="thread-list">
     <div className="thread-search">
       <Search />
+      {!query && <kbd aria-hidden="true">{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>}
       <input data-focus type="search" aria-label="Find a thread" placeholder="Find a thread" value={query}
         onChange={event => setQuery(event.target.value)} onKeyDown={event => {
           if (event.key === 'Enter' && matches.length && !event.nativeEvent.isComposing) choose(matches[0].id);
@@ -77,7 +78,20 @@ export function Threads(props: Navigation) {
       return b.activity_seq - a.activity_seq;
     });
   }, [threads, order]);
-  const toggleLabel = hidden ? 'Show thread sidebar' : 'Hide thread sidebar';
+  const toggleButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (restoreFocus.current) toggleButton.current?.focus({ preventScroll: true });
+    restoreFocus.current = false;
+  }, [hidden]);
+  const toggle = <button ref={toggleButton} className="small thread-toggle"
+    aria-expanded={!hidden} aria-controls="thread-sidebar" onClick={() => {
+      localStorage.setItem('agora.threads.hidden', String(!hidden));
+      restoreFocus.current = true;
+      setHidden(!hidden);
+    }}>
+    {hidden ? <><PanelLeftOpen />Show threads</> : <><PanelLeftClose />Hide</>}
+  </button>;
   const active = threads.find(thread => thread.id === current);
   const other = threads.find(thread => thread.id !== current && thread.pending > 0);
   useEffect(() => {
@@ -91,14 +105,8 @@ export function Threads(props: Navigation) {
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   return <>
+    {hidden && toggle}
     <div className="thread-heading">
-      <button className="icon thread-toggle" aria-label={toggleLabel} title={toggleLabel}
-        aria-expanded={!hidden} aria-controls="thread-sidebar" onClick={() => {
-          localStorage.setItem('agora.threads.hidden', String(!hidden));
-          setHidden(!hidden);
-        }}>
-        {hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
-      </button>
       <button className="thread-picker" aria-label="Switch thread" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <PanelLeft />Threads
       </button>
@@ -106,7 +114,7 @@ export function Threads(props: Navigation) {
       <CopyButton key={current} label="thread ID" value={current} />
     </div>
     <aside id="thread-sidebar" className="thread-sidebar" aria-label="Work threads" hidden={hidden} ref={sidebar}>
-      <div className="row between"><h2>Work threads</h2><kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd></div>
+      <div className="row between"><h2>Work threads</h2>{!hidden && toggle}</div>
       <ThreadList {...props} threads={sorted} order={order} sort={sort} />
     </aside>
     {other && <button className="thread-alert notice warning" onClick={() => select(other.id, 'Inbox')}>

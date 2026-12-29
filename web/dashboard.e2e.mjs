@@ -202,10 +202,10 @@ try {
   assert.deepEqual(await threadNames(sidebar), ['Client', 'Zulu thread', 'Release']);
   await sort.selectOption({ label: 'Last activity' });
   const before = await page.getByRole('main').evaluate(el => el.clientWidth);
-  await button('Hide thread sidebar').click();
+  await button('Hide', sidebar).click();
   assert(await page.getByRole('main').evaluate(el => el.clientWidth) > before);
   await page.reload();
-  await button('Show thread sidebar').waitFor();
+  await button('Show threads').waitFor();
   assert(await sidebar.isHidden());
   await page.keyboard.press('Meta+k');
   assert.equal(await dialog.getByLabel('Sort threads').inputValue(), 'Last activity');
@@ -213,7 +213,7 @@ try {
   await page.getByText('Ready to deploy', { exact: true }).waitFor();
   await button('1 pending in Client').click();
   await page.getByText(incoming.body, { exact: true }).waitFor();
-  await button('Show thread sidebar').click();
+  await button('Show threads').click();
   assert.equal(await sort.inputValue(), 'Last activity');
   await page.keyboard.press('Control+k');
   const findThread = page.getByRole('searchbox', { name: 'Find a thread' });
