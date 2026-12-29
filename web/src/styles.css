@@ -147,9 +147,10 @@ dialog .thread-list { max-height: calc(100dvh - 170px); }
   .thread-sidebar .thread-search:not(:focus-within) kbd { display: block; }
   .thread-sidebar .thread-search { flex: none; }
   .thread-toggle { display: inline-flex; }
-  .dashboard:has(> .thread-toggle) { grid-template-columns: auto auto minmax(0, 1fr) auto; }
-  .dashboard > .thread-toggle { grid-area: 1 / 1; }
-  .dashboard:has(> .thread-toggle) .tools { grid-column: 4; }
+  nav .thread-toggle { align-self: center; margin-right: 8px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--body); }
+  @container (max-width: 1160px) {
+    nav:has(.thread-toggle) button { padding-inline: 7px; }
+  }
   .thread-sidebar:not([hidden]) ~ .thread-alert, .thread-picker { display: none; }
 }
 .tools { margin-left: auto; flex: none; }

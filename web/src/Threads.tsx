@@ -57,9 +57,27 @@ function ThreadList({ threads, current, select, create, order, sort }: ListProps
   </div>;
 }
 
-export function Threads(props: Navigation) {
-  const [open, setOpen] = useState(false);
+export function useThreadSidebar() {
   const [hidden, setHidden] = useState(() => localStorage.getItem('agora.threads.hidden') === 'true');
+  const toggleButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (restoreFocus.current) toggleButton.current?.focus({ preventScroll: true });
+    restoreFocus.current = false;
+  }, [hidden]);
+  const toggle = <button ref={toggleButton} className="small thread-toggle"
+    aria-expanded={!hidden} aria-controls="thread-sidebar" onClick={() => {
+      localStorage.setItem('agora.threads.hidden', String(!hidden));
+      restoreFocus.current = true;
+      setHidden(!hidden);
+    }}>
+    {hidden ? <><PanelLeftOpen />Show threads</> : <><PanelLeftClose />Hide</>}
+  </button>;
+  return { hide: hidden ? null : toggle, show: hidden ? toggle : null };
+}
+
+export function Threads({ hide, ...props }: Navigation & { hide: React.ReactElement | null }) {
+  const [open, setOpen] = useState(false);
   const [order, setOrder] = useState<Order>(() => {
     const saved = localStorage.getItem('agora.threads.order');
     return orders.find(label => label === saved) ?? 'Newest';
@@ -78,20 +96,6 @@ export function Threads(props: Navigation) {
       return b.activity_seq - a.activity_seq;
     });
   }, [threads, order]);
-  const toggleButton = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(() => {
-    if (restoreFocus.current) toggleButton.current?.focus({ preventScroll: true });
-    restoreFocus.current = false;
-  }, [hidden]);
-  const toggle = <button ref={toggleButton} className="small thread-toggle"
-    aria-expanded={!hidden} aria-controls="thread-sidebar" onClick={() => {
-      localStorage.setItem('agora.threads.hidden', String(!hidden));
-      restoreFocus.current = true;
-      setHidden(!hidden);
-    }}>
-    {hidden ? <><PanelLeftOpen />Show threads</> : <><PanelLeftClose />Hide</>}
-  </button>;
   const active = threads.find(thread => thread.id === current);
   const other = threads.find(thread => thread.id !== current && thread.pending > 0);
   useEffect(() => {
@@ -105,7 +109,6 @@ export function Threads(props: Navigation) {
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   return <>
-    {hidden && toggle}
     <div className="thread-heading">
       <button className="thread-picker" aria-label="Switch thread" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <PanelLeft />Threads
@@ -113,8 +116,8 @@ export function Threads(props: Navigation) {
       <strong title={active?.title}>{active?.title}</strong>
       <CopyButton key={current} label="thread ID" value={current} />
     </div>
-    <aside id="thread-sidebar" className="thread-sidebar" aria-label="Work threads" hidden={hidden} ref={sidebar}>
-      <div className="row between"><h2>Work threads</h2>{!hidden && toggle}</div>
+    <aside id="thread-sidebar" className="thread-sidebar" aria-label="Work threads" hidden={!hide} ref={sidebar}>
+      <div className="row between"><h2>Work threads</h2>{hide}</div>
       <ThreadList {...props} threads={sorted} order={order} sort={sort} />
     </aside>
     {other && <button className="thread-alert notice warning" onClick={() => select(other.id, 'Inbox')}>

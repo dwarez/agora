@@ -5,7 +5,7 @@ import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesS
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, Dialog, Failure, submit } from './ui';
-import { Threads } from './Threads';
+import { Threads, useThreadSidebar } from './Threads';
 import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
 import { Knowledge } from './Knowledge';
@@ -128,6 +128,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
   }, [data, error, disconnect, selected, client]);
 
   const current = selected ?? workspace?.thread;
+  const sidebar = useThreadSidebar();
   function select(id: string, destination: Page = 'Messages') {
     setCreating(false);
     setSelected(id);
@@ -138,7 +139,8 @@ function Dashboard({ token, disconnect }: SessionProps) {
 
   return <div className={`shell dashboard${current && workspace ? ' with-threads' : ''}`}>
     <Brand />
-    {current && workspace && <Threads threads={workspace.threads} current={current} select={select} create={() => setCreating(true)} />}
+    {current && workspace && <Threads threads={workspace.threads} current={current} hide={sidebar.hide}
+      select={select} create={() => setCreating(true)} />}
     <div className="tools row">
       <span className={`connection ${error ? 'danger' : live ? 'success' : ''}`} role="status">
         <i className="dot" />{error ? 'Offline' : live ? 'Live' : workspace ? 'Polling' : 'Connecting'}
@@ -153,7 +155,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
       {data?.me.id === 'owner' && <>
         {data.thread
           ? <ThreadView api={api} data={data} thread={data.thread} key={data.thread} page={page} setPage={setPage}
-              message={message} showMessage={showMessage} />
+              showThreads={sidebar.show} message={message} showMessage={showMessage} />
           : <nav aria-label="Workspace sections">
             <button aria-current={page !== 'Memory' ? 'page' : undefined} onClick={() => setPage('Messages')}><Plus />First thread</button>
             <button aria-current={page === 'Memory' ? 'page' : undefined} onClick={() => setPage('Memory')}><Notebook />Memory</button>
@@ -180,8 +182,9 @@ const tabs = [
 ] as const;
 type Page = (typeof tabs)[number][0] | 'Archived';
 
-function ThreadView({ api, data, thread, page, setPage, message, showMessage }: {
+function ThreadView({ api, data, thread, page, setPage, showThreads, message, showMessage }: {
   api: Client; data: Snapshot; thread: string; page: Page;
+  showThreads: React.ReactElement | null;
   setPage: (page: Page) => void;
   message?: string; showMessage: (id?: string) => void;
 }) {
@@ -204,6 +207,7 @@ function ThreadView({ api, data, thread, page, setPage, message, showMessage }: 
   };
   return <Workspace.Provider value={{ ...data, api, thread, inbox: messages, showMessage, name: id => names.get(id) ?? id }}>
     <nav aria-label="Thread sections">
+      {showThreads}
       {tabs.map(([label, Icon]) => <button key={label} aria-current={activeTab === label ? 'page' : undefined}
         onClick={() => setPage(label)}>
         <Icon />{label}{!!badges[label] && <span className="badge">{badges[label]}</span>}
