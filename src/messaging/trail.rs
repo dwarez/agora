@@ -104,8 +104,13 @@ pub(super) async fn page(db: &mut Db, actor: &Actor, thread: &str, body: &Value)
     query.push_str(
         ", page AS (
             SELECT seq,depth FROM trail WHERE seq>? ORDER BY seq LIMIT 41
-         ) SELECT m.id,m.reply_to,p.depth,m.actor,m.kind,m.topic,m.claimed_by,m.attempt,m.created_at,
-                  CASE WHEN m.withdrawal IS NOT NULL THEN 'withdrawn' ELSE m.status END AS status,
+         ) SELECT m.id,m.reply_to,p.depth,m.actor,
+                  CASE WHEN m.kind='direct' AND m.connection IS NOT NULL THEN 'steer' ELSE m.kind END AS kind,
+                  m.topic,m.claimed_by,m.attempt,m.created_at,
+                  CASE WHEN m.withdrawal IS NOT NULL THEN 'withdrawn'
+                       WHEN m.kind='direct' AND m.connection IS NOT NULL AND m.status='open'
+                            AND NOT EXISTS(SELECT 1 FROM connections WHERE id=m.connection) THEN 'expired'
+                       ELSE m.status END AS status,
                   substr(m.body,1,160) AS preview
              FROM page p JOIN messages m ON m.seq=p.seq ORDER BY p.seq"
     );

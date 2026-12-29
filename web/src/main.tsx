@@ -165,7 +165,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
           : !data.thread && <section className="welcome panel stack">
             <div className="motif" aria-hidden="true"><img src="/agora.svg" alt="" width="64" height="64" /></div>
             <h1>Create your first thread</h1>
-            <p>Give a project its own messages, shared knowledge and agent roster. Agora never starts a model run automatically. Its budget does not cap external sessions.</p>
+            <p>Give a project its own messages, shared knowledge and agent roster. Steer can start an omp turn. Agora’s budget does not cap external sessions.</p>
             <NewThread api={api} select={select} />
           </section>}
       </>}

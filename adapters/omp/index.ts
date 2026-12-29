@@ -57,7 +57,7 @@ function registerTools(pi: ExtensionAPI, client: Pick<Agora, "tool" | "assist">)
     parameters: z.object({
       archived: z.boolean().optional(),
       query: z.string().min(1).max(200).optional(), topic: id.max(128).optional(),
-      kind: z.enum(["event", "direct", "request"]).optional(), before: id.optional(),
+      kind: z.enum(["event", "direct", "request", "steer"]).optional(), before: id.optional(),
     }),
     async execute(call, args, signal, _update, ctx) {
       const { messages } = await client.tool(ctx, call, signal).read("history", args);
@@ -267,7 +267,7 @@ function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
     try {
       const config = configuration(env);
       if (!config) return;
-      client = new Agora(config, ctx, session, pi.zod, assist, async () => {
+      client = new Agora(config, ctx, session, pi, assist, async () => {
         await pi.setActiveTools(pi.getActiveTools().filter(name => !name.startsWith("agora_")));
       });
     } catch (error) {

@@ -43,7 +43,7 @@ function ConnectOmp({ close }: { close: () => void }) {
     </div>
     <label className="choice">
       <input type="checkbox" checked={assist} onChange={event => setAssist(event.target.checked)} />
-      <span>Assist with requests<br /><span className="hint">Use /agora to accept work and review replies. Arrival alone never starts a model.</span></span>
+      <span>Assist with requests<br /><span className="hint">Use /agora to accept work and review replies. Requests alone never start a model.</span></span>
     </label>
     {error ? <p className="warning" role="alert">{error}</p> : <>
       <pre>{command}</pre>
@@ -157,7 +157,8 @@ export function Agents({ openBudget }: { openBudget: () => void }) {
       {external.map(agent => <section key={agent.id} className="panel pad stack">
         <Identity agent={agent} />
         <div className="row meta">
-          {agent.harness && <span>{agent.harness}</span>}
+          {agent.harness && <span>{agent.harness === 'omp+steer' ? 'omp' : agent.harness}</span>}
+          {agent.steering && <span>Steer available</span>}
           {agent.last_seen ? <span>Last seen <Time at={agent.last_seen} /></span> : 'Never connected'}
           <CopyButton label="agent ID" value={agent.id} />
         </div>

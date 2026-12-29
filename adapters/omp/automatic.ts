@@ -81,7 +81,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
     if (!config || !session) throw new Error("Invalid project enrollment");
     const assist = new Assistance();
     assist.focused = focused;
-    client = new Agora({ ...config, label: `${label(state.title)} / ${label(state.name)}` }, ctx, session, pi.zod, assist, async disabled => {
+    client = new Agora({ ...config, label: `${label(state.title)} / ${label(state.name)}` }, ctx, session, pi, assist, async disabled => {
       if (client !== disabled) return;
       client = undefined;
       bridge?.close();

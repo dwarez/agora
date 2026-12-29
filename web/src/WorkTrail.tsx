@@ -26,7 +26,7 @@ export function WorkTrail({ id, back }: { id: string; back: () => void }) {
         return <article className="pad stack" key={item.id}>
           <div className="row">
             <span className={`tag ${item.kind}`}>{item.kind}</span>
-            <strong className="grow">{item.topic}</strong>
+            <strong className="grow">{item.kind === 'steer' ? 'Private instruction' : item.topic}</strong>
             <Time at={item.created_at} />
           </div>
           <div className="row meta">
@@ -38,7 +38,9 @@ export function WorkTrail({ id, back }: { id: string; back: () => void }) {
           </div>
           <div className="prose">{item.preview}</div>
           <div className="row meta">
-            <span className={item.status === 'uncertain' ? 'warning' : ''}>{item.status === 'acked' ? 'Closed' : item.status}</span>
+            <span className={item.status === 'uncertain' ? 'warning' : ''}>
+              {item.status !== 'acked' ? item.status : item.kind === 'steer' ? 'Picked up by omp' : 'Closed'}
+            </span>
             {item.claimed_by && <span>{name(item.claimed_by)}, attempt {item.attempt}</span>}
             <span className="grow" />
             <button className="small" onClick={() => open(item.id)}>Open message</button>

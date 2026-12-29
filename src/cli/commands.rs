@@ -205,7 +205,7 @@ pub(super) enum Operation {
         /// Exact topic
         #[arg(long)]
         topic: Option<String>,
-        #[arg(long, value_parser = ["event","request","direct"])]
+        #[arg(long, value_parser = ["event","request","direct","steer"])]
         kind: Option<String>,
     },
     /// Route matching events into requests, or disable the rule (owner)

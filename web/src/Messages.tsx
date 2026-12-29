@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BookOpen, CheckCheck, Inbox, Mail, MessageSquare, Radio, Reply, ShieldAlert, Workflow } from 'lucide-react';
+import { ArrowRight, BookOpen, CheckCheck, Inbox, Mail, MessageSquare, Navigation, Radio, Reply, ShieldAlert, Workflow } from 'lucide-react';
 import type { Message } from './api';
 import { Roster } from './Agents';
 import { Composer } from './Composer';
@@ -10,8 +10,8 @@ import { BudgetCard } from './Spending';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, More, submit, Time } from './ui';
 import { useCommand, usePages, useSpace } from './workspace';
 
-const icons = { event: Radio, request: Workflow, direct: Mail };
-const status = { published: 'Published', acked: 'Acknowledged', uncertain: 'Uncertain', open: 'Open', claimed: 'Claimed', withdrawn: 'Withdrawn' };
+const icons = { event: Radio, request: Workflow, direct: Mail, steer: Navigation };
+const status = { published: 'Published', acked: 'Acknowledged', uncertain: 'Uncertain', open: 'Open', claimed: 'Claimed', withdrawn: 'Withdrawn', expired: 'Session ended before pickup' };
 
 function Withdraw({ message, close }: { message: Message; close: () => void }) {
   const { thread, api } = useSpace();
@@ -74,11 +74,13 @@ function Feed({ items, empty, focused, review }: {
       const canReply = available.has(item.actor) && (!item.to || item.to === me.id);
       const canAck = item.to === me.id && item.status !== 'acked';
       const pending = item.kind === 'event' ? item.recipients.filter(id => !item.acks.includes(id)) : [];
-      const state = item.status === 'acked' && !item.acks.length ? 'Completed' : status[item.status];
+      const state = item.kind === 'steer'
+        ? item.status === 'acked' ? 'Picked up by omp' : item.status === 'open' ? 'Waiting for omp' : status[item.status]
+        : item.status === 'acked' && !item.acks.length ? 'Completed' : status[item.status];
       return <article className="message pad stack" key={item.id}>
         <div className="row">
           <span className={`tag ${item.kind}`}><Icon />{item.kind}</span>
-          <strong>{item.topic}</strong>
+          <strong>{item.kind === 'steer' ? 'Private instruction' : item.topic}</strong>
           <span className="grow" />
           <Time at={item.created_at} />
         </div>
@@ -187,6 +189,7 @@ function History({ archived = false }: { archived?: boolean }) {
         <option value="event">Events</option>
         <option value="request">Requests</option>
         <option value="direct">Directs</option>
+        <option value="steer">Steering</option>
       </select>}
     </div>
     <form className="row" onSubmit={submit(() => setQuery(input.trim()))}>

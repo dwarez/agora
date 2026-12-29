@@ -9,19 +9,20 @@ export type Agent = Actor & {
   last_seen: number | null;
   topics: string[];
   harness: string | null;
+  steering?: string;
 };
 export type Enrollment = Actor & { token: string; thread: string };
 export type Message = {
   id: string;
   thread: string;
   actor: string;
-  kind: 'event' | 'request' | 'direct';
+  kind: 'event' | 'request' | 'direct' | 'steer';
   topic: string;
   body: string;
   to: string | null;
   reply_to: string | null;
   created_at: number;
-  status: 'open' | 'claimed' | 'acked' | 'uncertain' | 'published' | 'withdrawn';
+  status: 'open' | 'claimed' | 'acked' | 'uncertain' | 'published' | 'withdrawn' | 'expired';
   withdrawal: string | null;
   attempt: number;
   claimed_by: string | null;
@@ -198,7 +199,10 @@ type Writes = {
   enroll: [Scope & Pick<Agent, 'name' | 'topics'>, Enrollment];
   revoke: [Scope & { agent: string }, { id: string }];
   worker: [Scope & { enabled: boolean }, Worker];
-  send: [Scope & Pick<Message, 'kind' | 'topic' | 'body'> & { to?: string; reply_to?: string }, Message];
+  send: [Scope & { body: string } & (
+    { kind: 'steer'; to: string; session: string } |
+    { kind: Exclude<Message['kind'], 'steer'>; topic: string; to?: string; reply_to?: string }
+  ), Message];
   resolve: [Scope & { id: string; action: 'requeue' | 'complete'; attempt: number }, Message];
   withdraw: [Scope & { id: string; reason: string; attempt: number }, Message];
   ack: [Scope & { id: string }, Message];

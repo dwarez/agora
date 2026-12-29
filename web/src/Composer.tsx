@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Mail, Radio, Send, Workflow } from 'lucide-react';
+import { Mail, Navigation, Radio, Send, Workflow } from 'lucide-react';
 import { lookupError, type Message } from './api';
 import { Failure, submit } from './ui';
 import { useCommand, useSpace } from './workspace';
@@ -8,11 +8,13 @@ const kinds = [
   ['event', 'Event', Radio],
   ['request', 'Request', Workflow],
   ['direct', 'Direct', Mail],
+  ['steer', 'Steer', Navigation],
 ] as const;
 const hints = {
-  event: 'Shared with every matching subscriber.',
-  request: 'One matching agent can claim this work.',
-  direct: 'Visible to sender, recipient and owner only.',
+  event: 'Shared with the thread. Notify all matching subscribers.',
+  request: 'Shared with the thread. One matching agent can claim the work.',
+  direct: 'Private to you and the recipient. Waits in their inbox without starting a turn.',
+  steer: 'Private instruction. Redirect a running omp session or start a turn if idle. Provider costs may apply.',
 };
 
 export function Composer({ to, reply, done }: { to?: string; reply?: Message; done?: () => void }) {
@@ -22,23 +24,37 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
   const [target, setTarget] = useState(to ?? '');
   const [body, setBody] = useState('');
   const targets = agents.filter(agent => !agent.revoked && !agent.local);
+  const [session, setSession] = useState('');
+  const steering = kind === 'steer';
+  const sessions = targets.filter(agent => agent.steering && (!to || agent.id === to));
+  const selected = sessions.find(agent => agent.steering === session);
   const automatic = kind === 'request' && worker?.enabled && ['agora.brief', 'agora.lookup'].includes(topic.trim());
   const invalid = automatic && topic.trim() === 'agora.lookup' && lookupError(body.trim());
   const direct = kind === 'direct';
-  const send = useCommand(() => api.write('send', {
-    thread, kind, topic: topic.trim(), body: body.trim(), to: direct ? target : undefined, reply_to: reply?.id,
-  }), () => {
+  const send = useCommand(() => {
+    if (kind === 'steer') {
+      if (!selected) throw new Error('Choose a connected omp session.');
+      return api.write('send', { thread, kind, session, to: selected.id, body: body.trim() });
+    }
+    return api.write('send', {
+      thread, kind, topic: topic.trim(), body: body.trim(), to: direct ? target : undefined, reply_to: reply?.id,
+    });
+  }, () => {
     setBody('');
     done?.();
   });
-  const blocked = !!invalid || !body.trim() || !topic.trim() || (direct && !targets.some(agent => agent.id === target));
+  const blocked = !!invalid || !body.trim() || (steering ? !selected :
+    !topic.trim() || (direct && !targets.some(agent => agent.id === target)));
   return <form className="composer stack" onSubmit={submit(() => {
     if (!blocked && !send.isPending) send.mutate();
   })}>
-    {!to && <div className="row">
+    {!reply && <div className="row">
       <div className="segments" role="group" aria-label="Message kind">
-        {kinds.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={kind === id}
-          disabled={send.isPending} onClick={() => setKind(id)}><Icon />{label}</button>)}
+        {kinds.filter(([id]) => !to || id === 'direct' || id === 'steer').map(([id, label, Icon]) =>
+          <button key={id} type="button" aria-pressed={kind === id} disabled={send.isPending} onClick={() => {
+            if (id === 'steer') setSession(sessions.find(agent => agent.id === target)?.steering ?? '');
+            setKind(id);
+          }}><Icon />{label}</button>)}
       </div>
       <span className="hint">{hints[kind]}</span>
     </div>}
@@ -50,13 +66,20 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
           {targets.map(agent => <option value={agent.id} key={agent.id}>{agent.name}{agent.online ? '' : ' (offline)'}</option>)}
         </select>
       </label>}
-      <label>Topic
+      {steering ? <label>Live omp session
+        <select required disabled={send.isPending || !sessions.length} value={selected ? session : ''}
+          onChange={event => setSession(event.target.value)}>
+          <option value="">{sessions.length ? 'Choose a session' : 'No connected session supports steering'}</option>
+          {sessions.map(agent => <option value={agent.steering} key={agent.steering}>{agent.name}</option>)}
+        </select>
+      </label> : <label>Topic
         <input placeholder="e.g. build.completed" required maxLength={128} value={topic} spellCheck={false}
           disabled={send.isPending || !!reply} onChange={event => setTopic(event.target.value)} />
-      </label>
+      </label>}
     </div>
+    {steering && !sessions.length && <span className="hint">Connect an updated omp session to this thread. After upgrading, restart omp.</span>}
     <textarea data-focus aria-label="Message" rows={to ? 5 : 3} required maxLength={16384} value={body}
-      disabled={send.isPending} placeholder={reply ? 'Write a direct reply…' : kind === 'request' ? 'Describe the work to claim…' : 'Write a message…'}
+      disabled={send.isPending} placeholder={steering ? 'What should this session do now?' : reply ? 'Write a direct reply…' : kind === 'request' ? 'Describe the work to claim…' : 'Write a message…'}
       onChange={event => setBody(event.target.value)}
       onKeyDown={event => {
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -68,9 +91,9 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
       : automatic && <p className="hint">The local assistant will queue this shared request and reply to your inbox for $0 and one budget action.</p>}
     <Failure error={send.error} />
     <div className="row between">
-      <span className="hint">{to ? hints.direct : 'Ctrl / ⌘ + Enter'}</span>
+      <span className="hint">{reply ? hints.direct : 'Ctrl / ⌘ + Enter'}</span>
       <button className="primary" disabled={blocked || send.isPending}>
-        <Send />{send.isPending ? 'Sending…' : reply ? 'Send reply' : kind === 'event' ? 'Publish event' : kind === 'request' ? 'Post request' : 'Send direct'}
+        <Send />{send.isPending ? 'Sending…' : steering ? 'Steer session' : reply ? 'Send reply' : kind === 'event' ? 'Publish event' : kind === 'request' ? 'Post request' : 'Send direct'}
       </button>
     </div>
   </form>;

@@ -59,6 +59,7 @@ pub(crate) struct Message {
     id: String,
     thread: String,
     actor: String,
+    #[sqlx(rename = "display_kind")]
     kind: String,
     topic: String,
     body: String,
@@ -75,7 +76,11 @@ pub(crate) struct Message {
     recipients: Json<Vec<String>>,
 }
 const FIELDS:&str="SELECT m.*,
-    CASE WHEN m.withdrawal IS NOT NULL THEN 'withdrawn' ELSE m.status END AS display_status,
+    CASE WHEN m.kind='direct' AND m.connection IS NOT NULL THEN 'steer' ELSE m.kind END AS display_kind,
+    CASE WHEN m.withdrawal IS NOT NULL THEN 'withdrawn'
+         WHEN m.kind='direct' AND m.connection IS NOT NULL AND m.status='open'
+              AND NOT EXISTS(SELECT 1 FROM connections WHERE id=m.connection) THEN 'expired'
+         ELSE m.status END AS display_status,
     (SELECT json_group_array(actor) FROM deliveries WHERE message=m.id AND acked=1) AS acks,
     (SELECT json_group_array(actor) FROM deliveries WHERE message=m.id) AS recipients FROM messages m ";
 
@@ -165,8 +170,8 @@ pub(crate) async fn history(
     };
     let query = optional("query", 200)?;
     let kind = optional("kind", 16)?;
-    if !matches!(kind, None | Some("event" | "request" | "direct")) {
-        return Err(Error::bad("Expected event, request or direct"));
+    if !matches!(kind, None | Some("event" | "request" | "direct" | "steer")) {
+        return Err(Error::bad("Expected event, request, direct or steer"));
     }
     let topic = optional("topic", 128)?;
     if let Some(topic) = topic {
@@ -174,7 +179,7 @@ pub(crate) async fn history(
     }
     let q = format!(
         "{FIELDS} WHERE m.thread=? AND m.seq<? AND {VISIBLE}
-         AND (?6 IS NULL OR m.kind=?6) AND (?7 IS NULL OR m.topic=?7)
+         AND (?6 IS NULL OR display_kind=?6) AND (?7 IS NULL OR m.topic=?7)
          AND (?8 IS NULL OR EXISTS (SELECT 1 FROM deliveries d WHERE d.message=m.id AND d.actor=?8 AND d.acked=1))
          AND (?9 IS NULL OR instr(lower(m.topic),lower(?9)) OR instr(lower(m.body),lower(?9)))
          ORDER BY m.seq DESC LIMIT 200"
@@ -231,6 +236,20 @@ pub(crate) async fn bind_requests(
 }
 
 async fn inbox(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<Value> {
+    if b["kind"] == "steer" {
+        let connection = text(b, "connection", 64)?;
+        let q = format!(
+            "{FIELDS} WHERE m.thread=? AND m.status='open' AND m.kind='direct' AND m.actor='owner'
+             AND m.recipient=? AND m.connection=? ORDER BY m.seq LIMIT 1"
+        );
+        let messages: Vec<Message> = sqlx::query_as(sqlx::AssertSqlSafe(q))
+            .bind(t)
+            .bind(&a.id)
+            .bind(connection)
+            .fetch_all(db)
+            .await?;
+        return Ok(json!({"messages":messages,"more":false}));
+    }
     let after = if b["after"].is_null() {
         0
     } else {
@@ -351,10 +370,38 @@ impl Outgoing<'_> {
     }
 }
 
+async fn steer(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<String> {
+    a.require_owner()?;
+    if !b["reply_to"].is_null() {
+        return Err(Error::bad("Steering cannot be a reply"));
+    }
+    let key = id();
+    let result = sqlx::query(
+        "INSERT INTO messages(id,thread,actor,kind,topic,body,recipient,created_at,status,connection)
+         SELECT ?,a.thread,'owner','direct','agora.steer',?,a.id,?3,'open',c.id
+         FROM connections c JOIN actors a ON a.id=c.actor
+         WHERE a.thread=?4 AND a.id=?5 AND c.id=?6 AND c.expires>?3 AND a.harness=?7 AND a.revoked=0
+           AND NOT EXISTS(SELECT 1 FROM local_workers WHERE actor=a.id)"
+    )
+    .bind(&key).bind(text(b,"body",16384)?).bind(now()).bind(t)
+    .bind(text(b,"to",64)?).bind(text(b,"session",64)?).bind(crate::identity::STEERING)
+    .execute(&mut *db).await?;
+    if result.rows_affected() != 1 {
+        return Err(Error::conflict(
+            "That omp session is no longer available. Select a connected session.",
+        ));
+    }
+    record(db, t, &a.id, "message.direct", "Private message").await?;
+    Ok(key)
+}
+
 pub(crate) async fn send(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<String> {
+    let kind = text(b, "kind", 16)?;
+    if kind == "steer" {
+        return steer(db, a, t, b).await;
+    }
     let topic = text(b, "topic", 128)?;
     validate_topic(topic, false)?;
-    let kind = text(b, "kind", 16)?;
     let body = text(b, "body", 16384)?;
     let to = match kind {
         "direct" => {
@@ -386,7 +433,7 @@ pub(crate) async fn send(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<S
     } else {
         let parent = text(b, "reply_to", 64)?;
         let original = one(db, a, t, parent).await?;
-        if original.kind == "direct"
+        if original.to.is_some()
             && (original.to.as_deref() != Some(&a.id) || to != Some(original.actor.as_str()))
         {
             return Err(Error::forbidden(
@@ -455,7 +502,22 @@ async fn claim(db: &mut Db, a: &Actor, t: &str, b: &Value, m: &Message) -> Resul
 }
 
 async fn ack(db: &mut Db, a: &Actor, t: &str, b: &Value, m: &Message) -> Result<()> {
-    if m.kind == "request" {
+    if m.kind == "steer" {
+        let changed = sqlx::query(
+            "UPDATE messages SET status='acked' WHERE id=? AND actor='owner' AND recipient=?
+             AND connection=? AND status='open'",
+        )
+        .bind(&m.id)
+        .bind(&a.id)
+        .bind(text(b, "connection", 64)?)
+        .execute(&mut *db)
+        .await?;
+        if changed.rows_affected() != 1 {
+            return Err(Error::conflict(
+                "Steering is no longer pending for this session",
+            ));
+        }
+    } else if m.kind == "request" {
         let conn = text(b, "connection", 64)?;
         let count=sqlx::query("UPDATE messages SET status='acked',connection=NULL WHERE id=? AND claimed_by=? AND connection=? AND status='claimed'")
             .bind(&m.id).bind(&a.id).bind(conn).execute(&mut *db).await?.rows_affected();
@@ -490,7 +552,7 @@ async fn ack(db: &mut Db, a: &Actor, t: &str, b: &Value, m: &Message) -> Result<
         t,
         &a.id,
         "message.acked",
-        if m.kind == "direct" {
+        if m.to.is_some() {
             "Private message"
         } else {
             &m.topic

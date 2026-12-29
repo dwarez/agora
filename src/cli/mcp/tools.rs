@@ -124,7 +124,7 @@ pub(super) fn catalog() -> Vec<Value> {
                 "archived":{"type":"boolean"},
                 "query":{"type":"string"},
                 "topic":{"type":"string"},
-                "kind":{"type":"string","enum":["direct","event","request"]},
+                "kind":{"type":"string","enum":["direct","event","request","steer"]},
                 "before":{"type":"string", "description":"Oldest message ID on the preceding page"}
             }),
             &[],

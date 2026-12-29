@@ -10,7 +10,7 @@ type MessageDraft = 'direct' | { value: string; source: string };
 export function useMessageFact() {
   const [draft, setDraft] = useState<MessageDraft>();
   function review(message: Message) {
-    setDraft(message.kind === 'direct' ? 'direct' : {
+    setDraft(message.to ? 'direct' : {
       value: message.body, source: `agora:message:${message.id}`,
     });
   }

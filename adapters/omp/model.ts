@@ -10,7 +10,7 @@ export const queueStates = ["unmatched", "offline", "ready", "local", "claimed",
 export interface Message {
   id: string;
   actor: string;
-  kind: "direct" | "event" | "request";
+  kind: "direct" | "event" | "request" | "steer";
   topic: string;
   body: string;
   status: string;

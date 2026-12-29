@@ -195,7 +195,8 @@ nav button[aria-current] svg { color: var(--green); }
 .meta { gap: 5px 10px; }
 .tag { display: inline-flex; align-items: center; gap: 6px; background: var(--raised); border: 1px solid var(--line); padding: 2px 7px; border-radius: 4px; }
 .tag svg { width: 14px; height: 14px; }
-.tag.event, .tag.direct, .tag.request { text-transform: capitalize; }
+.tag.event, .tag.direct, .tag.request, .tag.steer { text-transform: capitalize; }
+.tag.steer { color: var(--green); }
 .tag.event { color: var(--blue); }
 .tag.direct { color: var(--violet); }
 .tag.request { color: var(--amber); }

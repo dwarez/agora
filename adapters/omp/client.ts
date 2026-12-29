@@ -8,7 +8,7 @@ import { briefing, eligible, leaseStatus, notifications, promptContext, queueSta
 type QueueState = typeof queueStates[number];
 
 interface Responses {
-  register: { connection: string };
+  register: { connection: string; steering?: boolean };
   heartbeat: { ok: true };
   disconnect: { ok: true };
   snapshot: { me: { id: string; name: string }; agents: { id: string; name: string }[]; threads: { id: string; title: string }[]; worker: {enabled: boolean; pending: number; completed: number} };
@@ -120,6 +120,8 @@ export class Agora {
   private readonly session = crypto.randomUUID();
   private registerNonce = crypto.randomUUID();
   private connection?: string;
+  private steering?: string;
+  private listening = false;
   private renewed = 0;
   private seen = new Set<string>();
   private cancelTimer?: () => void;
@@ -128,13 +130,15 @@ export class Agora {
   private readonly schemas: { [K in keyof Responses]: { parse(input: unknown): Responses[K] } };
 
   constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
-              private readonly bound: string, z: ExtensionAPI["zod"], readonly assist: Assistance | undefined,
+              private readonly bound: string, private readonly pi: ExtensionAPI, readonly assist: Assistance | undefined,
               private readonly disable: (client: Agora) => Promise<void>,
               private readonly manual = false) {
+    const z = pi.zod;
+    const kind = z.enum(["direct", "event", "request", "steer"]);
     const id = z.string().min(1);
     const message = z.object({
       id, actor: id, topic: id, body: z.string(), status: id, reply_to: id.nullable(),
-      kind: z.enum(["direct", "event", "request"]), claimed_by: id.nullable(), acks: z.array(id),
+      kind, claimed_by: id.nullable(), acks: z.array(id),
       attempt: z.number(), withdrawal: z.string().nullable(),
     });
     const factFields = {
@@ -154,7 +158,7 @@ export class Agora {
     const doc = { id, revision: z.number(), path: id };
     const citation = { ...doc, thread: id, source: z.string().nullable() };
     this.schemas = {
-      register: z.object({ connection: id }), heartbeat: ok, disconnect: ok,
+      register: z.object({ connection: id, steering: z.boolean().optional() }), heartbeat: ok, disconnect: ok,
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
       history: z.object({ messages: z.array(message) }),
@@ -162,7 +166,7 @@ export class Agora {
       finish: z.object({ id, status: z.literal("acked"), reply_id: id }),
       message: z.object({ message, replies: z.array(message), more: z.boolean() }),
       trail: z.object({ root: id, more: z.boolean(), messages: z.array(z.object({
-        id, reply_to: id.nullable(), actor: id, kind: z.enum(["direct", "event", "request"]),
+        id, reply_to: id.nullable(), actor: id, kind,
         topic: id, status: id, preview: z.string(), depth: z.number(), created_at: z.number(),
         claimed_by: id.nullable(), attempt: z.number(),
       })) }),
@@ -231,9 +235,10 @@ export class Agora {
   private async inbox(): Promise<Inbox> {
     if (!this.connection) {
       const registration = await this.request("register", {
-        session: this.session, harness: "omp", nonce: this.registerNonce,
+        session: this.session, harness: "omp+steer", nonce: this.registerNonce,
       }, 1_000);
       this.connection = registration.connection;
+      this.steering = registration.steering ? registration.connection : undefined;
       this.registerNonce = crypto.randomUUID();
     }
     const now = Date.now();
@@ -242,6 +247,33 @@ export class Agora {
       this.renewed = now;
     }
     return this.request("inbox", { connection: this.connection }, 1_000);
+  }
+
+  private async listen(connection: string) {
+    this.listening = true;
+    const current = () => this.live(this.ctx) === connection;
+    try {
+      while (current()) {
+        const { messages: [next] } = await this.request("inbox", {
+          connection, kind: "steer", wait_seconds: 20,
+        }, 25_000);
+        if (!next || !current()) continue;
+        if (next.kind !== "steer" || next.actor !== "owner" || next.status !== "open") return;
+        const taken = await this.request("ack", { connection, id: next.id, nonce: crypto.randomUUID() }, 2_000);
+        if (!current() || taken.id !== next.id || taken.kind !== "steer" ||
+            taken.actor !== "owner" || taken.status !== "acked") return;
+        // An idle send can stay pending for the entire turn. Keep listening for steering during it.
+        void this.pi.sendUserMessage(taken.body, { attribution: "user" }).catch(() => {
+          if (current()) this.ctx.ui.notify("Agora: omp could not run the steering message. Check the conversation before resending.", "warning");
+        });
+      }
+    } catch (error) {
+      if (current() && !(error instanceof Rejected && error.status === 409)) {
+        this.ctx.ui.notify("Agora: steering interrupted. Check Messages before resending.", "warning");
+      }
+    } finally {
+      this.listening = false;
+    }
   }
 
   private async refresh() {
@@ -257,6 +289,7 @@ export class Agora {
         return this.inbox();
       });
       if (!this.owns(this.ctx)) return this.close();
+      if (this.steering && !this.listening) void this.listen(this.steering);
       const idle = this.assist ? this.assist.available(this.ctx) : this.ctx.isIdle() && !this.ctx.hasPendingMessages();
       const { seen, arrivals } = notifications(this.seen, messages, idle);
       this.seen = seen;

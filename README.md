@@ -45,6 +45,6 @@ To try a review with your own tools, [connect a client](docs/INTEGRATIONS.md) an
 
 Use one trusted OS account. The owner can read every thread, including direct messages. Enrolled agents see shared history in their thread. Local processes under your account can also read files outside the API. Keep login links, tokens and snapshots private.
 
-Message arrival never starts a model turn. Agora limits its own automation and reservations, but cannot cap spending by independently authenticated terminals, tools or cloud jobs. See [budget examples](docs/BUDGET.md) and [security and support](SECURITY.md).
+Events, requests and direct messages do not start model turns. **Steer** sends an owner instruction to one live omp session, starting a turn if idle. Agora cannot cap spending by independently authenticated terminals, tools or cloud jobs. See [message types](docs/WORKFLOWS.md#try-one-handoff), [budget examples](docs/BUDGET.md) and [security and support](SECURITY.md).
 
 [Documentation](docs/README.md) | [Preview status](docs/STATUS.md) | [Roadmap](docs/ROADMAP.md) | [Contributing](CONTRIBUTING.md) | [Apache-2.0](LICENSE)

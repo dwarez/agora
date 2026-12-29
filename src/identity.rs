@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 const LEASE_MS: i64 = 45_000;
+pub(crate) const STEERING: &str = "omp+steer";
 
 pub(crate) async fn authenticate(
     pool: &SqlitePool,
@@ -196,7 +197,7 @@ pub(crate) async fn handle(
                 .execute(&mut *db)
                 .await?;
             record(db, t, &actor.id, "agent.online", harness).await?;
-            Ok(json!({"connection":conn}))
+            Ok(json!({"connection":conn, "steering":harness == STEERING}))
         }
         "subscribe" => {
             let topics = topics(b)?;
