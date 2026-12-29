@@ -209,13 +209,13 @@ impl Match {
     }
 }
 
-impl<'a> Filters<'a> {
+impl Filters<'_> {
     fn entry_preview(&self) -> bool {
         self.query.is_none_or(|q| q.trim().is_empty())
             && (self.status.is_some() || self.source.is_some_and(|s| !s.is_empty()))
     }
 
-    fn constraints(&self, sql: &mut QueryBuilder<'a, Sqlite>, document: bool) {
+    fn constraints(&self, sql: &mut QueryBuilder<Sqlite>, document: bool) {
         let field = if document { "d.meta" } else { "value" };
         if let Some(status) = self.status {
             sql.push(" AND json_extract(")
@@ -232,7 +232,7 @@ impl<'a> Filters<'a> {
         }
     }
 
-    fn apply(&self, sql: &mut QueryBuilder<'a, Sqlite>) {
+    fn apply(&self, sql: &mut QueryBuilder<Sqlite>) {
         for (field, value) in [
             ("d.kind", self.kind),
             ("d.collection", self.collection.filter(|_| !self.scoped)),

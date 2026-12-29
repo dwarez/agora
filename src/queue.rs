@@ -70,7 +70,7 @@ pub(crate) async fn page(db: &mut Db, t: &str, b: &Value) -> Result<Value> {
     };
     let ts = now();
     let counts_sql = format!("{BACKLOG} SELECT state, count(*) FROM backlog GROUP BY state");
-    let counts: Vec<(String, i64)> = sqlx::query_as(&counts_sql)
+    let counts: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(counts_sql))
         .bind(t)
         .bind(ts)
         .bind(topic)
@@ -91,7 +91,7 @@ pub(crate) async fn page(db: &mut Db, t: &str, b: &Value) -> Result<Value> {
         WHERE b.seq>?4 AND (?5 IS NULL OR b.state=?5)
         ORDER BY b.seq LIMIT ?6"
     );
-    let mut requests: Vec<Request> = sqlx::query_as(&rows_sql)
+    let mut requests: Vec<Request> = sqlx::query_as(sqlx::AssertSqlSafe(rows_sql))
         .bind(t)
         .bind(ts)
         .bind(topic)

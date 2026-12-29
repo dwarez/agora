@@ -21,7 +21,7 @@ Personal memory is optional. During normal use, report missing citations, stale 
 | Automation | A bounded local assistant answers brief and lookup requests. One opt-in routing rule can convert events to requests. | These operations are deterministic and local. The assistant does not perform coding tasks. |
 | Spending | Thread and optional workspace ceilings, action limits, expiration, parallel slots, pauses, manual reservations and reconciliation | Agora can block its own admissions. An ordinary terminal with independent credentials can still spend. A pause cannot cancel an external job. |
 | Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Encrypted local recovery was exercised. The live Hub round trip has not been validated. Backup is separate from sharing and is not multi-writer sync. |
-| Distribution | One binary with the dashboard and omp adapter embedded. The macOS arm64 archive includes an optional menu app and login installer. Private CI and opt-in Linux x86-64 preview | Apache-2.0. No public release. CI artifacts are temporary. |
+| Distribution | One binary with the dashboard and omp adapter embedded. Private CI offers Linux x86-64 and macOS arm64 previews. The Mac archive includes an optional menu app and login installer. | Apache-2.0. No public release. CI artifacts are temporary. |
 
 ## What the tests establish
 

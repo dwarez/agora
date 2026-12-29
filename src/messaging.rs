@@ -83,7 +83,7 @@ const VISIBLE: &str = "(m.recipient IS NULL OR m.recipient=? OR m.actor=? OR ?)"
 
 async fn one(db: &mut Db, a: &Actor, t: &str, key: &str) -> Result<Message> {
     let q = format!("{FIELDS} WHERE m.thread=? AND m.id=? AND {VISIBLE}");
-    Ok(sqlx::query_as(&q)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(q))
         .bind(t)
         .bind(key)
         .bind(&a.id)
@@ -107,7 +107,7 @@ async fn cursor(
         "SELECT m.seq FROM messages m WHERE m.thread=? AND m.id=? AND {VISIBLE}
                          AND (?6 IS NULL OR m.reply_to=?6)"
     );
-    Ok(sqlx::query_scalar(&query)
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query))
         .bind(t)
         .bind(key)
         .bind(&a.id)
@@ -129,7 +129,7 @@ async fn conversation(db: &mut Db, a: &Actor, t: &str, m: Message, body: &Value)
         "{FIELDS} WHERE m.thread=? AND m.reply_to=? AND m.seq<? AND {VISIBLE}
                          ORDER BY m.seq DESC LIMIT 21"
     );
-    let mut replies: Vec<Message> = sqlx::query_as(&query)
+    let mut replies: Vec<Message> = sqlx::query_as(sqlx::AssertSqlSafe(query))
         .bind(t)
         .bind(&m.id)
         .bind(position)
@@ -179,7 +179,7 @@ pub(crate) async fn history(
          AND (?9 IS NULL OR instr(lower(m.topic),lower(?9)) OR instr(lower(m.body),lower(?9)))
          ORDER BY m.seq DESC LIMIT 200"
     );
-    let mut rows = sqlx::query_as(&q)
+    let mut rows = sqlx::query_as(sqlx::AssertSqlSafe(q))
         .bind(t)
         .bind(cursor)
         .bind(&a.id)
@@ -196,9 +196,9 @@ pub(crate) async fn history(
 }
 
 pub(crate) async fn uncertain(db: &mut Db, t: &str) -> Result<Vec<Message>> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{FIELDS} WHERE m.thread=? AND status='uncertain' ORDER BY m.seq"
-    ))
+    )))
     .bind(t)
     .fetch_all(db)
     .await?)
@@ -269,7 +269,7 @@ async fn inbox(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<Value> {
           AND NOT EXISTS(SELECT 1 FROM local_runs r WHERE r.request=c.request AND r.status='queued')
         UNION SELECT seq FROM messages WHERE claimed_by=?4 AND status='claimed'
     ) ORDER BY m.seq LIMIT 201");
-    let mut messages: Vec<Message> = sqlx::query_as(&q)
+    let mut messages: Vec<Message> = sqlx::query_as(sqlx::AssertSqlSafe(q))
         .bind(t)
         .bind(after)
         .bind(key)

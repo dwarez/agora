@@ -29,7 +29,7 @@ async fn origin(db: &mut Db, actor: &Actor, thread: &str, id: &str) -> Result<(S
              WHERE m.thread=? AND m.seq<a.seq AND {VISIBLE}
          ) SELECT id,start FROM ancestors WHERE parent IS NULL"
     );
-    Ok(sqlx::query_as(&query)
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
         .bind(thread)
         .bind(id)
         .bind(&actor.id)
@@ -89,15 +89,16 @@ pub(super) async fn page(db: &mut Db, actor: &Actor, thread: &str, body: &Value)
                 'reclaimed',count(*) FILTER(WHERE attempt>1)
              ) FROM requests",
         );
-        let sqlx::types::Json(counts): sqlx::types::Json<Value> = sqlx::query_scalar(&query)
-            .bind(thread)
-            .bind(&root)
-            .bind(thread)
-            .bind(&actor.id)
-            .bind(&actor.id)
-            .bind(actor.owner())
-            .fetch_one(db)
-            .await?;
+        let sqlx::types::Json(counts): sqlx::types::Json<Value> =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+                .bind(thread)
+                .bind(&root)
+                .bind(thread)
+                .bind(&actor.id)
+                .bind(&actor.id)
+                .bind(actor.owner())
+                .fetch_one(db)
+                .await?;
         return Ok(json!({"summary":counts}));
     }
     query.push_str(
@@ -108,7 +109,7 @@ pub(super) async fn page(db: &mut Db, actor: &Actor, thread: &str, body: &Value)
                   substr(m.body,1,160) AS preview
              FROM page p JOIN messages m ON m.seq=p.seq ORDER BY p.seq"
     );
-    let mut messages: Vec<Entry> = sqlx::query_as(&query)
+    let mut messages: Vec<Entry> = sqlx::query_as(sqlx::AssertSqlSafe(query))
         .bind(thread)
         .bind(&root)
         .bind(thread)

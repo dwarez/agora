@@ -61,7 +61,7 @@ impl<'a> Scope<'a> {
         Ok(Self::One(Some(target)))
     }
 
-    pub(crate) fn predicate(self, sql: &mut QueryBuilder<'a, Sqlite>) {
+    pub(crate) fn predicate(self, sql: &mut QueryBuilder<Sqlite>) {
         match self {
             Self::One(thread) => {
                 sql.push("thread IS ").push_bind(thread);

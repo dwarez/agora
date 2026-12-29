@@ -149,7 +149,7 @@ pub fn schema_version() -> i64 {
 
 async fn apply_schemas(db: &mut Db, versions: std::ops::Range<usize>) -> Result<()> {
     for version in &SCHEMAS[versions] {
-        for schema in *version {
+        for &schema in *version {
             sqlx::raw_sql(schema).execute(&mut *db).await?;
         }
     }
