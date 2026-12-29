@@ -8,6 +8,7 @@ struct Thread {
     id: String,
     title: String,
     created_at: i64,
+    activity_seq: i64,
     pending: i64,
 }
 #[derive(Serialize, FromRow)]
@@ -105,7 +106,11 @@ pub(crate) async fn sequence(db: &mut Db, a: &Actor) -> Result<i64> {
 
 pub(crate) async fn snapshot(db: &mut Db, a: &Actor, thread: Option<&str>) -> Result<Value> {
     let threads: Vec<Thread> =
-        sqlx::query_as("SELECT t.*, CASE WHEN ?1 THEN
+        sqlx::query_as("SELECT t.*,
+            CASE WHEN ?1 THEN coalesce((SELECT seq FROM events WHERE thread=t.id
+                AND kind NOT IN ('agent.online','agent.offline') AND kind NOT GLOB 'workspace.*'
+                ORDER BY seq DESC LIMIT 1),0) ELSE 0 END AS activity_seq,
+            CASE WHEN ?1 THEN
             (SELECT COUNT(*) FROM messages WHERE thread=t.id AND status='open' AND recipient='owner') +
             (SELECT COUNT(*) FROM messages WHERE thread=t.id AND status='uncertain') +
             (SELECT COUNT(*) FROM charges WHERE thread=t.id AND status='uncertain')

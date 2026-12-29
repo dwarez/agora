@@ -99,7 +99,7 @@ export type Snapshot = {
   me: Actor;
   seq: number;
   omp_presence?: string[];
-  threads: (Thread & { pending: number })[];
+  threads: (Thread & { pending: number; activity_seq: number })[];
   thread: string | null;
   agents: Agent[];
   worker: Worker | null;

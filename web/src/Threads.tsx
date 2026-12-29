@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Hash, Inbox, PanelLeft, Plus, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownWideNarrow, Hash, Inbox, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import type { Snapshot } from './api';
 import { CopyButton, Dialog } from './ui';
 
@@ -10,7 +10,12 @@ type Navigation = {
   create: () => void;
 };
 
-function ThreadList({ threads, current, select, create }: Navigation) {
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const orders = ['Last activity', 'Name', 'Newest', 'Most pending'] as const;
+type Order = typeof orders[number];
+type ListProps = Navigation & { order: Order; sort: (order: Order) => void };
+
+function ThreadList({ threads, current, select, create, order, sort }: ListProps) {
   const [query, setQuery] = useState('');
   const filter = query.trim().toLowerCase();
   const matches = filter ? threads.filter(thread => thread.title.toLowerCase().includes(filter)) : threads;
@@ -30,6 +35,12 @@ function ThreadList({ threads, current, select, create }: Navigation) {
           }
         }} />
     </div>
+    <label className="thread-order">
+      <ArrowDownWideNarrow />
+      <select aria-label="Sort threads" value={order} onChange={event => sort(event.target.value as Order)}>
+        {orders.map(label => <option key={label}>{label}</option>)}
+      </select>
+    </label>
     <div className="thread-results">
       {matches.map(thread => <div key={thread.id} className="thread-row">
         <button className="thread-name" aria-current={current === thread.id ? 'true' : undefined}
@@ -47,8 +58,26 @@ function ThreadList({ threads, current, select, create }: Navigation) {
 
 export function Threads(props: Navigation) {
   const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(() => localStorage.getItem('agora.threads.hidden') === 'true');
+  const [order, setOrder] = useState<Order>(() => {
+    const saved = localStorage.getItem('agora.threads.order');
+    return orders.find(label => label === saved) ?? 'Newest';
+  });
+  function sort(value: Order) {
+    localStorage.setItem('agora.threads.order', value);
+    setOrder(value);
+  }
   const sidebar = useRef<HTMLElement>(null);
   const { current, threads, select, create } = props;
+  const sorted = useMemo(() => {
+    if (order === 'Newest') return threads;
+    return [...threads].sort((a, b) => {
+      if (order === 'Name') return names.compare(a.title, b.title);
+      if (order === 'Most pending' && a.pending !== b.pending) return b.pending - a.pending;
+      return b.activity_seq - a.activity_seq;
+    });
+  }, [threads, order]);
+  const toggleLabel = hidden ? 'Show thread sidebar' : 'Hide thread sidebar';
   const active = threads.find(thread => thread.id === current);
   const other = threads.find(thread => thread.id !== current && thread.pending > 0);
   useEffect(() => {
@@ -63,21 +92,28 @@ export function Threads(props: Navigation) {
   }, []);
   return <>
     <div className="thread-heading">
+      <button className="icon thread-toggle" aria-label={toggleLabel} title={toggleLabel}
+        aria-expanded={!hidden} aria-controls="thread-sidebar" onClick={() => {
+          localStorage.setItem('agora.threads.hidden', String(!hidden));
+          setHidden(!hidden);
+        }}>
+        {hidden ? <PanelLeftOpen /> : <PanelLeftClose />}
+      </button>
       <button className="thread-picker" aria-label="Switch thread" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <PanelLeft />Threads
       </button>
       <strong title={active?.title}>{active?.title}</strong>
       <CopyButton key={current} label="thread ID" value={current} />
     </div>
-    <aside className="thread-sidebar" aria-label="Work threads" ref={sidebar}>
+    <aside id="thread-sidebar" className="thread-sidebar" aria-label="Work threads" hidden={hidden} ref={sidebar}>
       <div className="row between"><h2>Work threads</h2><kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd></div>
-      <ThreadList {...props} />
+      <ThreadList {...props} threads={sorted} order={order} sort={sort} />
     </aside>
     {other && <button className="thread-alert notice warning" onClick={() => select(other.id, 'Inbox')}>
       <Inbox />{other.pending} pending in {other.title}
     </button>}
     {open && <Dialog title="Work threads" close={() => setOpen(false)}>
-      <ThreadList threads={threads} current={current} select={(id, page) => { setOpen(false); select(id, page); }}
+      <ThreadList threads={sorted} order={order} sort={sort} current={current} select={(id, page) => { setOpen(false); select(id, page); }}
         create={() => { setOpen(false); create(); }} />
     </Dialog>}
   </>;

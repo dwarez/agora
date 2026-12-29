@@ -24,6 +24,8 @@ If a claimant disappears, review **Uncertain requests** in the inbox. Confirm th
 
 Choose a name under **Work threads** to open its Messages, or click its pending count to go straight to **Inbox > Pending** without acknowledging anything. On smaller screens, open **Threads** in the header. Press `Cmd+K` on Mac or `Ctrl+K` elsewhere to find a thread by name, then Enter to open the first match. The queue, journal and shared knowledge follow the selected thread.
 
+Use the sidebar button beside the current thread name to hide or show the list. When hidden, `Cmd+K` or `Ctrl+K` opens the picker. Sort by **Newest**, **Name**, **Last activity** or **Most pending**. Last activity ignores agent connections, disconnections and workspace-wide policy changes. This browser remembers the sort order and sidebar visibility.
+
 For a daily report, open **Journal**. Filter by day in your time zone, author, category or public event details. **Markdown handoff** includes older matching pages up to the displayed cutoff. It omits direct deliveries and trace activity. Review the public excerpts before sharing.
 
 ## Request a local summary

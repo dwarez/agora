@@ -110,12 +110,16 @@ button.more { align-self: center; }
 [data-theme="light"] .brand img, [data-theme="light"] .motif img { filter: brightness(.5); }
 .thread-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .thread-heading strong { font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.thread-sidebar { display: none; }
+.thread-sidebar, .thread-toggle { display: none; }
 .thread-alert { grid-column: 1 / -1; grid-row: 2; }
 .thread-list, .thread-results { display: flex; flex-direction: column; min-height: 0; gap: 10px; }
 .thread-search { position: relative; }
 .thread-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .thread-search input { padding-left: 32px; }
+.thread-order { display: flex; align-items: center; gap: 7px; color: var(--muted); padding-left: 9px; }
+.thread-order select { font-size: 13px; padding: 4px; min-height: 31px; border-color: transparent; background: transparent; color: var(--body); }
+.thread-order select:hover { border-color: var(--line); }
+.thread-order option { background: var(--panel); }
 .thread-results { gap: 3px; overflow-y: auto; overscroll-behavior: contain; }
 .thread-results .hint { padding: 8px; }
 .thread-row { display: flex; align-items: stretch; border: 1px solid transparent; border-radius: var(--radius); }
@@ -134,12 +138,14 @@ button.more { align-self: center; }
 .thread-list .new-thread { flex: none; }
 dialog .thread-list { max-height: calc(100dvh - 170px); }
 @media (min-width: 1100px) {
-  .dashboard.with-threads { width: min(1392px, calc(100% - 48px)); grid-template-columns: 248px minmax(0, 1fr) auto; column-gap: 24px; }
-  .with-threads > main { grid-column: 2 / -1; }
-  .thread-sidebar { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-self: start; gap: 15px; padding: 10px 18px 0 0; border-right: 1px solid var(--line); position: sticky; top: 20px; height: calc(100dvh - 108px); }
+  .dashboard.with-threads { width: min(1392px, calc(100% - 48px)); column-gap: 24px; }
+  .dashboard:has(.thread-sidebar:not([hidden])) { grid-template-columns: 248px minmax(0, 1fr) auto; }
+  .thread-sidebar:not([hidden]) ~ main { grid-column: 2 / -1; }
+  .thread-sidebar:not([hidden]) { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-self: start; gap: 15px; padding: 10px 18px 0 0; border-right: 1px solid var(--line); position: sticky; top: 20px; height: calc(100dvh - 108px); }
   .thread-sidebar kbd { font: inherit; font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; }
   .thread-sidebar .thread-search { flex: none; }
-  .thread-alert, .thread-picker { display: none; }
+  .thread-toggle { display: inline-flex; }
+  .thread-sidebar:not([hidden]) ~ .thread-alert, .thread-picker { display: none; }
 }
 .tools { margin-left: auto; flex: none; }
 .connection { font-size: 12px; display: flex; align-items: center; gap: 8px; margin-right: 7px; color: var(--muted); }
