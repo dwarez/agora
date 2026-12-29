@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +33,15 @@ function collect(name, dir) {
   for (const file of files.sort()) include(name, file, read(join(dir, file)));
 }
 
-const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' }).match(/^host: (.+)$/m)[1];
+const version = execFileSync('rustc', ['-vV'], { cwd: root, encoding: 'utf8' });
+const host = version.match(/^host: (.+)$/m)[1];
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const revision = git('rev-parse', 'HEAD');
+const modified = git('status', '--porcelain') !== '';
+const buildInfo = [
+  `Source: ${revision}${modified ? ' (modified checkout)' : ''}`,
+  `Target: ${host}`, version.split('\n')[0], `Node.js ${process.version}`,
+].join('\n') + '\n';
 const graph = new Set(cargo('tree', '--target', host, '--edges', 'normal,no-proc-macro', '--prefix', 'none')
   .trim().split('\n').slice(1).map(line => line.replace(/ \(\*\)$/, '')));
 const metadata = JSON.parse(cargo('metadata', '--format-version', '1', '--filter-platform', host));
@@ -73,6 +81,7 @@ const paths = new Map([
 const rustflags = process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ??
   (process.env.RUSTFLAGS ?? '').split(/\s+/).filter(Boolean);
 for (const [path, replacement] of paths) rustflags.push(`--remap-path-prefix=${path}=${replacement}`);
+execFileSync('npm', ['run', 'build'], { cwd: web, stdio: 'inherit' });
 const build = join(root, 'target/preview');
 execFileSync('cargo', ['build', '--locked', '--release', '--target-dir', build, '--bin', 'agora'], {
   cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join('\x1f') },
@@ -84,9 +93,28 @@ for (const path of paths.keys()) {
 const stage = mkdtempSync(join(tmpdir(), 'agora-preview-'));
 try {
   const archive = `agora-${target}.tar.gz`;
-  writeFileSync(join(stage, 'agora'), binary, { mode: 0o755 });
-  writeFileSync(join(stage, 'THIRD-PARTY-NOTICES.txt'), text);
-  execFileSync('tar', ['-czf', join(output, archive), '-C', stage, 'agora', 'THIRD-PARTY-NOTICES.txt'], {
+  const files = [];
+  function add(name, data, mode = 0o644) {
+    const file = join(stage, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data, { mode });
+    utimesSync(file, 0, 0);
+    files.push(name);
+  }
+  add('agora', binary, 0o755);
+  add('THIRD-PARTY-NOTICES.txt', text);
+  add('BUILD.txt', buildInfo);
+  for (const name of [
+    'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'adapters/omp/README.md',
+    'docs/README.md', 'docs/START.md', 'docs/WORKFLOWS.md', 'docs/INTEGRATIONS.md',
+    'docs/CLI.md', 'docs/ARCHIVE.md', 'docs/BUDGET.md', 'docs/STATUS.md', 'docs/ROADMAP.md',
+    'docs/images/inbox.png', 'docs/images/knowledge.png',
+  ]) add(name, readFileSync(join(root, name)));
+  const tar = '/usr/bin/tar';
+  const owner = process.platform === 'darwin'
+    ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root']
+    : ['--owner=0', '--group=0', '--numeric-owner'];
+  execFileSync(tar, ['-czf', join(output, archive), '--format=ustar', ...owner, '-C', stage, ...files], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
   });
   const checksum = createHash('sha256').update(readFileSync(join(output, archive))).digest('hex');

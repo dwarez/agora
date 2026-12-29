@@ -35,6 +35,12 @@ Success prints one JSON object with the original schema version and row counts (
 - The first `serve` creates a new owner credential. Run `agora --home ./recovered open` from another terminal. Re-enroll agents and replace their tokens. Old agent identities remain in history but are revoked; a reused name is not the same identity.
 - The workspace and all thread budgets are paused. Rules and ledgers remain. Local assistants are disabled and their queued requests are released to ordinary subscribers. At startup, live leases expire and unresolved claims and reservations become uncertain. Verify outcomes and costs against external systems, then resolve and settle outstanding work. Resume only the thread budgets and assistants you want. Finally lift the workspace pause with **Resume workspace** or `agora --home ./recovered resume-all`.
 
+### Upgrading the service
+
+1. Stop agents, external workers and any other writers. Stop `serve` with Ctrl+C. Keep the old binary in its own directory. From a private directory outside the workspace, run the **old** binary's `archive snapshot ./before-upgrade` and `archive verify ./before-upgrade`. Use the same `--home` each time if you changed the default. Protect the plaintext snapshot or use the encrypted commands above.
+2. Extract the [new preview](START.md) separately. Run its `archive verify ./before-upgrade` before starting it on your data. If verification fails, keep using the old version and investigate before upgrading.
+3. Start the new binary with `serve` on the existing workspace. Startup applies pending migrations. Inspect the latest messages, archived replies, facts and spending totals before restarting workers. Resolve any uncertain outcomes first. If you installed automatic omp links, rerun `omp-install` from the new binary and start fresh sessions.
+
 ### Rolling back an upgrade
 
 Keep the previous binary and a verified pre-upgrade snapshot. Stop both versions and all workers. Use the **previous binary** to restore that snapshot to a new directory, then run that binary with `--home` pointing at the restored directory. Never open the upgraded database with the older binary. Check the last messages, archived deliveries and budget totals before following the recovery steps above. Reconcile anything that happened since the snapshot separately.

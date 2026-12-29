@@ -318,7 +318,7 @@ async fn direct_messages_have_private_contents_and_explicit_replies() {
         &w.pool,
         &w.owner,
         "create_thread",
-        json!({"title":"Kitchen","nonce":id()}),
+        json!({"title":"Other project","nonce":id()}),
     )
     .await
     .unwrap();

@@ -51,7 +51,7 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
         </select>
       </label>}
       <label>Topic
-        <input placeholder="e.g. benchmark.completed" required maxLength={128} value={topic} spellCheck={false}
+        <input placeholder="e.g. build.completed" required maxLength={128} value={topic} spellCheck={false}
           disabled={send.isPending || !!reply} onChange={event => setTopic(event.target.value)} />
       </label>
     </div>

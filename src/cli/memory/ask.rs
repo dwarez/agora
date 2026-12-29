@@ -67,7 +67,7 @@ impl Ask {
         let python = self.reader.join("bin/python");
         ensure!(
             python.is_file(),
-            "Reader environment not installed. See CLI.md for offline setup"
+            "Reader environment not installed. See docs/CLI.md for offline setup"
         );
         let mut request = json!({"thread":thread,"scope":self.scope,"collection":self.collection,"kind":self.kind,"day":self.day,
             "query":question,"passages":true,"brief":true,"limit":12});

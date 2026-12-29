@@ -42,7 +42,7 @@ function Editor({ fact, draft, close }: { fact?: Fact; draft?: MessageDraft; clo
     <form className="stack" autoComplete="off" onSubmit={submit(() => { if (canSave) save.mutate(); })}>
       {direct && <p className="notice warning">Direct messages are private. Write a public summary without private details. No message text or link will be copied.</p>}
       {!fact && <label>Key
-        <input required data-focus value={key} placeholder="e.g. serving.default" disabled={save.isPending}
+        <input required data-focus value={key} placeholder="e.g. release.date" disabled={save.isPending}
           onChange={event => { setKey(event.target.value); setConfirmed(false); }} />
       </label>}
       <label>{direct ? 'Public summary' : 'Value'}

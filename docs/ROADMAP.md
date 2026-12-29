@@ -1,6 +1,6 @@
 # Agora roadmap
 
-Proposed direction, 28 December 2026. Start with the [current assessment](STATUS.md). The private trials and local preview are tracked in GitHub. Later horizons describe the decisions we expect to face, not release dates or promised features.
+Proposed direction, 29 December 2026. Start with the [current assessment](STATUS.md). The private trials and local preview are tracked in GitHub. Later horizons describe the decisions we expect to face, not release dates or promised features.
 
 ## What success looks like
 
@@ -14,9 +14,9 @@ The first customer is one person working with several agents. The long-term oppo
 
 | Horizon from first trial | Milestone | Decision it unlocks |
 | --- | --- | --- |
-| First 1–2 weeks | [Private field trial](https://github.com/dwarez/agora/milestone/1) | Is this easier than notes and copy/paste? |
-| Starting alongside the trial | [Personal memory](https://github.com/dwarez/agora/milestone/3) | Can the owner disconnect the Markdown KB without losing knowledge, rules or recovery? |
-| Months 1–3 | [v0.1: local developer preview](https://github.com/dwarez/agora/milestone/2) | Can another person install, use and recover it independently? |
+| First 1–2 weeks | Private field trial | Is this easier than notes and copy/paste? |
+| Everyday use | Personal memory | Can users retrieve and correct notes without losing sources or history? |
+| Months 1–3 | v0.1: local developer preview | Can another person install, use and recover it independently? |
 | Months 3–6 | M2: everyday agent coordination | Can multiple harnesses exchange work without a human dispatcher? |
 | Months 6–12 | M3: durable knowledge and HF portability | Can a user trust the evidence, recover elsewhere and choose what to share? |
 | Months 12–18 | M4: bounded autonomous work | Can a worker make progress safely while the owner is away? |
@@ -26,22 +26,22 @@ The first customer is one person working with several agents. The long-term oppo
 
 Move a milestone forward when its evidence exists. If a later feature solves an earlier problem more simply, change the sequence. Remote execution and team features are optional branches, not prerequisites for a stable local product.
 
-## Personal memory trial
+## Personal memory in everyday use
 
-A fresh session should recover the current decision and its source, follow the owner's rules, record a correction and leave a usable journal for the next day. Run this privately alongside the coordination trial. Replacing a personal vault is not a prerequisite for the local developer preview.
+A fresh session should recover the current decision and its source, follow the owner's rules, record a correction and leave a usable journal for the next day. Report missing evidence, unexpected context, conflicting revisions or lost entries when they occur. The following comparisons are optional for anyone evaluating a migration, not gates for the local preview.
 
-1. [Measure context and cost](https://github.com/dwarez/agora/issues/6) before changing defaults. Compare full and lean routing on the same tasks, including retrieval, repeated turns and cache hits. Target 1,000 to 2,000 initial memory tokens including personal rules.
-2. [Separate policy from data](https://github.com/dwarez/agora/issues/7) before [importing notes](https://github.com/dwarez/agora/issues/8). Keep private memory out of shared threads. Preserve source revisions and show what would change before writing.
-3. [Retrieve evidence](https://github.com/dwarez/agora/issues/9), [maintain the journal](https://github.com/dwarez/agora/issues/10) and [browse and correct knowledge](https://github.com/dwarez/agora/issues/11). Use the M3.1 evaluation below.
-4. [Restore and export](https://github.com/dwarez/agora/issues/12) without relying on a hosted service. [Repeat real work without the vault](https://github.com/dwarez/agora/issues/13) across two repositories over five working days. Require owner approval and a working rollback before retiring any existing workflow.
+1. Measure context and cost before changing defaults. Compare full and lean routing on the same tasks, including retrieval, repeated turns and cache hits. Target 1,000 to 2,000 initial memory tokens including personal rules.
+2. Separate policy from data before importing notes. Keep private memory out of shared threads. Preserve source revisions and show what would change before writing.
+3. Retrieve evidence, maintain the journal and browse and correct knowledge. Use the M3.1 evaluation below.
+4. Restore and export without relying on a hosted service. Require owner approval and a working rollback before retiring any existing workflow.
 
 ## M0. Private field trial
 
 **Objective:** determine whether the handoff itself is useful before investing in more integrations.
 
-- [Measure real work](https://github.com/dwarez/agora/issues/1). Pick one recurring cross-repository review. Baseline comparable handoffs using the existing workflow, then run ten through Agora over at least five working days. Use existing results rather than launching new jobs. Include a correction, a blocked task, a switched session and a next-day retrieval by a fresh agent.
-- [Assisted omp dispatch](https://github.com/dwarez/agora/issues/2). Offer one exact request in an opted-in idle terminal. Show its origin and destination. Accepting should claim the work before starting it. Preserve an unsent draft and let people decline. Offer a reviewed result linked to the claim. A notification alone never sends a prompt.
-- Keep Markdown as the long-term reference. Record timings and counts locally, not raw transcripts. Measure from opening the workspace to correctly identifying what to do next.
+- Measure real work. Pick one recurring cross-repository review. Baseline comparable handoffs using the existing workflow, then run ten through Agora over at least five working days. Use existing results rather than launching new jobs. Include a correction, a blocked task, a switched session and a next-day retrieval by a fresh agent.
+- Assisted omp dispatch. Offer one exact request in an opted-in idle terminal. Show its origin and destination. Accepting should claim the work before starting it. Preserve an unsent draft and let people decline. Offer a reviewed result linked to the claim. A notification alone never sends a prompt.
+- Use the existing handoff workflow as a baseline. Record timings and counts locally, not raw transcripts. Measure from opening the workspace to correctly identifying what to do next.
 
 **Proposed gate:** at least 8 of 10 independent recoveries without a manual relay, fewer manual relays than the baseline, and median catch-up under two minutes. Record the baseline and both denominators. Ten observations are an early product decision, not a population estimate. Any privacy breach, unexpected spend, silent loss or duplicate external effect blocks progress regardless of the median.
 
@@ -51,9 +51,9 @@ A fresh session should recover the current decision and its source, follow the o
 
 **Objective:** deliver one understandable workflow on a clean machine with no Hub account, hosted database or model key.
 
-1. [Install and first use](https://github.com/dwarez/agora/issues/3). Ship checksummed macOS arm64 and Linux x86-64 candidates. Explain what is embedded, where data lives, which dependencies are optional, how to stop the service and how to uninstall it without losing data.
-2. [Recovery](https://github.com/dwarez/agora/issues/4). Exercise upgrade and rollback against realistic synthetic data. Restore a previous snapshot after an interrupted backup. Keep old credentials revoked, ambiguous requests visible, held money reserved and automation paused until a human decides.
-3. [Publication review](https://github.com/dwarez/agora/issues/5). Choose a license, clear bundled asset rights, review history and packaged files, provide security reporting instructions, and state what local accounts can read. Make the release candidate reproducible from a tagged source revision. Publish only after an explicit decision.
+1. Install and first use. Ship checksummed macOS arm64 and Linux x86-64 candidates. Explain what is embedded, where data lives, which dependencies are optional, how to stop the service and how to uninstall it without losing data.
+2. Recovery. Exercise upgrade and rollback against realistic synthetic data. Restore a previous snapshot after an interrupted backup. Keep old credentials revoked, ambiguous requests visible, held money reserved and automation paused until a human decides.
+3. Publication review. Choose a license, clear bundled asset rights, review history and packaged files, provide security reporting instructions, and state what local accounts can read. Make the release candidate reproducible from a tagged source revision. Publish only after an explicit decision.
 
 **Exit:** an independent tester on each supported platform completes a handoff, archives the answer and retrieves it within 15 minutes without maintainer help. A fresh-home restore passes. CI runs against the candidate, including the extracted binary. A user can explain which costs are capped and which are not.
 

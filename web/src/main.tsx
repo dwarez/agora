@@ -85,7 +85,7 @@ function NewThread({ api, select }: { api: Client; select: (id: string) => void 
   const create = useCommand(() => api.write('create_thread', { title: title.trim() }), thread => select(thread.id));
   return <form className="stack" onSubmit={submit(create.mutate)}>
     <label>Thread title
-      <input data-focus required maxLength={120} placeholder="e.g. Inference benchmarks" value={title}
+      <input data-focus required maxLength={120} placeholder="e.g. Release planning" value={title}
         onChange={event => setTitle(event.target.value)} disabled={create.isPending} />
     </label>
     <Failure error={create.error} />

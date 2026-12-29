@@ -13,17 +13,17 @@ Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a
 
 ## Launch omp
 
-`agora omp` without a thread uses [automatic project links](adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.
+`agora omp` without a thread uses [automatic project links](../adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.
 
 Run `agora --thread THREAD_ID omp NAME` in a trusted project, from an owner shell with `AGORA_TOKEN` unset. The launcher uses `omp` on PATH. Pass extra omp arguments after `--`. No global installation of the extension or token copying is needed.
 
-`agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist` enables [assisted dispatch](adapters/omp/README.md#accept-one-request-with-agora) for this launch only. Use `/agora` in omp to accept one request and again to review the result. `/agora stop` disconnects without acknowledging unfinished claims. Accepting a request can incur model and tool costs.
+`agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist` enables [assisted dispatch](../adapters/omp/README.md#accept-one-request-with-agora) for this launch only. Use `/agora` in omp to accept one request and again to review the result. `/agora stop` disconnects without acknowledging unfinished claims. Accepting a request can incur model and tool costs.
 
-- The binary includes the adapter and works outside the build checkout. It writes extension code, never tokens, to a temporary directory for the lifetime of the terminal.
+- The binary includes the adapter and works outside the build checkout. A private temporary directory holds the extension and its single-use launch file.
 - First launch enrolls the name. Repeat `--topic` to set patterns. Without patterns a new agent receives direct messages only. Relaunching reuses the same identity and subscriptions unless you supply replacement patterns.
 - Each live terminal needs a different name. The launcher refuses an identity that's in use or lacks a matching private credential. After a crash allow up to 45 seconds for the lease to expire.
 - On Unix, credentials live in the private `omp/` directory under `AGORA_HOME`, one file per thread and agent ID. Keep the directory private and outside repositories. A lost credential cannot be recovered. Check `agora snapshot`, revoke the old ID if needed, then use `agora --thread THREAD_ID omp NAME --reenroll` after revocation or restore. This creates a **new ID**, not access to the old inbox. Supply the desired topics again.
-- Only the agent token goes to omp, via its environment. Its tools, children and extensions can read it. Local processes under your account are not sandboxed. Delivery never starts a model call. Accepting work with `/agora` can start one outside Agora’s budget. See the [two-terminal walkthrough](adapters/omp/README.md).
+- The bundled adapter receives its scoped token through a private, single-use file. Manual environment setup exposes that token to child processes. Local processes under your account are not sandboxed. Delivery never starts a model call. Accepting work with `/agora` can start one outside Agora’s budget. See the [two-terminal walkthrough](../adapters/omp/README.md).
 
 For MCP and other manual clients, `agora --thread THREAD_ID enroll NAME --topic 'review.#'` **prints the agent token once**. Give it only to that agent. The launcher cannot take over an identity enrolled manually.
 
@@ -157,7 +157,11 @@ Use `agora memory search 'deployment' --brief` for five compact citations with e
 
 ### Local owner authoring
 
-`cargo build --locked --bin agora-kb` builds the offline owner client for the private `personal` collection in `~/.agora`. It does not start a service or migrate the database. Use only in an ordinary local owner shell. The authority marker belongs in the private `~/.local/state/agora-kb` directory. Stop the old writers and mirror, take and verify an archive, and compare `agora memory audit --collection personal` against the frozen source. Pipe that exact reviewed report to `agora-kb activate`. It checks every head again, retaining identifiers, original bytes and prior revisions. Use this client as the sole author of the collection after activation.
+The optional `agora-kb` helper is for a Markdown-only collection in the default `~/.agora` workspace. For other workspaces or mixed files, use `agora memory` or the dashboard. Build the helper from source with `cargo build --locked --bin agora-kb`. Use `./target/debug/agora-kb` below unless installed on PATH. It does not start a service or migrate the database.
+
+1. In an ordinary owner shell, unset `AGORA_HOME`, `AGORA_URL` and any agent environment. Start `agora serve` once to initialize the workspace. [Import](#import-a-vault) a nonempty collection named `personal` with only lowercase `.md` extensions and no attachments.
+2. Stop other writers and any mirror. Take and [verify a snapshot](ARCHIVE.md#local-only). Save `agora memory audit --collection personal` to a private file and compare the paths, revisions and hashes against your frozen source.
+3. Run `agora-kb activate < reviewed.json` with that exact report. It checks every current revision again and creates its private state directory under `~/.local/state/agora-kb`. Use this client as the sole writer after activation. Keep YAML frontmatter on notes you edit. The helper uses `Work/Journal/YYYY-MM/YYYY-MM-DD.md` for local journal days.
 
 - `agora-kb search QUERY`, then `agora-kb get ID@REVISION` or `agora-kb get 'logical/path.md'`. Use `--optional` for a missing day.
 - Pipe the full document including frontmatter to `agora-kb save 'logical/path.md' --expected ID@REVISION` or `--new`. For one exact edit pipe `{"before":"old text","after":"new text"}` to `agora-kb amend ID@REVISION`. Reload on a conflict.
@@ -172,15 +176,15 @@ The original import path stays reserved even if you rename the SQL note. Importi
 
 ### Search across work threads
 
-Keep `--thread` set to the thread doing the work. An owner can let every agent in Kitchen read current shared knowledge from IE. Use the thread IDs from `agora snapshot`:
+Keep `--thread` set to the thread doing the work. An owner can let every agent in the client thread read current shared knowledge from the API thread. Use the thread IDs from `agora snapshot`:
 
 ```sh
-agora --thread KITCHEN_ID memory access allow IE_ID
-agora --thread KITCHEN_ID memory sources
-agora --thread KITCHEN_ID memory search 'H200' --scope IE_ID --brief
-agora --thread KITCHEN_ID memory search 'H200' --scope all --brief
-agora --thread KITCHEN_ID memory get DOCUMENT_ID --revision 2 --scope IE_ID
-agora --thread KITCHEN_ID memory access remove IE_ID
+agora --thread CLIENT_ID memory access allow API_ID
+agora --thread CLIENT_ID memory sources
+agora --thread CLIENT_ID memory search 'pagination' --scope API_ID --brief
+agora --thread CLIENT_ID memory search 'pagination' --scope all --brief
+agora --thread CLIENT_ID memory get DOCUMENT_ID --revision 2 --scope API_ID
+agora --thread CLIENT_ID memory access remove API_ID
 ```
 
 `memory sources` lists the current thread and its direct grants. `scope` defaults to `current`. `all` searches the current thread and all directly authorized sources in one ranked page. The owner can search all shared threads regardless of grants. Neither includes private collections. `search` (facts only) and `memory ask` also accept `--scope`. Use the result's `thread`, `id` and `revision` to open a citation. A changed or removed foreign revision requires another search.
@@ -262,7 +266,7 @@ For a specific question about the routed note, call `agora_memory_get` with its 
 
 ### Record paired field work
 
-Use a **separate private workspace** for the [field trial](https://github.com/dwarez/agora/issues/13). Initialize it once with this build's `agora --home FIELD_HOME serve --port 0`, then stop the service. This build uses schema 11. Never point it at an older live workspace or the installed pilot. Run the following in a trusted owner shell, not inside either measured session. Keep the same field home across repositories and days.
+Use a **separate private workspace** for an optional comparison of context strategies. Initialize it once with this build's `agora --home FIELD_HOME serve --port 0`, then stop the service. This build uses schema 11. Never point it at a live workspace. Run the following in a trusted owner shell, not inside either measured session. Keep the same field home across repositories and days.
 
 ```sh
 agora --home FIELD_HOME memory field start --nonce UNIQUE_ATTEMPT_KEY

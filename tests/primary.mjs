@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, readFile, realpath, writeFile, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { service } from './service.mjs';
 
@@ -19,8 +19,9 @@ try {
   const kb = (args, input, settings) => run(client, args, input, settings);
   const memory = (...args) => run(agora, ['--home', home, 'memory', ...args]);
   const archive = join(ws.home, 'snapshot');
-  await mkdir(join(root, '.local/state/agora-kb'), { recursive: true, mode: 0o700 });
+  const state = join(root, '.local/state/agora-kb');
   await mkdir(join(source, 'Project'), { recursive: true });
+  assert.throws(() => kb(['topics']), /agora serve/);
   execFileSync(agora, ['--home', ws.home, 'archive', 'snapshot', archive], options);
   execFileSync(agora, ['archive', 'restore', archive, home], options);
   const body = '---\ntype: repo\nsummary: original\npaths: [~/source]\n---\nOriginal text.\n';
@@ -36,8 +37,15 @@ try {
   stale.items.at(-1).revision++;
   assert.throws(() => kb(['activate'], JSON.stringify(stale)), /changed/);
   assert.deepEqual(memory('audit', '--collection', 'personal'), report);
-  assert.throws(() => kb(['log'], '- rejected'));
+  assert.throws(() => kb(['log'], '- rejected'), /agora-kb activate/);
+  await mkdir(state, { recursive: true });
+  await chmod(state, 0o755);
+  assert.throws(() => kb(['activate'], JSON.stringify(report)), /private directory/);
+  assert.deepEqual(memory('audit', '--collection', 'personal'), report);
+  await rm(join(root, '.local'), { recursive: true });
   assert.equal(kb(['activate'], JSON.stringify(report)).documents, 3);
+  assert.equal((await stat(state)).mode & 0o077, 0);
+  assert.equal(await readFile(join(state, 'authority'), 'utf8'), 'sql\n');
   assert.throws(() => kb(['activate'], JSON.stringify(report)), /already/);
   await rm(source, { recursive: true });
   const note = kb(['get', 'Project/One.md']);
@@ -87,6 +95,7 @@ try {
   assert.throws(() => kb(['rollback', root]));
   assert.equal(kb(['get', updated.pin]).path, note.path);
   assert.equal(kb(['rollback', recovery]).documents, 5);
+  assert.equal((await stat(recovery)).mode & 0o077, 0);
   assert.equal(await readFile(join(recovery, path), 'utf8'), daily.body);
   assert.throws(() => kb(['log'], '- rejected'), /inactive/);
   assert.throws(() => kb(['get', note.id]), /inactive/);

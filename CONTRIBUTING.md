@@ -22,9 +22,9 @@ Test the dashboard with `node web/dashboard.e2e.mjs ./target/debug/agora /path/t
 
 Run `node tests/memory.mjs ./target/debug/agora` for the two-project import and disconnected-vault rehearsal, and `node web/memory.e2e.mjs ./target/debug/agora /path/to/chromium` for note editing and recovery. `cargo test --lib memory::search -- --nocapture` reports synthetic evidence retrieval and abstentions. These fixtures do not replace a paired trial with real tasks.
 
-Run `node tests/field.mjs ./target/debug/agora` for [private handoff measurement](CLI.md#record-paired-field-work), missing sessions, interrupted work, unpriced costs and snapshot recovery. All session fixtures and Git roots are disposable. Do not register test cases in an operator's ledger.
+Run `node tests/field.mjs ./target/debug/agora` for [private handoff measurement](docs/CLI.md#record-paired-field-work), missing sessions, interrupted work, unpriced costs and snapshot recovery. All session fixtures and Git roots are disposable. Do not register test cases in an operator's ledger.
 
-For the optional [offline reader](CLI.md#ask-a-question-locally), run `node tests/evidence.mjs ./target/release/agora ~/.local/share/agora-reader /path/to/manifest.json`. The manifest contains `docs` (path, body, optional previous text), `foreign` (unrelated documents) and `cases` (query, expected path and a unique answer substring, both null if missing). The driver creates separate private and thread copies, checks every returned ID, revision and quote, and reports hits, misses, abstentions, reader input tokens and end-to-end latency. Freeze the manifest before evaluation. Never use private notes or rerun a development set as held-out evidence.
+For the optional [offline reader](docs/CLI.md#ask-a-question-locally), run `node tests/evidence.mjs ./target/release/agora ~/.local/share/agora-reader /path/to/manifest.json`. The manifest contains `docs` (path, body, optional previous text), `foreign` (unrelated documents) and `cases` (query, expected path and a unique answer substring, both null if missing). The driver creates separate private and thread copies, checks every returned ID, revision and quote, and reports hits, misses, abstentions, reader input tokens and end-to-end latency. Freeze the manifest before evaluation. Never use private notes or rerun a development set as held-out evidence.
 
 `node tests/recovery.mjs PATH_TO_SCHEMA_8_BINARY ./target/release/agora DIRECTORY_WITH_AGE_AND_AGE_KEYGEN` exercises an interrupted encrypted backup, migration, restore and rollback in disposable workspaces.
 
@@ -32,7 +32,7 @@ For the optional [offline reader](CLI.md#ask-a-question-locally), run `node test
 
 In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository only, this packages a Linux x86-64 release binary on Ubuntu 24.04 and runs the live checks on the extracted copy. Only a passing run retains the archive and checksum for one day. Normal checks never upload a build. No tag, release or deployment is created.
 
-For a local preview on Apple Silicon or Linux x86-64, build the dashboard, run `cargo fetch --locked`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This builds the native release with remapped source paths under `target/preview` and packages the binary, notices from the locked dependency graph and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
+For a local preview on Apple Silicon or Linux x86-64, run `npm --prefix web ci`, then `cargo fetch --locked`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This rebuilds the dashboard and the native release with remapped source paths under `target/preview` and packages the binary, build information, offline guides, Apache license, dependency notices and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
 
 Download and unzip the artifact from that run on a compatible Linux system. Check the digest against the build log, then run in a fresh directory:
 

@@ -1,19 +1,14 @@
-# Agora project assessment
+# Developer preview status
 
-28 December 2026. Private developer preview, `0.1.0-dev`. See the [roadmap](ROADMAP.md) and [personal memory trial](https://github.com/dwarez/agora/milestone/3).
+Agora is a private, single-machine preview (`0.1.0-dev`). Use the [first handoff guide](START.md) to try it without a model. See the [roadmap](ROADMAP.md) for what comes later.
 
-**Keep Markdown authoritative during the private trial.** Ten real development requests on one day received linked replies. Only two fresh recoveries were timed. In the first paired decision review, both agents identified the current evidence without a manual relay. Markdown took 16 seconds and four lookups, Agora took 22 seconds and five.
+## What still needs evidence
 
-The [private retrieval evaluation](https://github.com/dwarez/agora/issues/9) passed on held-out technical questions. With up to five SQL passages and a model selecting quoted evidence, 71 of 72 answerable questions had correct current citations and all 28 missing answers were declined. This does not describe the standalone local reader, which retrieved 41 of 66 on an earlier set.
+- **First use:** an independent person on each trial platform should install the package, enroll a client, receive an answer, archive it and reopen the conversation in under 15 minutes without maintainer help. Record the platform, build, elapsed time, slowest step and any manual corrections. Check that the tester can explain which costs Agora limits. Automated tests cannot establish this.
+- **Everyday handoffs:** compare ten real handoffs over five working days across two repositories against the existing workflow. Include a correction, a changed session, a genuine blocker and a next-day retrieval. For each attempt, record time to recover the decision, citation, owner and next step, manual relays and any missing or duplicated work. Keep failed attempts in the denominator and transcripts out of the report. See the [decision criteria](ROADMAP.md#m0-private-field-trial).
+- **Publication:** review the exact candidate, its notices, source history, build provenance and private reporting route. Require passing checks and explicit release approval. A local package or a passing CI run does not publish a release.
 
-In [two matched interactive tasks](https://github.com/dwarez/agora/issues/6), both approaches recovered both answers with sources. SQL cost less but took longer. Both used the same short test policy, project and guide. These estimates include cached input and follow-up requests, not human time or a full development workload.
-
-| Context | Model requests | Estimated cost | Summed model time |
-| --- | ---: | ---: | ---: |
-| Full project and guide | 2 | $0.2021 | 6.18 s |
-| Private SQL tools | 5 | $0.0966 | 15.01 s |
-
-The [private field workflow](CLI.md#record-paired-field-work) registers attempts before work begins. Keep pending, blocked and unsuccessful work in the comparison. Use a separate workspace for this build. A scoped policy rehearsal, a storage receipt or a delivery count is not a measured pair.
+Personal memory is optional. During normal use, report missing citations, stale results, unexpected access or failed writes privately. A separate migration study is not required for this preview.
 
 ## What works today
 
@@ -26,15 +21,19 @@ The [private field workflow](CLI.md#record-paired-field-work) registers attempts
 | Automation | A bounded local assistant answers brief and lookup requests. One opt-in routing rule can convert events to requests. | These operations are deterministic and local. The assistant does not perform coding tasks. |
 | Spending | Thread and optional workspace ceilings, action limits, expiration, parallel slots, pauses, manual reservations and reconciliation | Agora can block its own admissions. An ordinary terminal with independent credentials can still spend. A pause cannot cancel an external job. |
 | Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Encrypted local recovery was exercised. The live Hub round trip has not been validated. Backup is separate from sharing and is not multi-writer sync. |
-| Distribution | One binary with the dashboard and omp adapter embedded. Private CI, standalone macOS arm64 build, opt-in Linux x86-64 preview | No public release, supported upgrade policy or project license yet. A CI artifact is temporary. |
+| Distribution | One binary with the dashboard and omp adapter embedded. Private CI, standalone macOS arm64 build, opt-in Linux x86-64 preview | Apache-2.0. No public release. CI artifacts are temporary. |
 
 ## What the tests establish
 
-The [Ubuntu 24.04 x86-64 preview](https://github.com/dwarez/agora/actions/runs/52293674507) passed the CLI and MCP handoff with only loopback networking, crash recovery and desktop/mobile browser checks. A separate agent on Apple Silicon verified the private package, completed a handoff, archived the result and reopened it after restart in 55 seconds. A human first-run trial is still outstanding.
+The Ubuntu 24.04 x86-64 preview passed the CLI and MCP handoff with only loopback networking, crash recovery and desktop/mobile browser checks. A separate agent on Apple Silicon verified the private package, completed a handoff, archived the result and reopened it after restart in 55 seconds. A human first-run trial is still outstanding.
 
-Two native omp terminals with a scripted loopback transport preserved an unsent draft and rejected a competing claim and a revoked session. Declining a result kept it private. Fork and session replacement left unresolved work uncertain. No arrival started a model call. The [encrypted recovery drill](https://github.com/dwarez/agora/issues/4) verified an interrupted backup, schema 8 to 9 restore and old-binary rollback without replay.
+Two native omp terminals with a scripted loopback transport preserved an unsent draft and rejected a competing claim and a revoked session. Declining a result kept it private. Fork and session replacement left unresolved work uncertain. No arrival started a model call. The encrypted recovery drill verified an interrupted backup, schema 8 to 9 restore and old-binary rollback without replay.
 
-### Earlier endurance evidence, 25 December
+Ten requests on one day received linked replies. Only two fresh recoveries were timed. In one paired review both agents found the correct evidence without a manual relay. The notes workflow took 16 seconds and four lookups, Agora took 22 seconds and five. This is too little evidence to claim a speedup.
+
+In a private retrieval evaluation, a model selecting evidence from up to five SQL passages cited the correct current source for 71 of 72 answerable questions and declined all 28 missing answers. The standalone reader retrieved 41 of 66 on a different set. Two matched tasks cost an estimated $0.2021 with full context and $0.0966 with private tools, with 6.18 and 15.01 seconds of summed model time respectively. These are isolated observations, not a workload estimate.
+
+### Earlier endurance evidence, 25 December 2026
 
 These were separate local exercises with disposable workspaces. They are evidence for the coordination and recovery mechanisms, not a throughput benchmark or a repetition of every case on the assessed commit.
 
@@ -44,16 +43,12 @@ These were separate local exercises with disposable workspaces. They are evidenc
 | Schema 7 to 8 | 110 expiry rounds, 354 stale operations rejected, 12 encrypted restores | Policy changes during pauses, restore verification and fresh approvals |
 | Schema 8 release binary | 88 lease losses, eight restarts, 684 pages read | 176 stale operations rejected. An observer saw 177 of 353 entries, excluding all 176 private entries. |
 
-For repeatable checks, see [Contributing](CONTRIBUTING.md). The normal CI run is deliberately short. The extended grant and privacy drills were separate local exercises.
+For repeatable checks, see [Contributing](../CONTRIBUTING.md). The normal CI run is deliberately short. The extended grant and privacy drills were separate local exercises.
 
 ## What could still go wrong
 
-1. **Someone assumes the budget covers their terminal.** This is the highest-consequence mistake. An independently authenticated client, tool or cloud job is outside Agora's control. The installed omp cost setting permits in-flight overshoot. Keep automatic paid execution disabled. [Budget boundary](BUDGET.md).
+1. **Someone assumes the budget covers their terminal.** This is the highest-consequence mistake. An independently authenticated client, tool or cloud job is outside Agora's control. Keep automatic paid execution disabled. [Budget boundary](BUDGET.md).
 2. **Someone mistakes thread permissions for an OS sandbox.** The workspace owner can inspect direct messages. Processes under the same OS identity may read local credentials and plaintext data. Do not run mutually untrusted agents together.
 3. **A handoff is technically delivered but effectively lost.** The archived Inbox addresses one example. We still need to measure discovery, manual copying, stale evidence and interrupted sessions during ordinary work.
 4. **Backups work locally but fail during a real remote incident.** Rehearse a partial Bucket upload and recovery on a fresh machine with disposable data before relying on it. Separately verify exactly what reaches a trace dataset. [Archive procedures](ARCHIVE.md).
 5. **The service outgrows its tested workload.** The current single-authority SQLite design is appropriate for the trial. Large histories, many concurrent agents, tail latency, memory growth and long retention have no established operating envelope yet.
-
-## Decision
-
-Continue the [private field trial](https://github.com/dwarez/agora/milestone/1) across five working days. Check the next-day recovery, actual task costs and mandatory policy coverage before considering a switch. Publication and unattended spending require separate decisions.

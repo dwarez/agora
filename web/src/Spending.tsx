@@ -260,7 +260,7 @@ function RuleEditor({ rule, close }: { rule?: Rule; close: () => void }) {
   return <Dialog title="Event routing rule" close={close} busy={save.isPending}>
     <form className="stack" onSubmit={submit(save.mutate)}>
       <label>Match events
-        <input required data-focus spellCheck={false} placeholder="benchmark.*" value={pattern} maxLength={128} onChange={event => setPattern(event.target.value)} />
+        <input required data-focus spellCheck={false} placeholder="build.*" value={pattern} maxLength={128} onChange={event => setPattern(event.target.value)} />
       </label>
       <label>Request topic
         <input required spellCheck={false} placeholder="review.result" value={topic} maxLength={128} onChange={event => setTopic(event.target.value)} />

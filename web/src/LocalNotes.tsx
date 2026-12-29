@@ -29,7 +29,7 @@ function Preview({ selection, back, close, shared }: {
       <div className="row between meta"><strong>Source: {range.source}</strong><span>{range.bytes} / 4096 bytes</span></div>
       <pre className="panel pad note-preview">{range.value}</pre>
     </>}
-    <label>New fact key<input required maxLength={200} autoComplete="off" value={key} placeholder="e.g. serving.decision" onChange={event => setKey(event.target.value)} /></label>
+    <label>New fact key<input required maxLength={200} autoComplete="off" value={key} placeholder="e.g. release.decision" onChange={event => setKey(event.target.value)} /></label>
     <p className="notice warning">Only this key, excerpt and source will be saved. All agents in <strong>{threads.find(t => t.id === thread)?.title}</strong> can read them. Agent context may reach model providers. Check for private details, including the filename.</p>
     <Failure error={share.error} />
     <div className="row actions">

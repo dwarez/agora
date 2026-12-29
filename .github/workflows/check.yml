@@ -63,6 +63,9 @@ jobs:
             node scripts/preview.mjs "$RUNNER_TEMP/preview"
             (cd "$RUNNER_TEMP/preview" && sha256sum -c SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz -C "$RUNNER_TEMP")
             test -s "$RUNNER_TEMP/THIRD-PARTY-NOTICES.txt"
+            test -s "$RUNNER_TEMP/LICENSE"
+            test -s "$RUNNER_TEMP/docs/START.md"
+            grep -Fx "Source: $GITHUB_SHA" "$RUNNER_TEMP/BUILD.txt"
           else
             cp target/debug/agora "$RUNNER_TEMP/agora"
           fi
@@ -71,6 +74,8 @@ jobs:
           sudo unshare --net bash -ec 'ip link set lo up; exec runuser -u "$1" -- "$2" tests/standalone.mjs "$3"' _ "$(id -un)" "$(command -v node)" "$RUNNER_TEMP/agora"
       - name: Rehearse memory migration without the source vault
         run: node tests/memory.mjs "$RUNNER_TEMP/agora"
+      - name: Check owner activation and recovery in a fresh home
+        run: node tests/primary.mjs "$RUNNER_TEMP/agora" ./target/debug/agora-kb
       - name: Check private field evidence and restore
         run: node tests/field.mjs "$RUNNER_TEMP/agora"
       - name: Race live clients and recover after a crash

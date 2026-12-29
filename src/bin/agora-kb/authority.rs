@@ -9,16 +9,21 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::Write,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
 };
+use tempfile::NamedTempFile;
 
-pub(super) fn publish(state: &Path, value: &str) -> Result<()> {
-    let parent = state.parent().unwrap();
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+fn stage_marker(state: &Path, value: &str) -> Result<NamedTempFile> {
+    let mut tmp = NamedTempFile::new_in(state.parent().unwrap())?;
     writeln!(tmp, "{value}")?;
     tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+pub(super) fn publish(state: &Path, tmp: NamedTempFile) -> Result<()> {
     tmp.persist(state)?;
-    File::open(parent)?.sync_all()?;
+    File::open(state.parent().unwrap())?.sync_all()?;
     Ok(())
 }
 
@@ -36,8 +41,15 @@ async fn heads(db: &mut Db) -> Result<Vec<Document>> {
     Ok(rows)
 }
 
-pub(super) async fn activate(db: &mut Db, state: &Path, input: &str) -> Result<usize> {
-    ensure!(!state.try_exists()?, "Authority already set");
+pub(super) async fn activate(
+    db: &mut Db,
+    state: &Path,
+    input: &str,
+) -> Result<(usize, NamedTempFile)> {
+    ensure!(
+        matches!(state.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound),
+        "Authority already set or inaccessible"
+    );
     let report: Value = serde_json::from_str(input)?;
     ensure!(
         report["collection"] == "personal" && report["visibility"] == "private",
@@ -82,7 +94,19 @@ pub(super) async fn activate(db: &mut Db, state: &Path, input: &str) -> Result<u
         }
         append(db, Some(old), &native).await?;
     }
-    Ok(rows.len())
+    // Check that the marker can be written before committing the adoption.
+    let parent = state.parent().unwrap();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)
+        .context("Cannot create ~/.local/state/agora-kb")?;
+    let dir = parent.symlink_metadata()?;
+    ensure!(
+        dir.is_dir() && dir.permissions().mode() & 0o077 == 0,
+        "Use a private directory for ~/.local/state/agora-kb (mode 0700)"
+    );
+    Ok((rows.len(), stage_marker(state, "sql")?))
 }
 
 fn compare(root: &Path, docs: &[Document]) -> Result<()> {
@@ -121,7 +145,9 @@ pub(super) async fn rollback(db: &mut Db, state: &Path, dest: &Path) -> Result<V
         "Use an absolute recovery path"
     );
     let docs = heads(db).await?;
-    let stage = tempfile::tempdir_in(dest.parent().context("Invalid destination")?)?;
+    let stage = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(dest.parent().context("Invalid destination")?)?;
     for doc in &docs {
         let file = stage.path().join(&doc.path);
         fs::create_dir_all(file.parent().unwrap())?;
@@ -130,6 +156,7 @@ pub(super) async fn rollback(db: &mut Db, state: &Path, dest: &Path) -> Result<V
         out.sync_all()?;
     }
     compare(stage.path(), &docs)?;
+    let marker = stage_marker(state, path)?;
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         stage.path(),
@@ -137,7 +164,7 @@ pub(super) async fn rollback(db: &mut Db, state: &Path, dest: &Path) -> Result<V
         dest,
         rustix::fs::RenameFlags::NOREPLACE,
     )?;
-    publish(state, path)?;
+    publish(state, marker)?;
     Ok(json!({"authority":"recovery", "documents":docs.len()}))
 }
 
@@ -147,6 +174,6 @@ pub(super) async fn resume(db: &mut Db, state: &Path) -> Result<Value> {
     ensure!(dir.is_absolute(), "No recovery in progress");
     let docs = heads(db).await?;
     compare(dir, &docs)?;
-    publish(state, "sql")?;
+    publish(state, stage_marker(state, "sql")?)?;
     Ok(json!({"authority":"sql", "documents":docs.len()}))
 }

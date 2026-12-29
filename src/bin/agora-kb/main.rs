@@ -26,7 +26,10 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "Offline private Agora personal collection (local owner only)")]
+#[command(
+    about = "Offline private personal collection in ~/.agora (local owner only)",
+    after_help = "Run `agora serve` once, then import Markdown notes into the personal collection. Review `agora memory audit --collection personal` before activation."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -34,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Adopt an audited import, preserving document IDs. Read the verified memory audit JSON on stdin.
+    /// Adopt a reviewed .md import, preserving IDs. Read the memory audit JSON on stdin.
     Activate,
     /// Stop SQL authoring and recover every current document into a new private directory.
     Rollback { destination: PathBuf },
@@ -54,7 +57,7 @@ enum Command {
     },
     /// Topic summaries and aliases for local journal classification.
     Topics,
-    /// Save a full note or guide from stdin. Specify --new or --expected ID@revision.
+    /// Save Markdown with YAML frontmatter from stdin. Specify --new or --expected ID@revision.
     Save {
         path: String,
         #[arg(
@@ -68,7 +71,7 @@ enum Command {
     },
     /// Replace one exact substring using {"before":...,"after":...} on stdin.
     Amend { pin: String },
-    /// Append today's top-level work bullets from stdin. Exact retries are idempotent.
+    /// Append today's bullets from stdin to Work/Journal/YYYY-MM/YYYY-MM-DD.md. Exact retries are idempotent.
     Log,
     /// Write only the generated Slack section for the collected day. Read JSON bullet array on stdin.
     Slack { day: NaiveDate },
@@ -219,27 +222,30 @@ async fn execute(db: &mut Db, command: Command, text: Option<String>) -> Result<
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let command = Cli::parse().command;
-    ensure!(
-        [
-            "AGORA_TOKEN",
-            "AGORA_THREAD",
-            "AGORA_LAUNCHED",
-            "AGORA_AUTO",
-            "AGORA_HOME",
-            "AGORA_URL",
-            "AGENT_KB_VAULT"
-        ]
-        .iter()
-        .all(|key| env::var_os(key).is_none()),
-        "Use the private local owner profile"
-    );
+    for key in [
+        "AGORA_TOKEN",
+        "AGORA_THREAD",
+        "AGORA_LAUNCHED",
+        "AGORA_AUTO",
+        "AGORA_HOME",
+        "AGORA_URL",
+        "AGENT_KB_VAULT",
+    ] {
+        ensure!(
+            env::var_os(key).is_none(),
+            "Use the private local owner profile ({key} is set)"
+        );
+    }
     let home = env::home_dir().context("Missing home")?;
     let workspace = home.join(".agora");
     let file = workspace.join("agora.db");
-    let dir = fs::symlink_metadata(&workspace)?;
+    let setup = "Run `agora serve` first to initialize ~/.agora";
+    let dir = fs::symlink_metadata(&workspace).context(setup)?;
     ensure!(
-        dir.is_dir() && dir.mode() & 0o077 == 0 && file.symlink_metadata()?.is_file(),
-        "Expected a private Agora workspace"
+        dir.is_dir()
+            && dir.mode() & 0o077 == 0
+            && file.symlink_metadata().context(setup)?.is_file(),
+        "Expected a private Agora workspace in ~/.agora (mode 0700)"
     );
     let text = matches!(
         command,
@@ -276,15 +282,18 @@ async fn main() -> Result<()> {
         .await?;
     let result = match command {
         Command::Activate => {
-            let count = authority::activate(&mut tx, &state, &text.unwrap()).await?;
+            let (count, marker) = authority::activate(&mut tx, &state, &text.unwrap()).await?;
             tx.commit().await?;
-            authority::publish(&state, "sql")?;
+            authority::publish(&state, marker)?;
             json!({"authority":"sql", "documents":count})
         }
         Command::Resume => authority::resume(&mut tx, &state).await?,
         _ => {
             ensure!(
-                fs::read_to_string(&state)?.trim_end() == "sql",
+                fs::read_to_string(&state)
+                    .context("Cannot read ~/.local/state/agora-kb/authority. For first use, see `agora-kb activate --help`")?
+                    .trim_end()
+                    == "sql",
                 "SQL authoring is inactive. Check the recovery directory"
             );
             match command {
