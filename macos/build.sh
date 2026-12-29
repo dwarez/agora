@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+contents="$1/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+xcrun swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -O macos/*.swift -o "$contents/MacOS/Agora"
+cp web/public/agora.svg "$contents/Resources/agora.svg"
+info="$contents/Info.plist"
+plutil -create xml1 "$info"
+plutil -insert CFBundleIdentifier -string local.agora.menu "$info"
+plutil -insert CFBundleName -string Agora "$info"
+plutil -insert CFBundleExecutable -string Agora "$info"
+plutil -insert CFBundlePackageType -string APPL "$info"
+plutil -insert CFBundleVersion -string 1 "$info"
+plutil -insert LSUIElement -bool YES "$info"
+codesign --force --sign - "$1"

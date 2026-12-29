@@ -37,19 +37,12 @@ launchctl print "$domain" >/dev/null
 mkdir -p "$HOME/Applications" "$agents" "$HOME/Library/Logs"
 stage=$(mktemp -d "$HOME/Applications/.agora-install.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-contents="$stage/Agora.app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources"
-xcrun swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -O macos/*.swift -o "$contents/MacOS/Agora"
-cp web/public/agora.svg "$contents/Resources/agora.svg"
-info="$contents/Info.plist"
-plutil -create xml1 "$info"
-plutil -insert CFBundleIdentifier -string "$menu" "$info"
-plutil -insert CFBundleName -string Agora "$info"
-plutil -insert CFBundleExecutable -string Agora "$info"
-plutil -insert CFBundlePackageType -string APPL "$info"
-plutil -insert CFBundleVersion -string 1 "$info"
-plutil -insert LSUIElement -bool YES "$info"
-codesign --force --sign - "$stage/Agora.app"
+if [[ -f macos/build.sh ]]; then
+    bash macos/build.sh "$stage/Agora.app"
+else
+    ditto macos/Agora.app "$stage/Agora.app"
+fi
+codesign --verify --strict -R="identifier \"$menu\"" "$stage/Agora.app"
 
 agent() {
     local file="$stage/$1.plist"

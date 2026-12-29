@@ -46,6 +46,8 @@ Use `./agora open` in a second terminal. The dashboard and omp adapter are embed
 
 ### Review a candidate
 
+The Apple Silicon build also requires Xcode Command Line Tools. After extraction, run `codesign --verify --strict macos/Agora.app`. Test the login installer only in a disposable macOS account. Confirm that uninstall leaves the workspace intact.
+
 Build from a clean checkout of the exact candidate revision. Use the same host OS, SDK, compiler, Node.js and npm versions for both builds, the checked-in lockfiles and no custom compiler flags. Keep the output directories outside the checkout. Compare `BUILD.txt` with the intended revision and toolchain. A modified checkout is for development only.
 
 ```sh

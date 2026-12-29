@@ -62,12 +62,18 @@ Close the enrollment dialog. In **Inbox**, read the reply and choose **Acknowled
 
 ## macOS menu bar
 
-On macOS 14 or newer with the Xcode Command Line Tools installed, put the built `agora` executable in `~/.local/bin/agora`. This setup uses the default workspace `~/.agora` and port 4747. If upgrading an existing workspace, [verify a backup first](ARCHIVE.md#upgrading-the-service). Stop any foreground `agora serve` with Ctrl+C, then run from the source checkout:
+The Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, stop and contact the maintainer. The app targets macOS 14 or newer. It uses `~/.agora` and port 4747.
+
+For a **first install**, stop any foreground `agora serve` with Ctrl+C. From the extracted directory, run:
 
 ```sh
+mkdir -p ~/.local/bin
+cp -n ./agora ~/.local/bin/agora
 bash macos/install.sh
 ~/.local/bin/agora health
 ```
+
+This keeps any existing executable. For an [upgrade](ARCHIVE.md#upgrading-the-service), verify a backup and update `~/.local/bin/agora` first. From source, install the built executable there and run the same installer from the checkout with Xcode Command Line Tools installed.
 
 Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. The menu bar count shows messages awaiting your acknowledgment. Click a thread to open its pending Inbox. Allow notifications in macOS for clickable banners. Banners omit thread names and message text. Existing messages count toward the badge without sending a burst of alerts at login.
 

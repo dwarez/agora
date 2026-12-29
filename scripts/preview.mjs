@@ -43,6 +43,10 @@ const revision = git('rev-parse', 'HEAD');
 const modified = git('status', '--porcelain') !== '';
 const buildInfo = [
   `Source: ${revision}${modified ? ' (modified checkout)' : ''}`,
+  ...(process.platform === 'darwin' ? [
+    execFileSync('xcrun', ['swiftc', '--version'], { encoding: 'utf8' }).split('\n')[0],
+    `macOS SDK ${execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-version'], { encoding: 'utf8' }).trim()}`,
+  ] : []),
   `Target: ${host}`, version.split('\n')[0], `Node.js ${process.version}`,
   `npm ${execFileSync('npm', ['--version'], { cwd: root, encoding: 'utf8' }).trim()}`,
 ].join('\n') + '\n';
@@ -120,6 +124,20 @@ try {
     files.push(name);
   }
   add('agora', binary, 0o755);
+  if (process.platform === 'darwin') {
+    const app = join(stage, 'Agora.app');
+    execFileSync('/bin/bash', ['macos/build.sh', app], { cwd: root });
+    add('macos/install.sh', readFileSync(join(root, 'macos/install.sh')), 0o755);
+    for (const entry of readdirSync(app, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      const data = readFileSync(path);
+      for (const prefix of paths.keys()) assert(!data.includes(`${prefix}/`), 'Local build path in menu');
+      add(`macos/${path.slice(stage.length + 1)}`, data, entry.name === 'Agora' ? 0o755 : 0o644);
+    }
+    files.sort();
+    execFileSync('codesign', ['--verify', '--strict', join(stage, 'macos/Agora.app')]);
+  }
   add('THIRD-PARTY-NOTICES.txt', text);
   add('COPYRIGHT-library.html', library);
   add('BUILD.txt', buildInfo);
