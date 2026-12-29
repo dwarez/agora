@@ -18,7 +18,8 @@ import './styles.css';
 const sessionKey = 'agora.owner';
 const fragment = new URLSearchParams(location.hash.slice(1));
 if (fragment.has('token')) {
-  history.replaceState(null, '', location.pathname + location.search);
+  const thread = fragment.get('inbox');
+  history.replaceState(thread ? { thread, page: 'Inbox' } : null, '', location.pathname + location.search);
   if (sessionStorage.getItem(sessionKey) !== fragment.get('token')) clearMemoryDrafts();
   sessionStorage.setItem(sessionKey, fragment.get('token')!);
   fragment.delete('token');

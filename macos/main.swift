@@ -11,11 +11,14 @@ final class AgoraMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withExtendedLifetime(delegate) { app.run() }
     }
 
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let status = NSMenuItem(title: "Checking Agora…", action: nil, keyEquivalent: "")
-    private let open = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "")
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let menu = NSMenu()
+    private let feed = InboxFeed()
+    private let banners = Banners()
     private let service = "gui/\(getuid())/local.agora.service"
-    private var check: URLSessionDataTask?
+    private var summary: Inbox?
+    private var connecting = true
+    private var requestedThread: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let url = Bundle.main.url(forResource: "agora", withExtension: "svg"),
@@ -25,40 +28,95 @@ final class AgoraMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
         icon.isTemplate = true
         icon.size = NSSize(width: 18, height: 18)
         item.button?.image = icon
-        item.button?.setAccessibilityLabel("Agora")
-        item.button?.toolTip = "Agora"
-        let menu = NSMenu()
+        item.button?.imagePosition = .imageLeading
+        item.button?.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         menu.delegate = self
         menu.autoenablesItems = false
-        status.isEnabled = false
-        menu.addItem(status)
-        menu.addItem(.separator())
-        open.target = self
-        menu.addItem(open)
-        menu.addItem(withTitle: "Restart Service…", action: #selector(restart), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Menu Bar App", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        check?.cancel()
-        status.title = "Checking Agora…"
-        open.isEnabled = false
-        let url = URL(string: "http://127.0.0.1:4747/health")!
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
-        check = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            if (error as? URLError)?.code == .cancelled { return }
-            let health = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
-            let online = (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == url && health?["status"] == "ok"
-            RunLoop.main.perform(inModes: [.common]) { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.status.title = online ? "Agora is running" : "Agora is offline"
-                    self?.open.isEnabled = online
-                }
+        display()
+        banners.select = { [weak self] thread in self?.showInbox(thread) }
+        banners.start()
+        feed.update = { [weak self] inbox in
+            guard let self else { return }
+            connecting = false
+            summary = inbox
+            display()
+            if let inbox {
+                banners.receive(inbox)
+                if let thread = requestedThread { showInbox(thread) }
             }
         }
-        check?.resume()
+        Task { await feed.watch() }
+    }
+
+    private var health: (String, NSColor) {
+        if connecting { return ("Connecting to Agora…", .secondaryLabelColor) }
+        guard let summary else { return ("Agora offline, retrying", .systemRed) }
+        if let reason = summary.blocked { return ("Work blocked: \(reason)", .systemYellow) }
+        return ("Agora is running", .systemGreen)
+    }
+
+    private func display() {
+        let count = summary?.count ?? 0
+        let label = count == 1 ? "1 pending message" : "\(count) pending messages"
+        let description = summary == nil ? health.0 : "\(health.0), \(label)"
+        item.button?.title = count > 0 ? " \(count)" : ""
+        item.button?.toolTip = description
+        item.button?.setAccessibilityLabel("Agora, \(description)")
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let (title, color) = health
+        let status = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        status.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor
+        ])
+        status.image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 10, height: 10)).fill()
+            return true
+        }
+        status.isEnabled = false
+        menu.addItem(.separator())
+        if let summary {
+            if summary.threads.isEmpty {
+                menu.addItem(withTitle: "No pending messages", action: nil, keyEquivalent: "").isEnabled = false
+            } else {
+                menu.addItem(.sectionHeader(title: "Pending messages"))
+                for thread in summary.threads {
+                    let row = action(thread.title, symbol: "envelope.fill", selector: #selector(selectThread(_:)))
+                    row.representedObject = thread.id
+                    row.badge = NSMenuItemBadge(count: thread.count)
+                }
+            }
+            menu.addItem(.separator())
+        }
+        action("Open Dashboard", symbol: "arrow.up.right.square", selector: #selector(openDashboard)).isEnabled = summary != nil
+        action("Restart Service…", symbol: "arrow.clockwise", selector: #selector(restart))
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Menu Bar App", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @discardableResult
+    private func action(_ title: String, symbol: String, selector: Selector) -> NSMenuItem {
+        let row = menu.addItem(withTitle: title, action: selector, keyEquivalent: "")
+        row.target = self
+        row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        return row
+    }
+
+    @objc private func selectThread(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { showInbox(id) }
+    }
+
+    private func showInbox(_ thread: String) {
+        guard let url = feed.dashboard(thread: thread) else {
+            requestedThread = thread
+            return
+        }
+        requestedThread = nil
+        NSWorkspace.shared.open(url)
     }
 
     private func run(_ executable: URL, _ arguments: [String]) {
@@ -80,7 +138,7 @@ final class AgoraMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openDashboard() {
-        run(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agora"), ["open"])
+        if let url = feed.dashboard() { NSWorkspace.shared.open(url) }
     }
 
     @objc private func restart() {

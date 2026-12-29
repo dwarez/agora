@@ -179,6 +179,14 @@ try {
   await page.reload();
   await page.getByText(incoming.body, { exact: true }).waitFor();
   assert.equal(await button('Pending').getAttribute('aria-pressed'), 'true');
+  const menuPage = await browser.newPage();
+  menuPage.setDefaultTimeout(5000);
+  await menuPage.goto(`${server.url}/#token=${owner.token}&inbox=${other}`);
+  await menuPage.getByText(incoming.body, { exact: true }).waitFor();
+  assert.equal(await menuPage.getByLabel('Thread', { exact: true }).inputValue(), other);
+  assert.equal(await button('Pending', menuPage).getAttribute('aria-pressed'), 'true');
+  assert.equal(new URL(menuPage.url()).hash, '');
+  await menuPage.close();
   assert.deepEqual((await call(owner, 'inbox', { thread: other })).messages.map(m => m.id), [incoming.id]);
   await button('Disconnect').click();
   await page.getByLabel('Owner token').waitFor();

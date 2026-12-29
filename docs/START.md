@@ -62,14 +62,18 @@ Close the enrollment dialog. In **Inbox**, read the reply and choose **Acknowled
 
 ## macOS menu bar
 
-From a source checkout with the Xcode Command Line Tools installed, put the built `agora` executable in `~/.local/bin/agora`. This setup uses the default workspace `~/.agora` and port 4747. If upgrading an existing workspace, [verify a backup first](ARCHIVE.md#upgrading-the-service). Stop any foreground `agora serve` with Ctrl+C, then run:
+On macOS 14 or newer with the Xcode Command Line Tools installed, put the built `agora` executable in `~/.local/bin/agora`. This setup uses the default workspace `~/.agora` and port 4747. If upgrading an existing workspace, [verify a backup first](ARCHIVE.md#upgrading-the-service). Stop any foreground `agora serve` with Ctrl+C, then run from the source checkout:
 
 ```sh
 bash macos/install.sh
 ~/.local/bin/agora health
 ```
 
-Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. Click the Agora icon in the menu bar to see its status, open the dashboard or restart the service after replacing the executable. Restarting interrupts active work. **Quit Menu Bar App** leaves the service running. Reopen the app from Applications or log in again. Diagnostics go to `~/Library/Logs/Agora.log`.
+Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. The menu bar count shows messages awaiting your acknowledgment. Click a thread to open its pending Inbox. Allow notifications in macOS for clickable banners. Banners omit thread names and message text. Existing messages count toward the badge without sending a burst of alerts at login.
+
+The dot in the menu is green when connected, yellow when a workspace pause or shared limit blocks work, and red when the service is unreachable. The menu shows the reason in text. You can still read messages while work is blocked.
+
+Use **Restart Service** after replacing the executable. Restarting interrupts active work. **Quit Menu Bar App** leaves the service running. Reopen the app from Applications or log in again. Diagnostics go to `~/Library/Logs/Agora.log`.
 
 To stop both jobs and remove the app, run `bash macos/install.sh --uninstall`. This leaves the executable, workspace and backups intact. Use this before returning to manual `agora serve` or performing an offline restore.
 

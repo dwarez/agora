@@ -22,7 +22,7 @@ async fn policy(db: &mut Db) -> Result<(bool, i64, Option<Budget>)> {
     Ok((paused, revision, budget))
 }
 
-pub(super) async fn denial(db: &mut Db, amount: i64) -> Result<Option<&'static str>> {
+pub(crate) async fn denial(db: &mut Db, amount: i64) -> Result<Option<&'static str>> {
     let (paused, _, cap) = policy(db).await?;
     if paused {
         return Ok(Some("Workspace paused"));

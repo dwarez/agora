@@ -25,6 +25,7 @@ use std::{
 };
 use tokio::{net::TcpListener, time};
 
+mod inbox;
 mod presence;
 mod updates;
 use presence::Presence;
@@ -294,6 +295,8 @@ struct Join {
     token: String,
     #[serde(default)]
     after: i64,
+    #[serde(default)]
+    inbox: bool,
 }
 
 async fn socket(
@@ -324,7 +327,13 @@ async fn socket(
             if let Ok(actor) =
                 identity::authenticate(&state.pool, &state.owner_hash, &join.token).await
             {
-                let _ = listen(&state, actor, &mut stream, join.after).await;
+                if join.inbox {
+                    if actor.owner() {
+                        let _ = inbox::listen(&state, &mut stream).await;
+                    }
+                } else {
+                    let _ = listen(&state, actor, &mut stream, join.after).await;
+                }
             }
         }))
 }

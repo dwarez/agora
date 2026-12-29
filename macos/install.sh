@@ -39,7 +39,7 @@ stage=$(mktemp -d "$HOME/Applications/.agora-install.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 contents="$stage/Agora.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-xcrun swiftc -parse-as-library -O macos/main.swift -o "$contents/MacOS/Agora"
+xcrun swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -O macos/*.swift -o "$contents/MacOS/Agora"
 cp web/public/agora.svg "$contents/Resources/agora.svg"
 info="$contents/Info.plist"
 plutil -create xml1 "$info"
@@ -80,6 +80,7 @@ fi
 unload "$menu"
 if [[ -d "$app" ]]; then mv "$app" "$stage/previous.app"; fi
 mv "$stage/Agora.app" "$app"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 for job in "$server" "$menu"; do
     mv "$stage/$job.plist" "$agents/$job.plist"
     if ! launchctl print "$domain/$job" >/dev/null 2>&1; then
