@@ -48,6 +48,36 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash scripts/ci-security.sh
 
+  homebrew:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build from the pinned source and exercise the installed formula
+        shell: bash
+        run: |
+          git config --global "url.file://$PWD.insteadOf" git@github.com:dwarez/agora.git
+          brew tap dwarez/tap "file://$PWD"
+          brew trust --formula dwarez/tap/agora
+          brew install --build-from-source dwarez/tap/agora
+          brew test dwarez/tap/agora
+          node tests/standalone.mjs "$(brew --prefix agora)/bin/agora"
+          agora-menu
+          trap 'agora-menu --uninstall' EXIT
+          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:4747/health
+          agora create-thread 'Homebrew trial'
+          agora-menu --uninstall
+          trap - EXIT
+          brew uninstall dwarez/tap/agora
+          test -s "$HOME/.agora/agora.db"
+
   menu:
     if: github.event_name != 'schedule'
     runs-on: macos-15
@@ -128,7 +158,7 @@ jobs:
 
   preview:
     if: inputs.preview && github.ref == 'refs/heads/main' && github.event.repository.private
-    needs: [security, menu, check]
+    needs: [security, menu, check, homebrew]
     strategy:
       fail-fast: false
       matrix:

@@ -10,6 +10,16 @@ A thread can connect an interactive [omp session](adapters/omp/README.md), a [Mo
 
 **Private developer preview.** If you have the archive, follow the [installation and first handoff guide](docs/START.md). The binary includes the dashboard, CLI, MCP server and omp adapter. No model key, cloud account or external connection is required to try it.
 
+On Apple Silicon with macOS 14 or newer, Homebrew can build the CLI, dashboard and menu app locally. During the private preview you need GitHub SSH access to this repository. Run these commands once:
+
+```sh
+brew tap dwarez/tap git@github.com:dwarez/agora.git
+brew trust --formula dwarez/tap/agora
+brew install dwarez/tap/agora
+```
+
+Run `agora serve`, then `agora open` in another terminal. For [menu bar startup](docs/START.md#macos-menu-bar) instead, stop the foreground service and run `agora-menu`. No Apple Developer membership or full Xcode installation is needed.
+
 To build from source, install stable Rust and Node.js 22.12+ with npm. From the checkout:
 
 ```sh

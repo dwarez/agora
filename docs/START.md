@@ -62,7 +62,9 @@ Close the enrollment dialog. In **Inbox**, read the reply and choose **Acknowled
 
 ## macOS menu bar
 
-The Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, stop and contact the maintainer. The app targets macOS 14 or newer. It uses `~/.agora` and port 4747.
+**Homebrew:** follow the [source installation instructions](../README.md#run-locally), stop any foreground server, then run `agora-menu`. This uses Homebrew's executable. Skip the archive commands below. After `brew upgrade dwarez/tap/agora`, rerun `agora-menu` and choose **Restart Service**. Before `brew uninstall dwarez/tap/agora`, run `agora-menu --uninstall`. Your workspace stays in `~/.agora`.
+
+**Private archive:** the Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, use the Homebrew source build. The app targets macOS 14 or newer. It uses `~/.agora` and port 4747.
 
 For a **first install**, stop any foreground `agora serve` with Ctrl+C. From the extracted directory, run:
 
