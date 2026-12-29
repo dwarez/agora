@@ -26,6 +26,7 @@ if [[ $target == macos-arm64 ]]; then
 else
     sudo unshare --net bash -ec 'ip link set lo up; exec runuser -u "$1" -- "$2" tests/standalone.mjs "$3"' _ "$(id -un)" "$(command -v node)" "$binary"
 fi
+node web/install.e2e.mjs "$preview" "$chrome"
 node tests/memory.mjs "$binary"
 node tests/field.mjs "$binary"
 node tests/endurance.mjs "$binary"

@@ -46,6 +46,8 @@ tar -xzf agora-linux-x86_64.tar.gz
 
 Use `./agora open` in a second terminal. The dashboard and omp adapter are embedded. The external `omp`, `age` and `hf` programs are needed only for their respective integrations.
 
+Run `node web/install.e2e.mjs PREVIEW_DIRECTORY /path/to/chromium` with the directory containing the archive for your platform. It uses disposable homes, an empty CLI `PATH` and a temporary browser profile to exercise the first handoff, reinstall and recovery. The macOS login job trial runs only on a fresh GitHub-hosted runner. Neither check simulates a quarantined browser download or an independent human.
+
 ### Review a candidate
 
 The Apple Silicon build also requires Xcode Command Line Tools. After extraction, run `codesign --verify --strict macos/Agora.app`. Test the login installer only in a disposable macOS account. Confirm that uninstall leaves the workspace intact.
