@@ -93,7 +93,7 @@ try {
   // Some private browsing contexts disable cross-tab messaging.
 }
 const states = {
-  idle: 'Idle', working: 'Working', waiting: 'Waiting for input',
+  idle: 'Idle', working: 'Running', waiting: 'Waiting',
   finished: 'Finished', disconnected: 'Disconnected', connected: 'Connected',
 };
 const statuses = {
@@ -145,6 +145,17 @@ document.addEventListener('keydown', event => {
   } else search.select();
 });
 
+const phases = {
+  model: 'Processing', reading: 'Reading files', searching: 'Searching code', editing: 'Editing files',
+  executing: 'Running a command', web: 'Searching the web', delegating: 'Starting agents',
+  waiting: 'Waiting for results', tool: 'Using a tool', parallel: 'Running multiple tools',
+  approval: 'Approve on computer', plan: 'Review plan on computer', question: 'Question on computer',
+};
+
+function updateDuration() {
+  $('duration').textContent = ['working', 'waiting'].includes(current.state) ? elapsed(current.since) : '';
+}
+
 function renderList() {
   const filter = search.value.trim().toLowerCase();
   const groups = new Map();
@@ -160,7 +171,8 @@ function renderList() {
     const heading = node('div', undefined, 'row');
     heading.append(node('strong', s.name));
     const meta = node('div', undefined, 'row meta');
-    meta.append(node('span', states[s.state], `state ${s.state}`), node('time', time.format(s.updated)));
+    const label = [states[s.state], phases[s.phase]].filter(Boolean).join(': ');
+    meta.append(node('span', label, `state ${s.state}`), node('time', time.format(s.updated)));
     const access = s.steer ? 'Can steer' : 'View only';
     link.append(heading, meta, node('span', `${s.history ? 'Conversation' : 'New answers only'}, ${access}`, 'hint'));
     groups.get(s.thread).append(link);
@@ -311,6 +323,21 @@ function clearHistory(status) {
   }
 }
 
+function toggle(id, open) {
+  $(id).setAttribute('aria-expanded', String(open));
+}
+
+for (const id of ['details', 'shortcuts']) {
+  $(id).onclick = () => toggle(id, $(id).getAttribute('aria-expanded') !== 'true');
+}
+
+function showChat(open) {
+  $('conversation').classList.toggle('view-chat', open);
+  $('switch-question').textContent = open ? 'Answer' : 'View chat';
+}
+
+$('switch-question').onclick = () => showChat(!$('conversation').classList.contains('view-chat'));
+
 function selectHistory() {
   const enabled = current?.history === true;
   const session = enabled && current.state !== 'disconnected' ? current.session : undefined;
@@ -318,7 +345,7 @@ function selectHistory() {
   $('history').hidden = !enabled;
   $('limited').hidden = !current || enabled || current.state === 'disconnected';
   $('activity-heading').hidden = enabled;
-  const heading = enabled ? $('history-title').parentElement : $('activity-heading');
+  const heading = enabled ? $('session-info') : $('activity-heading');
   if (copyReply.parentElement !== heading) heading.append(copyReply);
   if (session !== chat?.session) {
     chat = session ? {session} : undefined;
@@ -351,6 +378,7 @@ function trackPosition() {
 }
 
 function followLatest() {
+  if (!timeline.clientHeight) return;
   const selection = window.getSelection();
   if (chat?.follow && (selection?.isCollapsed || !timeline.contains(selection?.anchorNode))) jumpToLatest();
   else trackPosition();
@@ -414,13 +442,21 @@ function applyHistory(page, before) {
   }
   $('history-status').textContent = page.messages.length ? '' : 'No messages yet.';
   chat.revision = page.revision;
-  if (!mergeLatest(page)) {
+  const previous = messages.lastElementChild;
+  const merged = mergeLatest(page);
+  if (!merged) {
     chat.before = undefined;
     $('earlier').disabled = false;
     $('earlier').hidden = !page.more;
     messages.replaceChildren(...page.messages.map(messageNode));
     jumpToLatest();
   } else followLatest();
+  const last = messages.lastElementChild;
+  if (chat.follow && last && last !== previous && last.dataset.role === 'assistant' &&
+      last.offsetHeight > timeline.clientHeight && timeline.clientHeight) {
+    timeline.scrollTop += last.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+    trackPosition();
+  }
   copyReply.hidden = !navigator.clipboard || !lastReply();
 }
 
@@ -558,6 +594,8 @@ function applyQuestion(next) {
     $('question-intro').textContent = next.intro ?? '';
     $('question-fields').replaceChildren(question.content);
     $('ask').hidden = false;
+    showChat(false);
+    toggle('details', false);
     $('controls').scrollTop = 0;
     $('question-body').scrollTop = 0;
     answerControls();
@@ -631,7 +669,8 @@ function controls() {
   $('feedback').textContent = warning || draft.error;
   $('draft').readOnly = !!sending || !!answering || !current.steer;
   $('quick').hidden = $('draft').readOnly;
-  $('send').textContent = sending ? 'Sending…' : 'Steer session';
+  $('shortcuts').disabled = $('draft').readOnly;
+  $('send').querySelector('span').textContent = sending ? 'Sending…' : 'Steer session';
   $('send').disabled = $('draft').readOnly || !$('ask').hidden || !body || !!warning || !canSteer() || !fullAt;
 }
 
@@ -639,12 +678,18 @@ function renderMode() {
   const asking = !$('ask').hidden;
   const waiting = current.state === 'waiting';
   if (chat?.notice && (!current.steer || chat.answerState !== current.state)) chat.notice = '';
-  $('state').textContent = asking ? 'Waiting for your answer' : waiting ? 'Waiting for input on computer' : states[current.state];
+  const label = asking ? 'Waiting for your answer' : states[current.state];
+  const phase = asking ? '' : phases[current.phase] || (waiting ? 'Input needed on computer' : '');
+  if ($('state').textContent !== label) $('state').textContent = label;
+  if ($('phase').textContent !== phase) $('phase').textContent = phase;
   $('state').className = `state ${asking ? 'waiting' : current.state}`;
-  $('permission').textContent = asking ? 'Answer below or on your computer. Approvals stay on your computer.' :
-    chat?.notice || (waiting ? 'Check your computer. Approvals and plans can only be handled there.' :
+  $('switch-question').hidden = !asking;
+  updateDuration();
+  $('notice').textContent = chat?.notice || '';
+  $('permission').textContent = asking ? 'Answer here or on your computer. Approvals stay on your computer.' :
+    waiting ? 'Check your computer. Approvals and plans can only be handled there.' :
     !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
-    current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.');
+    current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.';
   $('composer').hidden = asking || (!current.steer && !draftFor(current).text);
   $('controls').hidden = !asking && $('composer').hidden;
   controls();
@@ -653,7 +698,12 @@ function renderMode() {
 function render() {
   const target = new URLSearchParams(location.hash.slice(1));
   const detail = target.has('thread') || target.has('session');
+  const previous = current?.link;
   current = view?.sessions.find(s => s.link === target.get('session'));
+  if (previous !== current?.link) {
+    toggle('details', false);
+    toggle('shortcuts', false);
+  }
   selectHistory();
   if (view && question && !canAnswer(question)) hideQuestion();
   renderMetrics(current?.metrics);
@@ -667,7 +717,7 @@ function render() {
   if (view && !detail) renderList();
   else $('sessions').replaceChildren();
   if (!current) {
-    for (const id of ['thread', 'session', 'state', 'updated', 'permission', 'feedback', 'activity']) $(id).replaceChildren();
+    for (const id of ['thread', 'session', 'state', 'phase', 'duration', 'updated', 'permission', 'feedback', 'activity']) $(id).replaceChildren();
     $('draft').value = '';
     $('send').disabled = true;
     return;
@@ -780,7 +830,10 @@ function applyView(result, started, target, before) {
     $('check').textContent = '';
     connection('Connected', true);
     if (result.unchanged !== true) render();
-    else if (current?.metrics) metric('elapsed', elapsed(current.metrics.startedAt));
+    else if (current) {
+      updateDuration();
+      if (current.metrics) metric('elapsed', elapsed(current.metrics.startedAt));
+    }
     if (chat && chat === target) applyHistory(result.conversation, before);
   }
   $('problem').textContent = '';
@@ -826,6 +879,7 @@ $('quick').onclick = event => {
   if (!prompt || draft.readOnly || $('composer').hidden) return;
   draft.value += (draft.value && !draft.value.endsWith('\n') ? '\n' : '') + prompt;
   draft.oninput();
+  toggle('shortcuts', false);
   draft.focus();
 };
 

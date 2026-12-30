@@ -327,6 +327,31 @@ test("remote final text excludes drafts, tool calls, thinking, commentary and in
   expect(replies).toEqual(["visible"]);
 });
 
+test("activity describes active tools without paths, call IDs or custom tool names", async () => {
+  const events: {state: string; phase?: string}[] = [];
+  const activity = new RemoteActivity(async event => {
+    events.push(event);
+    return {ok:true, sharing:false};
+  });
+  await activity.start(true);
+  activity.tool("private-call", "read", true);
+  await activity.report();
+  activity.tool("another", "private-plugin", true);
+  await activity.report();
+  activity.tool("private-call", "read", false);
+  await activity.report();
+  activity.tool("form", "ask", true);
+  activity.wait("approval:tool", true);
+  activity.wait("approval:tool", false);
+  activity.tool("form", "ask", false);
+  activity.tool("another", "private-plugin", false);
+  await activity.report();
+  await activity.finish();
+  expect(events.map(e => e.phase)).toEqual(["model","reading","parallel","tool","question","approval","question","tool","model",undefined]);
+  expect(JSON.stringify(events)).not.toContain("private");
+  expect(events.at(-1)?.state).toBe("finished");
+});
+
 test("remote activity keeps overlapping local prompts waiting and clips replies on UTF-8 boundaries", async () => {
   const updates: { state: string; seq: number; reply?: string }[] = [];
   const activity = new RemoteActivity(async event => {

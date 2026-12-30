@@ -81,7 +81,23 @@ function currentBrief({ binary, home, memory }: Settings): Promise<boolean> {
   });
 }
 
-type Activity = { state: "idle" | "working" | "waiting" | "finished"; seq: number; turnStart?: true; turn?: string; reply?: string };
+type Activity = {
+  state: "idle" | "working" | "waiting" | "finished"; seq: number; turnStart?: true; turn?: string; reply?: string;
+  phase?: string;
+};
+
+function toolPhase(name: string) {
+  switch (name) {
+    case "read": return "reading";
+    case "grep": case "glob": case "find": case "lsp": return "searching";
+    case "write": case "edit": case "ast_edit": return "editing";
+    case "bash": case "eval": case "debug": return "executing";
+    case "web_search": return "web";
+    case "task": return "delegating";
+    case "wait": return "waiting";
+    default: return "tool";
+  }
+}
 type Visibility = {
   display?: boolean; hidden?: boolean; synthetic?: boolean; attribution?: string;
   draft?: boolean; signal?: unknown; customType?: string; phase?: string;
@@ -244,6 +260,8 @@ export class RemoteActivity {
   private seq = 0;
   private state: Activity["state"];
   private readonly waiting = new Set<string>();
+  private readonly tools = new Map<string, string>();
+  private pendingReport?: NodeJS.Timeout;
   private turn?: { token?: string; reply?: string };
 
   constructor(private readonly send: (data: Activity) => Promise<Responses["remote_activity"]> | undefined, busy = false) {
@@ -254,10 +272,36 @@ export class RemoteActivity {
     this.turn = undefined;
   }
 
+  private phase() {
+    for (const id of this.waiting) {
+      if (id.startsWith("approval:")) return "approval";
+      if (id.startsWith("plan:")) return "plan";
+    }
+    if (this.waiting.size) return "question";
+    if (this.state !== "working") return;
+    if (!this.tools.size) return "model";
+    const first = this.tools.values().next().value;
+    for (const phase of this.tools.values()) if (phase !== first) return "parallel";
+    return first;
+  }
+
+  tool(id: string, name: string, active: boolean) {
+    if (name === "ask") return this.wait(`ask:${id}`, active);
+    const previous = this.phase();
+    if (active) this.tools.set(id, toolPhase(name));
+    else this.tools.delete(id);
+    if (!this.pendingReport && previous !== this.phase()) {
+      // A batch of fast tools should not send a heartbeat per call.
+      this.pendingReport = setTimeout(() => { void this.report(); }, 250);
+    }
+  }
+
   async report(turnStart?: true) {
+    clearTimeout(this.pendingReport);
+    this.pendingReport = undefined;
     const turn = this.turn;
     const state = this.waiting.size ? "waiting" : this.state;
-    const result = await this.send({ seq: ++this.seq, state, turnStart })?.catch(() => undefined);
+    const result = await this.send({ seq: ++this.seq, state, phase: this.phase(), turnStart })?.catch(() => undefined);
     if (!turn || this.turn !== turn) return;
     if (result?.sharing !== true) this.revoke();
     else if (turnStart) turn.token = result.turn;
@@ -273,10 +317,10 @@ export class RemoteActivity {
   }
 
   wait(id: string, pending: boolean) {
-    const wasWaiting = this.waiting.size > 0;
+    const previous = this.phase();
     if (pending) this.waiting.add(id);
     else this.waiting.delete(id);
-    if (wasWaiting !== (this.waiting.size > 0)) void this.report();
+    if (previous !== this.phase()) void this.report();
   }
 
   beginTurn() {
@@ -294,6 +338,8 @@ export class RemoteActivity {
     const turn = this.turn;
     const reply = turn?.reply;
     this.state = "finished";
+    this.tools.clear();
+    this.waiting.clear();
     // Reconfirm without content. A clear, new prompt or lease loss during this
     // round trip discards the candidate. Never retry an ambiguous reply.
     await this.report();
@@ -307,6 +353,7 @@ export class RemoteActivity {
   clear() {
     this.revoke();
     this.waiting.clear();
+    this.tools.clear();
     this.state = "idle";
     void this.report();
   }
@@ -329,10 +376,10 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
   pi.on("plan_review_requested", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, true));
   pi.on("plan_review_resolved", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, false));
   pi.on("tool_execution_start", (event, ctx) => {
-    if (event.toolName === "ask") remote(ctx)?.wait(`ask:${event.toolCallId}`, true);
+    remote(ctx)?.tool(event.toolCallId, event.toolName, true);
   });
   pi.on("tool_execution_end", (event, ctx) => {
-    if (event.toolName === "ask") remote(ctx)?.wait(`ask:${event.toolCallId}`, false);
+    remote(ctx)?.tool(event.toolCallId, event.toolName, false);
   });
   pi.on("before_agent_start", async (event, ctx) => {
     if (event.reason !== "prompt") return;

@@ -53,20 +53,31 @@
         <div id="sessions" class="stack"></div>
       </div>
       <div id="detail" class="stack" hidden>
-        <a id="threads" href="#">← Work threads</a>
+        <div class="row" id="navigation">
+          <a id="threads" href="#">← Work threads</a>
+          <button type="button" id="details" aria-expanded="false" aria-controls="session-info">Details</button>
+        </div>
         <p id="missing" hidden>This session is no longer shared with this browser.</p>
         <section id="conversation" class="stack" hidden>
           <div class="heading">
             <div id="thread" class="hint"></div>
             <h1 id="session"></h1>
-            <div class="row meta"><span id="state"></span><span id="updated"></span></div>
-            <p id="permission" class="hint"></p>
-            <dl id="metrics" hidden>
-              <div><dt>Cost (USD)</dt><dd id="cost"></dd></div>
-              <div><dt>Elapsed</dt><dd id="elapsed"></dd></div>
-              <div><dt>Context</dt><dd id="context"></dd></div>
-              <div><dt>Total</dt><dd id="tokens"></dd></div>
-            </dl>
+            <div class="row meta">
+              <div id="progress" role="status"><span id="state"></span><span id="phase"></span></div>
+              <span id="duration"></span>
+              <button type="button" id="switch-question" aria-controls="ask history" hidden>View chat</button>
+            </div>
+            <p class="hint" id="notice" role="status"></p>
+            <div id="session-info">
+              <p id="permission" class="hint"></p>
+              <dl id="metrics" hidden>
+                <div><dt>Cost (USD)</dt><dd id="cost"></dd></div>
+                <div><dt>Elapsed</dt><dd id="elapsed"></dd></div>
+                <div><dt>Context</dt><dd id="context"></dd></div>
+                <div><dt>Total</dt><dd id="tokens"></dd></div>
+              </dl>
+              <span id="updated" class="hint"></span>
+            </div>
           </div>
           <section id="limited" class="panel stack" hidden>
             <h2>New answers only</h2>
@@ -96,8 +107,9 @@
               </form>
             </div>
             <form id="composer" class="panel stack" autocomplete="off" hidden>
-              <label>Instruction
-                <textarea id="draft" required rows="3" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="What should this session do now?"></textarea>
+              <button id="shortcuts" type="button" aria-controls="quick" aria-expanded="false" aria-label="Quick prompts">+</button>
+              <label><span>Instruction</span>
+                <textarea id="draft" required rows="2" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="Message the agent…" aria-label="Instruction"></textarea>
               </label>
               <div id="quick" role="group" aria-label="Add to draft">
                 <button type="button" data-prompt="Continue.">Continue</button>
@@ -107,7 +119,10 @@
               <p id="feedback" class="warning" role="status"></p>
               <div class="row">
                 <span class="hint">May use tools, access files and incur provider costs.</span>
-                <button id="send" class="primary" disabled>Steer session</button>
+                <button id="send" class="primary" aria-label="Steer session" disabled>
+                  <span>Steer session</span>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                </button>
               </div>
             </form>
           </div>

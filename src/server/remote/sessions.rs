@@ -47,6 +47,8 @@ pub(super) struct Activity {
     seq: u64,
     pub(super) history: bool,
     pub(super) state: String,
+    phase: Option<String>,
+    since: i64,
     metrics: Option<Metrics>,
     pub(super) updated: i64,
 }
@@ -277,8 +279,14 @@ impl Device {
                 let mut view = json!(grant);
                 view["state"] = status.map_or("disconnected", |s| s.state.as_str()).into();
                 view["updated"] = status.map_or(self.last_seen, |s| s.updated).into();
-                if let Some(metrics) = status.and_then(|s| s.metrics.as_ref()) {
-                    view["metrics"] = json!(metrics);
+                if let Some(status) = status {
+                    view["since"] = status.since.into();
+                    if let Some(phase) = &status.phase {
+                        view["phase"] = json!(phase);
+                    }
+                    if let Some(metrics) = &status.metrics {
+                        view["metrics"] = json!(metrics);
+                    }
                 }
                 view["ticket"] = json!(grant.ticket.as_ref().map(|t| &t.0));
                 view["gap"] = grant.gap.into();
@@ -320,6 +328,32 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     if !matches!(state, "working" | "idle" | "waiting" | "finished") {
         return Err(Error::bad("Unknown session state"));
     }
+    let phase = match (state, body.get("phase")) {
+        (_, None | Some(Value::Null)) => None,
+        ("working", Some(Value::String(s)))
+            if matches!(
+                s.as_str(),
+                "model"
+                    | "reading"
+                    | "searching"
+                    | "editing"
+                    | "executing"
+                    | "web"
+                    | "delegating"
+                    | "waiting"
+                    | "tool"
+                    | "parallel"
+            ) =>
+        {
+            Some(s.as_str())
+        }
+        ("waiting", Some(Value::String(s)))
+            if matches!(s.as_str(), "question" | "approval" | "plan") =>
+        {
+            Some(s.as_str())
+        }
+        _ => return Err(Error::bad("Unknown activity phase")),
+    };
     let seq = body["seq"]
         .as_u64()
         .ok_or_else(|| Error::bad("Missing activity sequence"))?;
@@ -351,8 +385,12 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     }) {
         return Err(Error::bad("Invalid usage totals"));
     }
-    let changed =
-        prev.is_none_or(|p| p.state != state || p.metrics != metrics) || !body["reply"].is_null();
+    let since = prev
+        .filter(|p| p.state == state && body["turnStart"] != true)
+        .map_or_else(now, |p| p.since);
+    let changed = prev.is_none_or(|p| {
+        p.state != state || p.phase.as_deref() != phase || p.since != since || p.metrics != metrics
+    }) || !body["reply"].is_null();
     let turn = (sharing && body["turnStart"] == true).then(id);
     if sharing || changed {
         for device in remote.devices.values_mut().filter(|d| d.expires > now()) {
@@ -379,6 +417,8 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
             history: body["history"] == true,
             metrics,
             state: state.to_owned(),
+            phase: phase.map(str::to_owned),
+            since,
             updated: now(),
         },
     );

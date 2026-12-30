@@ -95,6 +95,22 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 .session .row, .meta { flex-wrap: wrap; gap: 4px 12px; }
 .session:has(.waiting) { border-left-color: var(--amber); }
 .heading { display: grid; gap: 7px; }
+#details, #shortcuts, #send svg, #switch-question { display: none; }
+.heading .meta { background: var(--panel); border-left: 3px solid var(--line); padding: 8px 12px; border-radius: 4px; }
+.heading .meta:has(.working) { border-color: var(--blue); }
+.heading .meta:has(.waiting) { border-color: var(--amber); }
+#progress { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+#state { font-weight: 600; }
+#phase:empty, #duration:empty { display: none; }
+#duration { color: var(--body); font-size: 13px; white-space: nowrap; }
+#session-info { display: grid; gap: 4px 12px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+#session-info #updated { grid-row: 2; }
+#session-info #copy-reply { grid-column: 2; grid-row: 1 / 3; }
+#session-info #metrics { grid-column: 1 / -1; }
+@media (prefers-reduced-motion: no-preference) {
+  .state.working::before { animation: pulse 1.4s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: .4; } to { opacity: 1; } }
+}
 #metrics { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 4px 0 0; padding-block: 8px; border-block: 1px solid var(--line); font-size: 13px; }
 #metrics div { display: flex; flex-wrap: wrap; gap: 0 8px; }
 #metrics dt { color: var(--muted); }
@@ -198,17 +214,62 @@ body.reading { display: flex; flex-direction: column; min-height: 100dvh; paddin
   #timeline { padding-inline: 8px; }
 }
 @media (max-width: 899px) {
+  body.reading { height: 100dvh; min-height: 0; padding-block: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom)); }
+  .reading :is(main, #workspace, #detail, #conversation, #history) { flex: 1 1 0; min-height: 0; gap: 6px; }
+  .reading :is(header, #network:has(.live), #history-title), .reading:not(:has(#details[aria-expanded=true])) footer { display: none; }
+  .reading #navigation { flex: none; }
+  .reading #details, .reading #switch-question { display: block; min-height: 44px; font-size: 13px; padding: 6px 10px; }
+  .reading #details[aria-expanded=true], .reading #shortcuts[aria-expanded=true] { color: var(--green); border-color: currentColor; }
+  .reading .heading { grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: baseline; gap: 7px 12px; }
+  .reading #thread, .reading #session { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .reading #thread { font-size: 16px; color: var(--text); font-weight: 600; }
+  .reading #session { max-width: 43vw; color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+  .reading .meta, .reading #notice, .reading #session-info { grid-column: 1 / -1; }
+  .reading .meta { flex-wrap: nowrap; padding: 9px 10px; gap: 8px; }
+  .reading #duration { flex: none; }
+  .reading .meta:has(#switch-question:not([hidden])) { padding-block: 4px; }
+  .reading .meta:has(#switch-question:not([hidden])) #duration { display: none; }
+  .reading #switch-question { color: var(--amber); }
+  .reading #detail:has(#details[aria-expanded=false]) #session-info { display: none; }
+  .reading #detail:has(#details[aria-expanded=true]) :is(#thread, #session) { white-space: normal; }
+  .reading #session-info { display: flex; flex-direction: column; align-items: stretch; max-height: 34dvh; overflow-y: auto; padding: 4px; gap: 8px; }
+  #metrics { gap: 4px 16px; font-size: 13px; }
+  .reading #history { position: relative; }
+  .reading #history > .row { position: absolute; bottom: 6px; right: 6px; min-height: 0; }
+  #latest { background: var(--raised); border-color: var(--control); }
+  .reading #timeline { flex: 1 1 0; min-height: 0; padding: 8px 2px; overscroll-behavior-y: contain; }
+  #messages { gap: 22px; }
+  .message { gap: 8px; }
+  .message[data-role="assistant"] { background: none; padding: 0; }
+  .message[data-role="assistant"] :is(pre, code) { background: var(--raised); }
+  .message p, .markdown, .reply p { font: 17px/1.58 system-ui, sans-serif; }
+  .message time { font-size: 12px; }
+  .reading #conversation:not(.view-chat):has(#ask:not([hidden])) #history,
+  .reading .view-chat #controls:has(#ask:not([hidden])) { display: none; }
+  .reading #controls:has(#ask:not([hidden])) { flex: 1; min-height: 0; overflow-y: auto; }
+  .reading #composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: end; padding: 0; background: none; border: 0; }
+  .reading #composer > .row { display: contents; }
+  .reading #composer label { grid-column: 2; grid-row: 1; }
+  .reading #composer label span, .reading #send span { display: none; }
+  .reading #shortcuts, .reading #send { display: grid; place-items: center; padding: 0; font-size: 22px; grid-row: 1; }
+  .reading #send { grid-column: 3; }
+  .reading #send svg { display: block; }
+  .reading #draft { min-height: 46px; height: auto; max-height: 20dvh; field-sizing: content; resize: none; padding: 10px; }
+  .reading :is(#feedback, #quick, #composer .hint) { grid-column: 1 / -1; }
+  .reading #composer .hint { max-width: none; }
+  .reading #shortcuts[aria-expanded=false] ~ #quick, .reading #composer:has(#draft:placeholder-shown) .hint { display: none; }
+  .reading #updates { order: -1; }
   .reading .heading { order: -2; }
-  .reading #controls:has(#ask:not([hidden])) { order: -1; }
-  #metrics { gap: 4px 16px; font-size: 12px; }
+  .reading #activity { max-height: 3rem; }
+  .reading .receipt { padding: 4px 8px; }
+  .reading .receipt .row { font-size: 12px; }
+  .reading footer { font-size: 12px; }
 }
 @media (max-width: 520px) {
   #question { padding: 12px; }
   #quick { display: grid; grid-template-columns: 1fr 1fr 1.2fr; }
   #quick button { min-height: 44px; padding: 4px; font-size: 12px; line-height: 1.3; }
-  .reading #history > .row { min-height: 36px; }
-  #latest:not([hidden]) + #copy-reply { display: none; }
-  .reading #timeline { height: 14rem; }
+  .reading #progress { gap: 2px 8px; }
 }
 @media (hover: hover) {
   .session:hover, button:not(:disabled):hover, .choice:has(input:enabled):hover { background: var(--raised); border-color: var(--muted); }

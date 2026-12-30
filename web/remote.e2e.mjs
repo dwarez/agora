@@ -99,6 +99,8 @@ async function questionsFlow(agent, other) {
   const session = agent.connection;
   await agent.activity('waiting',{history:true,metrics});
   await agent.invoke('remote_activity',{state:'waiting',seq:2,history:true,metrics:{...metrics,private:'forbidden'}},400);
+  await agent.invoke('remote_activity',{state:'working',seq:3,phase:'secret-tool'},400);
+  await agent.invoke('remote_activity',{state:'finished',seq:3,phase:'reading'},400);
   const readOnly = await pair(agent,false,true);
   const writable = await pair(agent,true,true);
   const view = {op:'view',conversation:{session}};
@@ -380,19 +382,45 @@ async function browserFlow(agent, withHistory = false) {
       await respond(tail);
       await phone.getByText(answer.text,{exact:true}).waitFor();
       assert.deepEqual(await rows.allTextContents(),[repeated.text,answer.text]);
+      assert(await phone.locator('#timeline').evaluate(el=>el.clientHeight > innerHeight * .62));
+      await phone.getByRole('button',{name:'Quick prompts'}).click();
       await phone.getByRole('button',{name:'Continue',exact:true}).click();
       assert.match(await phone.locator('#draft').inputValue(),/continue/i);
       assert.equal((await agent.invoke('inbox',{kind:'steer'})).messages.length,0);
       await phone.locator('#draft').fill('');
-      await agent.activity('waiting',{history:true,metrics});
+      await agent.activity('working',{history:true,metrics,phase:'reading'});
+      await phone.clock.fastForward(2100);
+      const long = entry('long','assistant','## Release checks\n\nThe **preview** is ready. I found two differences between the builds:\n\n- The preview uses the new configuration.\n- The production branch still uses the previous settings.\n\n'+('Read the output before continuing.\n\n'.repeat(35)));
+      await respond({messages:[answer,long],revision:'long',more:true});
+      await phone.getByText('Reading files',{exact:true}).waitFor();
+      await phone.locator('#latest').waitFor();
+      assert(await phone.locator('[data-id="long"]').evaluate(el=>Math.abs(el.getBoundingClientRect().top-document.querySelector('#timeline').getBoundingClientRect().top)<3));
+      await agent.activity('working',{history:true,metrics,phase:'editing'});
+      await phone.clock.fastForward(2100);
+      await respond({unchanged:true});
+      await phone.getByText('Editing files',{exact:true}).waitFor();
+      assert.match(await phone.locator('#duration').innerText(),/\d+s/);
+      await phone.locator('#latest').click();
+      await agent.activity('waiting',{history:true,metrics,phase:'approval'});
+      await phone.clock.fastForward(2100);
+      await respond({unchanged:true});
+      await phone.getByText('Approve on computer',{exact:true}).waitFor();
+      await agent.activity('waiting',{history:true,metrics,phase:'question'});
+      await phone.clock.fastForward(2100);
       await respond({unchanged:true},undefined,question);
       await phone.locator('#question').waitFor();
+      await phone.getByRole('button',{name:'Details',exact:true}).click();
       assert.match(await phone.locator('#cost').innerText(),/1\.25/);
       assert.equal((await phone.locator('#context').innerText()).replaceAll(',',''),'1024 / 4096 tokens (25%)');
+      await phone.locator('#details').click();
       await phone.locator('#question [name=channel][value=preview]').check();
       await phone.locator('#question [name=platform][value=linux]').check();
       await phone.locator('#question [name=platform][value=mac]').check();
       await phone.locator('#question [name=notes]').fill('Ready');
+      await phone.getByRole('button',{name:'View chat'}).click();
+      assert(await phone.locator('#timeline').isVisible());
+      await phone.getByRole('button',{name:'Answer',exact:true}).click();
+      assert.equal(await phone.locator('#question [name=notes]').inputValue(),'Ready');
       for (const [width,height] of [[375,720],[820,1180],[1024,768],[1600,920]]) {
         await phone.setViewportSize({width,height});
         const bounds = await phone.evaluate(() => {
@@ -554,6 +582,7 @@ try {
     const browserAgent = await session('Mobile','Agent');
     await browserAgent.activity('idle',{history:true});
     await browserFlow(browserAgent);
+    await browserAgent.invoke('heartbeat',{});
     await browserAgent.activity('idle',{history:true});
     await browserFlow(browserAgent,true);
   }
