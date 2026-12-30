@@ -24,6 +24,8 @@ struct Approval {
     expires: Option<i64>,
     last_seen: i64,
     grants: Vec<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<super::push::Config>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +45,7 @@ impl From<&Device> for Approval {
             name: device.name.clone(),
             expires: device.expires,
             last_seen: device.last_seen,
+            push: device.alerts.config.clone(),
             grants: device
                 .grants
                 .iter()
@@ -66,6 +69,7 @@ impl From<Approval> for Device {
             name: saved.name,
             expires: saved.expires,
             last_seen: saved.last_seen,
+            alerts: super::push::Alerts::new(saved.push),
             check: String::new(),
             revision: id(),
             grants: saved

@@ -3,6 +3,7 @@ mod channel;
 mod history;
 mod markdown;
 mod pump;
+mod push;
 mod sessions;
 mod store;
 #[cfg(test)]
@@ -42,6 +43,7 @@ pub(super) struct Remote {
     state: Mutex<State>,
     changed: Notify,
     reading: Notify,
+    outbox: push::Outbox,
 }
 
 #[derive(Default)]
@@ -66,6 +68,7 @@ struct Device {
     last_seen: i64,
     grants: Vec<Grant>,
     revision: String,
+    alerts: push::Alerts,
 }
 
 impl Device {
@@ -94,6 +97,7 @@ impl Remote {
             state: Mutex::new(state),
             changed: Notify::new(),
             reading: Notify::new(),
+            outbox: push::Outbox::new(),
         }
     }
 
@@ -162,6 +166,7 @@ impl State {
                 last_seen: now(),
                 grants: Vec::new(),
                 revision: id(),
+                alerts: Default::default(),
             },
         );
         Some(result)

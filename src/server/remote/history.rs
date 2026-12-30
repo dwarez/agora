@@ -59,6 +59,13 @@ impl Remote {
         };
         let request = device.key.open(frame)?;
         device.last_seen = now();
+        if request["op"] == "push" {
+            let response = match self.configure_push(&mut state, &frame.id, &request) {
+                Ok(alerts) => json!({"alerts":alerts}),
+                Err(error) => json!({"error":error}),
+            };
+            return state.devices.get(&frame.id)?.key.respond(frame, &response);
+        }
         let mut conversation = None;
         let answering = request["op"] == "answer";
         let managing = request["op"] == "action";

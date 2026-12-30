@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, createECDH, hkdfSync, createDecipheriv } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -234,12 +234,113 @@ async function historyFlow(agent, other, basic) {
   await pending;
 }
 
-async function restart() {
-  console.log('restart');
+async function serviceCommand(command) {
+  console.log(command);
   process.stdin.resume();
-  const [ready] = await once(process.stdin,'data');
+  const [reply] = await once(process.stdin,'data');
   process.stdin.pause();
-  assert.equal(ready.toString(),'ready\n');
+  return reply.toString();
+}
+
+async function restart() {
+  assert.equal(await serviceCommand('restart'),'ready\n');
+}
+
+function receiver(applicationServerKey) {
+  const keys = createECDH('prime256v1');
+  const auth = randomBytes(16);
+  const subscription = {
+    endpoint:`https://web.push.apple.com/${randomBytes(32).toString('base64url')}`,
+    applicationServerKey, keys:{auth:auth.toString('base64url'),p256dh:keys.generateKeys().toString('base64url')},
+  };
+  async function expectPush(event, link, status = 201) {
+    const packet = JSON.parse(await serviceCommand(`push ${status}`));
+    assert.equal(packet.endpoint,subscription.endpoint);
+    assert(+packet.ttl > 0 && +packet.ttl <= 120);
+    assert.equal(packet.encoding,'aes128gcm');
+    const [,token,key] = /^vapid t=([\w.-]+), k=([\w-]+)$/.exec(packet.auth);
+    assert.equal(key,applicationServerKey);
+    const [header,claims,sig] = token.split('.');
+    const publicKey = await crypto.subtle.importKey('raw',Buffer.from(key,'base64url'),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    assert(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},publicKey,Buffer.from(sig,'base64url'),Buffer.from(`${header}.${claims}`)));
+    const {aud,exp} = JSON.parse(Buffer.from(claims,'base64url'));
+    assert.equal(aud,new URL(packet.endpoint).origin);
+    assert(exp > Date.now()/1000 && exp < Date.now()/1000+86400);
+    const body = Buffer.from(packet.data,'base64url');
+    assert.equal(body.readUInt32BE(16),4096);
+    assert.equal(body[20],65);
+    const sender = body.subarray(21,86);
+    const info = Buffer.concat([Buffer.from('WebPush: info\0'),keys.getPublicKey(),sender]);
+    const secret = hkdfSync('sha256',keys.computeSecret(sender),auth,info,32);
+    const derive = (label,n) => hkdfSync('sha256',secret,body.subarray(0,16),`Content-Encoding: ${label}\0`,n);
+    const cipher = createDecipheriv('aes-128-gcm',derive('aes128gcm',16),derive('nonce',12));
+    cipher.setAuthTag(body.subarray(-16));
+    const text = Buffer.concat([cipher.update(body.subarray(86,-16)),cipher.final()]).toString().replace(/\0+$/,'');
+    assert(text.endsWith('\x02'));
+    assert.deepEqual(JSON.parse(text.slice(0,-1)),{event,url:`https://huggingface.co/spaces/trial/remote${link ? `#session=${link}` : ''}`});
+  }
+  return {subscription,expectPush};
+}
+
+async function notificationFlow() {
+  const agent = await session('Only shared thread','Sensitive name');
+  const other = await session('Other','Unshared');
+  await agent.activity('working');
+  const {phone,id} = await pair(agent,false);
+  const {alerts,sessions:[{link}]} = await phone({op:'view'});
+  assert.equal(alerts.enabled,false);
+  const push = (action,settings,subscription) => phone({op:'push',action,token:settings.token,subscription});
+  const setup = (await push('setup',alerts)).alerts;
+  const {subscription,expectPush} = receiver(setup.key);
+  for (const endpoint of ['http://web.push.apple.com/a','https://web.push.apple.com.example.org/test','https://127.0.0.1/test','https://web.push.apple.com@localhost/test','https://web.push.apple.com:8080/a']) {
+    assert((await push('enable',setup,{...subscription,endpoint})).error);
+  }
+  assert((await push('enable',setup,{...subscription,applicationServerKey:'different'})).error);
+  const enabled = (await push('enable',setup,subscription)).alerts;
+  assert(enabled.enabled);
+  assert((await push('enable',setup,subscription)).error);
+  assert(!(await readFile(`${home}/remote.json`,'utf8')).includes(subscription.endpoint));
+  assert(!JSON.stringify(await control('status')).includes(subscription.keys.auth));
+  await other.activity('working');
+  await other.activity('finished');
+  await agent.activity('waiting',{phase:'question'});
+  await agent.activity('waiting',{phase:'question',metrics});
+  await expectPush('input',link);
+  await agent.activity('working');
+  await agent.activity('finished');
+  await agent.activity('finished',{metrics});
+  await expectPush('finished',link);
+  await push('test',enabled);
+  await expectPush('test');
+  await restart();
+  const resumed = await agent.connect();
+  await resumed.activity('finished');
+  const saved = (await phone({op:'view'})).alerts;
+  assert(saved.enabled);
+  const test = (await push('test',saved)).alerts;
+  assert((await push('test',saved)).error);
+  await expectPush('test');
+  await resumed.activity('working');
+  await resumed.activity('waiting',{phase:'approval'});
+  await expectPush('input',link,410);
+  const gone = (await phone({op:'view'})).alerts;
+  assert(!gone.enabled && gone.issue);
+  assert((await push('test',test)).error);
+  const fresh = (await push('setup',gone)).alerts;
+  const replacement = receiver(fresh.key);
+  const active = (await push('enable',fresh,replacement.subscription)).alerts;
+  await resumed.activity('finished');
+  await control('revoke',{id});
+  await phone({op:'view'},403);
+  const second = await pair(resumed,false);
+  const again = (await second.phone({op:'view'})).alerts;
+  assert(!again.enabled && again.token !== active.token);
+  const next = (await second.phone({op:'push',action:'setup',token:again.token})).alerts;
+  const final = receiver(next.key);
+  const result = await second.phone({op:'push',action:'enable',token:next.token,subscription:final.subscription});
+  await second.phone({op:'push',action:'test',token:result.alerts.token});
+  await final.expectPush('test');
+  await control('revoke',{id:second.id});
 }
 
 async function restartFlow() {
@@ -456,6 +557,18 @@ async function browserFlow(agent, withHistory = false) {
     const search = phone.getByRole('searchbox',{name:'Find a thread'});
     await search.waitFor();
     if (other) {
+      await phone.locator('#notifications').click();
+      await phone.locator('#get-setup-code').click();
+      await phone.locator('#setup-code').waitFor();
+      const push = receiver(await phone.locator('#setup-code').inputValue());
+      await phone.locator('#return-code').fill(JSON.stringify(push.subscription));
+      await phone.locator('#enable-alerts').click();
+      await phone.locator('#test-notification').click();
+      await phone.locator('#alerts-status').filter({hasText:'Test queued'}).waitFor();
+      await push.expectPush('test');
+      await phone.locator('#disable-alerts').click();
+      await phone.locator('#get-setup-code').waitFor();
+      await phone.locator('#close-alerts').click();
       assert.equal(await phone.locator('.session').count(),2);
       await search.fill('hidden');
       await phone.getByText('No matching threads').waitFor();
@@ -777,6 +890,7 @@ try {
     await persistentBrowser();
   }
   await restartFlow();
+  await notificationFlow();
   await control('disable');
   assert.equal((await control('status')).enabled,false);
 } finally {

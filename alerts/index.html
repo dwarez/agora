@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e100f">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Agora Alerts</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./agora.svg">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header><img src="./agora.svg" width="26" height="26" alt="">Agora <span>Alerts</span></header>
+  <main>
+    <section class="stack">
+      <h1>Work notifications</h1>
+      <p>Get notified when a turn finishes or needs your input. Tap a notification to open Agora Remote.</p>
+      <noscript>Enable JavaScript to set up notifications.</noscript>
+      <p id="install" hidden></p>
+      <p id="permission" class="warning" hidden>Notifications are blocked. Allow notifications for Agora Alerts in device or browser settings, then reopen the app.</p>
+      <form class="stack" id="setup" autocomplete="off" hidden>
+        <p>On this phone, copy the setup code from Agora Remote → Work threads → Notifications.</p>
+        <label>Setup code
+          <input id="code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste setup code" aria-describedby="hint">
+        </label>
+        <p id="hint" class="hint">Use only your own setup code. Never paste a Remote pairing code here.</p>
+        <button id="enable" type="submit" class="primary">Enable notifications</button>
+      </form>
+      <div class="stack" id="subscription" hidden>
+        <p id="subscribed">This device has a push subscription.</p>
+        <div class="stack" id="finish">
+          <p>To finish setup, paste the return code into Agora Remote → Work threads → Notifications on this phone and tap Enable.</p>
+          <label>Return code
+            <textarea id="result" readonly rows="3" spellcheck="false" aria-describedby="private"></textarea>
+          </label>
+          <p id="private" class="hint">Keep this code private. Reopen this app to copy it again.</p>
+          <button id="copy" class="primary">Copy return code</button>
+          <p id="copied" role="status"></p>
+        </div>
+        <p class="hint">To change the setup code, disable notifications here first. To stop sending, also disable them in Remote.</p>
+        <button id="disable">Disable on this device</button>
+      </div>
+      <p id="status" role="status"></p>
+      <p id="problem" class="warning" role="alert"></p>
+    </section>
+    <p class="hint">Agora Alerts uses your browser’s push service. It can’t read conversations or control Remote.</p>
+  </main>
+</body>
+</html>

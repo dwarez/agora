@@ -265,7 +265,7 @@ $('rename').onclick = () => {
   $('session-name').select();
 };
 $('cancel-rename').onclick = closeRename;
-$('rename-form').onsubmit = async event => {
+$('rename-form').onsubmit = event => {
   event.preventDefault();
   if ($('save-name').disabled || document.hidden || !current?.history || !current.steer) return;
   const name = $('session-name').value.trim();
@@ -275,26 +275,17 @@ $('rename-form').onsubmit = async event => {
   }
   if (name === current.name) return closeRename();
   const {session, ticket} = current;
-  cancelRequest();
-  const controller = request = managing = new AbortController();
-  current.ticket = null;
-  fullAt = 0;
-  renderSessionName();
-  controls();
-  try {
-    const reply = await exchange(device, {op:'rename', session, ticket, name, nonce:crypto.randomUUID()}, controller);
-    if (controller !== request) return;
-    request = managing = null;
+  return manage({op:'rename', session, ticket, name, nonce:crypto.randomUUID()}, () => {
+    current.ticket = null;
+    fullAt = 0;
+    renderSessionName();
+    controls();
+  }, reply => {
     if (info.open && current?.session === session) {
       if (reply.name === name) closeRename();
       else $('rename-error').textContent = reply.error || 'Name not confirmed. Check this session again.';
     }
-    poll();
-  } catch (error) {
-    if (controller !== request) return;
-    if (error === forbidden) denied();
-    else disconnected(error);
-  }
+  });
 };
 
 let selection, managing, catalog = [];
@@ -350,29 +341,44 @@ function filterModels() {
   if (searching && !managing) loadModels();
 }
 
-async function act(action) {
-  if (managing || sending || answering || document.hidden || !canSteer() || action.expected !== current.actions?.model) return;
+async function manage(message, start, finish) {
+  if (managing || sending || answering || document.hidden || !view) return;
+  if (view.expires !== null && view.expires <= Date.now()) return denied();
   cancelRequest();
   const controller = request = managing = new AbortController();
+  start();
+  try {
+    const reply = await exchange(device, message, controller);
+    if (request !== controller) return;
+    request = managing = null;
+    finish(reply);
+    poll();
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected(error);
+  }
+}
+
+function act(action) {
+  if (!canSteer() || action.expected !== current.actions?.model) return;
   const listing = action.kind === 'models';
   const list = catalog;
   const {session, ticket} = current;
-  if (!listing) {
-    current.ticket = null;
-    fullAt = 0;
-    resetActions();
-  }
-  renderActions();
-  controls();
-  try {
-    const reply = await exchange(device, {op:'action', session, ticket, ...action}, controller);
-    if (request !== controller) return;
-    request = managing = null;
+  return manage({op:'action', session, ticket, ...action}, () => {
+    if (!listing) {
+      current.ticket = null;
+      fullAt = 0;
+      resetActions();
+    }
+    renderActions();
+    controls();
+  }, reply => {
     if (current) controls();
     if (info.open && current?.session === session) {
       renderActions();
       if (listing && reply.result === 'models') {
-        if (selection || list !== catalog) return poll();
+        if (selection || list !== catalog) return;
         $('action-status').textContent = '';
         catalog.push(...reply.models);
         $('picker').hidden = false;
@@ -384,12 +390,7 @@ async function act(action) {
           reply.result === 'unavailable' ? 'Model unavailable. Choose another model.' : 'Not confirmed. Check omp before trying again.';
       }
     }
-    poll();
-  } catch (error) {
-    if (controller !== request) return;
-    if (error === forbidden) denied();
-    else disconnected(error);
-  }
+  });
 }
 $('compact').onclick = () => reviewAction();
 function loadModels() {
@@ -399,6 +400,104 @@ $('choose-model').onclick = $('more-models').onclick = loadModels;
 $('model-filter').oninput = filterModels;
 $('cancel-action').onclick = () => { resetActions(); renderActions(); };
 $('apply-action').onclick = () => act(selection);
+
+const alertsDialog = $('alerts-dialog');
+const setupCode = $('setup-code');
+const returnCode = $('return-code');
+let resumeAlerts = false;
+
+function clearAlerts() {
+  setupCode.value = returnCode.value = '';
+  for (const id of ['copy-status', 'alerts-issue', 'alerts-status', 'alerts-error']) $(id).textContent = '';
+}
+
+function renderAlerts() {
+  const {enabled, key, issue} = view.alerts;
+  const code = enabled ? '' : key || '';
+  // A full poll must not disturb a selection or an in-progress paste.
+  if (setupCode.value !== code) {
+    clearAlerts();
+    setupCode.value = code;
+  }
+  $('alerts-state').textContent = enabled ? 'On.' : 'Off.';
+  $('alerts-state').classList.toggle('connected', enabled);
+  if ($('alerts-issue').textContent !== (issue || '')) $('alerts-issue').textContent = issue || '';
+  $('alerts-on').hidden = !enabled;
+  $('alerts-off').hidden = enabled;
+  $('get-setup-code').hidden = !!code;
+  $('alerts-setup').hidden = !code;
+  const busy = !!(managing || sending || answering);
+  for (const id of ['get-setup-code', 'enable-alerts', 'test-notification', 'disable-alerts']) $(id).disabled = busy;
+  returnCode.readOnly = busy;
+}
+
+$('notifications').onclick = () => {
+  renderAlerts();
+  alertsDialog.showModal();
+};
+$('close-alerts').onclick = () => alertsDialog.close();
+alertsDialog.onclose = () => {
+  if (!alertsDialog.open) clearAlerts();
+};
+
+$('copy-setup-code').onclick = async () => {
+  const code = setupCode.value;
+  try {
+    await navigator.clipboard.writeText(code);
+    if (setupCode.value === code) $('copy-status').textContent = 'Setup code copied.';
+  } catch {
+    if (setupCode.value !== code) return;
+    setupCode.focus();
+    setupCode.select();
+    $('copy-status').textContent = 'Copy the selected setup code manually.';
+  }
+};
+
+function pushAction(action, subscription) {
+  const message = {op:'push', action, token:view.alerts.token};
+  if (subscription) message.subscription = subscription;
+  return manage(message, () => {
+    fullAt = 0;
+    $('alerts-error').textContent = '';
+    $('alerts-status').textContent = 'Contacting Agora…';
+    renderAlerts();
+  }, reply => {
+    if (reply.alerts) view.alerts = reply.alerts;
+    if (!alertsDialog.open) return;
+    renderAlerts();
+    $('alerts-status').textContent = '';
+    if (!reply.alerts) {
+      $('alerts-error').textContent = reply.error;
+    } else if (action === 'test') {
+      $('alerts-status').textContent = 'Test queued';
+    } else if (action === 'setup') {
+      $('copy-setup-code').focus();
+    } else {
+      $('alerts-status').textContent = reply.alerts.enabled ? 'Notifications enabled.' : 'Notifications turned off.';
+      $(reply.alerts.enabled ? 'test-notification' : reply.alerts.key ? 'copy-setup-code' : 'get-setup-code').focus();
+    }
+  });
+}
+
+$('get-setup-code').onclick = () => pushAction('setup');
+$('test-notification').onclick = () => pushAction('test');
+$('disable-alerts').onclick = () => pushAction('disable');
+$('alerts-form').onsubmit = event => {
+  event.preventDefault();
+  let subscription;
+  try {
+    subscription = JSON.parse(returnCode.value);
+  } catch {
+    $('alerts-error').textContent = 'Paste the complete return code from Agora Alerts.';
+    return;
+  }
+  if (!subscription?.endpoint || !subscription.keys?.auth || !subscription.keys.p256dh ||
+      subscription.applicationServerKey !== setupCode.value) {
+    $('alerts-error').textContent = 'Use the return code from Agora Alerts for this setup code.';
+    return;
+  }
+  return pushAction('enable', subscription);
+};
 
 function positionLatest() {
   if (mobile.matches) $('identity').after($('latest'));
@@ -929,6 +1028,17 @@ function render() {
   $('expires').textContent = !view ? '' : view.expires === null ? 'Paired until revoked' : `Access expires ${time.format(view.expires)}`;
   if (info.open) $('info-expiry').textContent = $('expires').textContent;
   $('chooser').hidden = detail;
+  $('notifications').hidden = !view?.alerts;
+  if (alertsDialog.open) {
+    if (detail || !view?.alerts) {
+      alertsDialog.close();
+      clearAlerts();
+    } else renderAlerts();
+  }
+  if (view && resumeAlerts) {
+    resumeAlerts = false;
+    if (!detail && view.alerts) $('notifications').click();
+  }
   if (detail || !view) search.value = '';
   $('detail').hidden = !detail;
   $('missing').hidden = !!current;
@@ -967,6 +1077,8 @@ function clearView(keepDraft = false) {
   cancelRequest();
   hideQuestion(keepDraft);
   clearTimeout(expiryTimer);
+  // Switching to the Home Screen app pauses Remote. Remember only the open dialog.
+  resumeAlerts = keepDraft && document.hidden && (resumeAlerts || alertsDialog.open);
   view = null;
   fullAt = 0;
   $('pending').hidden = true;
@@ -1028,7 +1140,7 @@ function applyView(result, started, target, before) {
   } else {
     if (result.unchanged !== true) {
       if (!Array.isArray(result.sessions) || (result.expires !== null && !Number.isFinite(result.expires))) throw new Error('Invalid view');
-      view = {sessions: result.sessions, expires: result.expires, revision: result.revision};
+      view = {sessions: result.sessions, expires: result.expires, revision: result.revision, alerts: result.alerts};
       fullAt = started;
       for (const s of view.sessions) {
         const draft = drafts.get(route(s));

@@ -70,6 +70,24 @@ async fn paired_browser_controls_only_the_approved_live_connection() -> anyhow::
     let mut input = node.stdin.take().unwrap();
     let restarts = async {
         while let Some(command) = output.next_line().await? {
+            if let Some(status) = command.strip_prefix("push ") {
+                use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+                let (job, request) = timeout(
+                    Duration::from_secs(2),
+                    app.remote.outbox.next(&app.remote, &http),
+                )
+                .await?;
+                let packet = json!({
+                    "endpoint":request.url().as_str(),
+                    "auth":request.headers()["authorization"].to_str()?,
+                    "ttl":request.headers()["ttl"].to_str()?,
+                    "encoding":request.headers()["content-encoding"].to_str()?,
+                    "data":B64.encode(request.body().unwrap().as_bytes().unwrap()),
+                });
+                job.complete(&app.remote, Some(status.parse()?)).await;
+                input.write_all(format!("{packet}\n").as_bytes()).await?;
+                continue;
+            }
             assert_eq!(command, "restart");
             let mut tx = app.pool.begin_with("BEGIN IMMEDIATE").await?;
             identity::expire(&mut tx, true).await?;
@@ -133,6 +151,7 @@ async fn pairings_require_the_original_owner_and_release() -> anyhow::Result<()>
         expires: Some(now() + 60000),
         last_seen: now(),
         grants: vec![Grant::new(session, true, true)],
+        alerts: Default::default(),
         revision: id(),
     };
     remote.save(&deployment, std::iter::once(&device))?;
@@ -159,6 +178,7 @@ fn expired_browser_and_invite_cannot_resume() {
             expires: Some(now() - 1),
             last_seen: now(),
             grants: vec![],
+            alerts: Default::default(),
             revision: id(),
         },
     );

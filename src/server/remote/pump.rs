@@ -91,6 +91,10 @@ async fn listen(
 }
 
 pub(in crate::server) async fn run(app: App) {
+    tokio::join!(relay(&app), app.remote.outbox.deliver(&app));
+}
+
+async fn relay(app: &App) {
     let remote = &app.remote;
     let mut delay = 1;
     let mut verified = None;
@@ -109,7 +113,7 @@ pub(in crate::server) async fn run(app: App) {
         let result = tokio::select! {
             biased;
             _=remote.changed.notified()=>continue,
-            result=listen(&app,deployment,generation,verified!=Some(generation))=>result,
+            result=listen(app,deployment,generation,verified!=Some(generation))=>result,
         };
         let mut state = remote.state.lock().await;
         if state.generation != generation {

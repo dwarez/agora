@@ -44,7 +44,10 @@
     </section>
     <section id="workspace" class="stack" hidden>
       <div id="chooser" class="stack">
-        <h1>Work threads</h1>
+        <div class="row">
+          <h1>Work threads</h1>
+          <button id="notifications" aria-haspopup="dialog" aria-controls="alerts-dialog" hidden>Notifications</button>
+        </div>
         <div class="thread-search">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
           <input type="search" id="thread-search" aria-label="Find a thread" placeholder="Find a thread" autocomplete="off" spellcheck="false" aria-controls="sessions">
@@ -146,6 +149,37 @@
       <footer id="expires" class="hint"></footer>
     </section>
   </main>
+  <dialog id="alerts-dialog" aria-labelledby="alerts-title">
+    <div class="stack">
+      <div class="row"><h2 id="alerts-title">Notifications</h2><button id="close-alerts" autofocus>Close</button></div>
+      <p><strong id="alerts-state" class="state"></strong> Alerts include no thread names or messages. Agora Alerts can’t read or control your sessions.</p>
+      <p id="alerts-issue" class="warning" role="status"></p>
+      <div id="alerts-off" class="stack">
+        <p>Open the Agora Alerts Home Screen app from your workspace operator. To install it on iPhone, use Safari → Share → Add to Home Screen.</p>
+        <p class="warning">Never paste your Remote pairing code into Agora Alerts.</p>
+        <p>1. Paste the setup code into Agora Alerts and tap Enable notifications.</p>
+        <button id="get-setup-code" class="primary">Get setup code</button>
+        <div id="alerts-setup" class="stack" hidden>
+          <div class="row">
+            <input id="setup-code" aria-label="Setup code" readonly autocomplete="off" spellcheck="false">
+            <button id="copy-setup-code" aria-label="Copy setup code">Copy</button>
+          </div>
+          <p id="copy-status" class="hint" role="status"></p>
+          <form id="alerts-form" class="stack" autocomplete="off">
+            <p id="return-instructions">2. Copy the return code from Agora Alerts and paste it here.</p>
+            <textarea id="return-code" aria-label="Return code" aria-describedby="return-instructions" rows="2" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Return code"></textarea>
+            <button id="enable-alerts" type="submit" class="primary">Enable</button>
+          </form>
+        </div>
+      </div>
+      <div id="alerts-on" class="row" hidden>
+        <button id="test-notification">Test notification</button>
+        <button id="disable-alerts">Turn off</button>
+      </div>
+      <p id="alerts-status" class="hint" role="status"></p>
+      <p id="alerts-error" class="warning" role="alert"></p>
+    </div>
+  </dialog>
   <dialog id="info-dialog" aria-labelledby="info-title">
     <div class="stack">
       <div class="row"><h2 id="info-title">Session settings</h2><button id="close-info" autofocus>Close</button></div>
@@ -180,7 +214,8 @@
   <dialog id="forget-dialog" aria-labelledby="forget-title">
     <div class="stack">
       <h2 id="forget-title">Forget this browser?</h2>
-      <p>This clears your key and unsent drafts. It won’t undo instructions already sent. Revoke access on your computer to end the grant.</p>
+      <p>This clears your key and unsent drafts. It won’t undo instructions already sent.</p>
+      <p class="warning">Forgetting won’t stop notifications. Turn them off first or revoke access on your computer to end the grant.</p>
       <div class="row">
         <button id="cancel" autofocus>Cancel</button>
         <button id="confirm-forget">Forget browser</button>

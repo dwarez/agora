@@ -352,7 +352,9 @@ impl Device {
                 view
             })
             .collect();
-        Ok(json!({"expires":self.expires,"sessions":sessions,"revision":self.revision}))
+        Ok(
+            json!({"expires":self.expires,"sessions":sessions,"revision":self.revision,"alerts":self.alerts.view()}),
+        )
     }
 }
 
@@ -457,6 +459,11 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
             || p.metrics != metrics
             || p.actions != actions
     }) || !body["reply"].is_null();
+    let event = match (prev.map(|p| p.state.as_str()), state) {
+        (Some("working" | "waiting"), "finished") => Some("finished"),
+        (Some(previous), "waiting") if previous != "waiting" => Some("input"),
+        _ => None,
+    };
     let turn = (sharing && body["turnStart"] == true).then(id);
     if sharing || changed {
         for device in remote.devices.values_mut().filter(|d| d.active(now())) {
@@ -475,6 +482,9 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
                 }
             }
         }
+    }
+    if let Some(event) = event {
+        app.remote.outbox.notify(&mut remote, conn, event);
     }
     remote.activity.insert(
         conn.to_owned(),
