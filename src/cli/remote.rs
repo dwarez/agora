@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
 
@@ -21,6 +22,8 @@ pub(super) enum Remote {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Update the private Space in place and verify its bundled app
+    Update,
     /// Show local connection, device and session status without contacting HF
     Status,
     /// Stop Remote locally and keep the Space for re-enabling or removal
@@ -43,6 +46,7 @@ impl Remote {
                 );
             }
             Self::Setup { name } => setup(client, name.as_deref()).await?,
+            Self::Update => update(client).await?,
             Self::Remove => remove(client).await?,
         }
         Ok(())
@@ -176,6 +180,55 @@ async fn setup(client: &Client, name: Option<&str>) -> Result<()> {
     println!(
         "Run `agora open` to pair locally. Building or waking the Space can take a few minutes."
     );
+    Ok(())
+}
+
+async fn update(client: &Client) -> Result<()> {
+    let state = State::load(client).await?;
+    let pin = state
+        .pin
+        .as_ref()
+        .context("Run `agora remote setup` first")?;
+    let hub = Hub::login().await?;
+    hub.check_owner(&pin.space)?;
+    let info = hub.space(&pin.space).await?;
+    let current = info["sha"].as_str().unwrap();
+    println!("Private Space: {HUB}/spaces/{}", pin.space);
+    println!("This ends all pairings and enables Remote after verification.");
+    if current == pin.sha {
+        println!("Upload the bundled Remote app only, based on {current}.");
+        confirm("Update Remote?", "yes")?;
+    } else {
+        println!(
+            "The Space changed from {} to {current}. No files will be uploaded.",
+            pin.sha
+        );
+        println!(
+            "Only continue if you recognize this update. The service will check every bundled file."
+        );
+        confirm("Verify and enable this revision?", current)?;
+    }
+    ensure!(
+        State::load(client).await? == state,
+        "Remote settings changed"
+    );
+    if state.enabled {
+        client.remote("disable", json!({})).await?;
+    }
+    let disabled = State::load(client).await?;
+    ensure!(
+        !disabled.enabled && disabled.pin == state.pin,
+        "Remote settings changed"
+    );
+    let sha = if current == pin.sha {
+        hub.update(pin).await?
+    } else {
+        current.to_owned()
+    };
+    println!("Checking {sha} against the running service.");
+    client.remote("setup",json!({"space":pin.space,"previous":pin.sha,"sha":sha})).await
+        .context("Check the service version and HF build, then retry `agora remote update` to verify the upload")?;
+    println!("Remote enabled. Refresh the Space and pair again.");
     Ok(())
 }
 
@@ -361,6 +414,38 @@ impl Hub {
             "Space revision changed; refusing to use or delete it"
         );
         Ok(())
+    }
+
+    async fn update(&self, pin: &Pin) -> Result<String> {
+        self.verify_pin(pin).await?;
+        let mut payload = serde_json::to_vec(&json!({"key":"header","value":{
+            "summary":"Update Agora Remote","description":"","parentCommit":pin.sha
+        }}))?;
+        for (path, data) in agora::remote::bundle() {
+            payload.push(b'\n');
+            serde_json::to_writer(
+                &mut payload,
+                &json!({"key":"file","value":{
+                    "path":path,"encoding":"base64","content":STANDARD.encode(data)
+                }}),
+            )?;
+        }
+        let result: Value = self
+            .http
+            .post(format!("{HUB}/api/spaces/{}/commit/main", pin.space))
+            .bearer_auth(&self.token)
+            .header("content-type", "application/x-ndjson")
+            .body(payload)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let revision = result["commitOid"]
+            .as_str()
+            .filter(|s| valid_sha(s))
+            .context("HF did not confirm the update revision")?;
+        Ok(revision.to_owned())
     }
 
     async fn create(&self, id: &str) -> Result<String> {

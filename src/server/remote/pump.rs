@@ -31,16 +31,11 @@ impl Endpoint {
             "Private Space unreachable"
         );
         let frame: Frame = response.json().await?;
-        let result = {
-            let mut state = app.remote.state.lock().await;
-            if !state.awake() || state.generation != generation {
-                return Ok(());
-            }
-            state
-                .exchange(app, &frame)
-                .await
-                .unwrap_or_else(|| json!({"ticket":frame.ticket,"denied":true}))
-        };
+        let result = app
+            .remote
+            .exchange(app, &frame, generation)
+            .await
+            .unwrap_or_else(|| json!({"ticket":frame.ticket,"denied":true}));
         let status = http
             .post(format!("{}/v1/return", self.host))
             .bearer_auth(&self.bearer)

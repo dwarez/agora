@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
-import { RemoteActivity } from "./client";
+import { RemoteActivity, RemoteHistory, type BranchEntry, type BranchHeader, type BranchSource } from "./client";
 import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, promptContext, reply, type Fact, type Message } from "./model";
 
 const direct: Message = {
@@ -73,6 +73,134 @@ test("a missing heartbeat, clock rollback or suspended terminal cannot authorize
 });
 
 const answer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "answer" }] };
+
+function journal(header: BranchHeader = {}) {
+  const branch: BranchEntry[] = [];
+  let snapshots = 0;
+  const source: BranchSource = {
+    getHeader: () => header,
+    getLeafId: () => branch.at(-1)?.id ?? null,
+    getEntry: id => branch.find(entry => entry.id === id),
+    getBranch: () => { snapshots++; return branch; },
+  };
+  return {
+    source, branch,
+    get snapshots() { return snapshots; },
+    append(id: string, message?: BranchEntry["message"], type = "message") {
+      branch.push({ type, id, parentId: source.getLeafId(), timestamp: "2026-01-01T00:00:00Z", message });
+    },
+  };
+}
+
+test("remote history exports only visible prompt and final answer text, not their metadata or companions", () => {
+  const log = journal();
+  const user = { role: "user", content: "private" };
+  for (const [i, message] of [
+    { ...user, attribution: "agent" }, { ...user, customType: "notice" }, { ...user, role: "custom" },
+    { ...user, role: "developer" }, { ...user, role: "toolResult" }, { ...user, role: "signal" },
+    { ...user, synthetic: true }, { ...user, hidden: true }, { ...user, display: false },
+    { ...user, content: [{ type: "image", data: "private" }] }, { ...answer, draft: true },
+    { ...answer, stopReason: "aborted" }, { ...answer, stopReason: "toolUse" },
+    { ...answer, content: [...answer.content, { type: "toolCall" }] },
+  ].entries()) log.append(`hidden-${i}`, message);
+  log.append("extension", user, "custom_message");
+  log.append("", user);
+  log.append("prompt", { role: "user", attribution: "user", timestamp: 100, content: [
+    { type: "text", text: "  my " }, { type: "image", data: "private" }, { type: "audio", data: "private" },
+    { type: "text", text: "private", synthetic: true }, { type: "text", text: "private", hidden: true },
+    { type: "text", text: "private", attribution: "agent" }, { type: "text", text: "prompt\n" },
+  ] });
+  log.append("reply", { ...answer, content: [
+    { type: "thinking", thinking: "private" }, { type: "signal", text: "private" },
+    { type: "text", text: "private", textSignature: '{"phase":"commentary"}' },
+    { type: "text", text: "private", textSignature: '{"phase":"partial_answer"}' },
+    { type: "text", text: "done", textSignature: '{"phase":"final_answer","id":"private"}' },
+  ] });
+  const reader = new RemoteHistory(log.source);
+  const page = reader.page({});
+  if (!("messages" in page)) throw new Error("Missing history page");
+  expect(page.messages).toEqual([
+    { id: "prompt", role: "user", text: "  my prompt\n", clipped: false, at: 100 },
+    { id: "reply", role: "assistant", text: "done", clipped: false, at: Date.parse("2026-01-01T00:00:00Z") },
+  ]);
+  expect(reader.page({ before: "hidden-0" })).toEqual({ reset: true });
+});
+
+test("remote history pages repeated prompts by native ID and polls unchanged visible pages without another snapshot", () => {
+  const log = journal();
+  const reader = new RemoteHistory(log.source);
+  for (let i = 0; i < 26; i++) log.append(`${i}`, { role: "user", content: "again" });
+  const latest = reader.page({});
+  if (!("messages" in latest)) throw new Error("Missing latest page");
+  expect(latest.more).toBeTrue();
+  expect(latest.messages.map(m => m.id)).toEqual(Array.from({ length: 24 }, (_, i) => `${i + 2}`));
+  const older = reader.page({ before: latest.messages[0].id });
+  if (!("messages" in older)) throw new Error("Missing earlier page");
+  expect(older.messages.map(m => m.id)).toEqual(["0", "1"]);
+  expect(older.more).toBeFalse();
+  const snapshots = log.snapshots;
+  const since = latest.revision;
+  expect(reader.page({ since })).toEqual({ unchanged: true });
+  log.append("tool", { role: "toolResult", content: "private" });
+  log.append("count", undefined, "model_usage");
+  expect(reader.page({ since })).toEqual({ unchanged: true });
+  expect(log.snapshots).toBe(snapshots);
+  expect(reader.page({})).toEqual(latest);
+  log.append("27", answer);
+  expect(reader.page({ since })).not.toEqual({ unchanged: true });
+});
+
+test("remote history clips multibyte and JSON-escaped messages without skipping an oversized oldest item", () => {
+  const log = journal();
+  const reader = new RemoteHistory(log.source);
+  log.append("escaped", { role: "user", content: "\u0001".repeat(16_384) });
+  for (let i = 0; i < 4; i++) log.append(`${i}`, { role: "user", content: "界𐀀".repeat(4_000) });
+  const latest = reader.page({});
+  if (!("messages" in latest)) throw new Error("Missing latest page");
+  expect(latest.messages.map(m => m.id)).toEqual(["1", "2", "3"]);
+  expect(latest.more).toBeTrue();
+  expect(Buffer.byteLength(JSON.stringify(latest.messages))).toBeLessThanOrEqual(65_536);
+  for (const { text, clipped } of latest.messages) {
+    expect(clipped).toBeTrue();
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16_384);
+    expect(text).toEndWith("…");
+    expect(text).not.toContain("\uFFFD");
+  }
+  const older = reader.page({ before: "0" });
+  if (!("messages" in older)) throw new Error("Missing escaped prompt");
+  expect(older.messages.map(m => m.id)).toEqual(["escaped"]);
+  expect(older.messages[0].clipped).toBeTrue();
+  expect(Buffer.byteLength(JSON.stringify(older.messages))).toBeLessThanOrEqual(65_536);
+});
+
+test("remote history invalidates cursors on rewind and never crosses a clear or fork", () => {
+  const log = journal({ parentSession: "parent", forkedAt: "copied" });
+  const user = { role: "user", content: "prompt" };
+  log.append("copied", user);
+  log.append("mine", user);
+  log.append("old", answer);
+  const reader = new RemoteHistory(log.source);
+  const first = reader.page({});
+  if (!("messages" in first)) throw new Error("Missing latest page");
+  expect(first.messages.map(m => m.id)).toEqual(["mine", "old"]);
+  expect(reader.page({ before: "copied" })).toEqual({ reset: true });
+  log.branch.pop();
+  log.append("new", answer);
+  expect(reader.page({ before: "old" })).toEqual({ reset: true });
+  const rewind = reader.page({ since: first.revision });
+  if (!("messages" in rewind)) throw new Error("Stale branch");
+  expect(rewind.messages.map(m => m.id)).toEqual(["mine", "new"]);
+  log.append("clear", undefined, "reset_boundary");
+  expect(reader.page({ before: "mine" })).toEqual({ reset: true });
+  expect(reader.page({ since: rewind.revision })).toMatchObject({ messages: [], more: false });
+  log.append("after", user);
+  expect(reader.page({})).toMatchObject({ messages: [{ id: "after" }], more: false });
+  const fork = journal({ parentSession: "parent", forkTrigger: "fork" });
+  fork.append("inherited", user);
+  const attached = new RemoteHistory(fork.source);
+  fork.append("local", user);
+  expect(attached.page({})).toMatchObject({ messages: [{ id: "local" }], more: false });
+});
 
 test("remote sharing starts only on new prompts, not mid-turn grants or automatic continuations", async () => {
   const replies: string[] = [];

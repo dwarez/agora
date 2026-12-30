@@ -16,16 +16,24 @@ Choose **Pair a browser**. Open the private Space in the other browser and sign 
 
 Give the browser a name and compare all six digits on the two screens. If they differ, reject the request. Otherwise select up to four live sessions, choose permissions and approve locally. Invitations and pending requests each expire after five minutes. Up to eight browsers may be paired. Use a personal browser, not a shared device.
 
-- **View only** shows activity and final assistant replies from new turns. Earlier turns, hidden reasoning, tool output and conversation history are not mirrored. Visible replies can still contain private information. Answers are clipped to 16 KiB, and the most recent 12 replies within 32 KiB and four instructions per session are kept in the current browser grant.
+- **Share** shows activity and final assistant replies from new turns. Without history, each grant holds up to 12 replies within 32 KiB and the last four steering receipts for that session.
+- **Share conversation history** includes your earlier prompts and completed answers from this conversation, even from before you attached Agora. It also shows new prompts typed at the terminal or sent from a phone. Choose it separately for each browser and session. Leave it off if earlier messages contain secrets.
 - **Allow steering** lets the browser act as you in that session. An instruction can redirect work or start a model turn, use the agent's tools and access files or paid services outside Agora's budget. Local approval prompts still need someone at the computer.
 
 Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
+
+## Reading the conversation
+
+Open a shared session to see the latest messages in order. Load earlier messages as needed. While the page is open, it checks the live omp session for changes every few seconds. Reloading or reconnecting fetches the latest page from the same session. A pending steering receipt isn't a second copy of your prompt. The conversation shows what omp actually recorded.
+
+Only text from user messages and finished assistant answers is shared. No drafts, hidden reasoning, tool calls, raw tool results, private briefings or attachment files are included. Visible text can still contain sensitive information. Each message is limited to 16 KiB. Pages contain up to 24 messages within 64 KiB. `/clear` resets the shared conversation. A fork needs separate approval and excludes inherited history. When omp cannot identify where inherited messages end, sharing starts at attachment.
 
 ## Disconnect or recover
 
 - If the phone locks, reopen the same browser and wait for a fresh view. If storage is unavailable, pairing lasts only in the current tab. The Space may need time to wake up. Check `agora remote status` and your HF sign-in if it stays offline.
 - Access expires after 24 hours or a service restart. A terminal disconnect, session switch or fork does not transfer permissions to a new connection. Pair again to change sessions. Remote cannot wake a sleeping computer.
 - Revoke a lost browser in the local **Remote** dialog. **Forget** on the phone removes the browser key; it does not revoke a separate copy. Revocation prevents further access but cannot recall instructions already accepted or answers already seen.
+- After updating the local service, run `agora remote update` to upgrade the private Space in place. This ends existing pairings. Run `agora omp-install`, use `/reload` in existing terminals, refresh the Space and pair again. If the upload completed but verification was interrupted, run the update again. Confirm the new revision only if you recognize it. The service verifies the app against its bundled files before enabling access.
 - Run `agora remote disable` to revoke all grants and stop communication. `agora remote setup` can re-enable the same unchanged release. `agora remote remove` asks for the exact Space name before permanently deleting it and its history. If the Space has changed, removal refuses to delete it. Review unexpected changes in the Hub before doing anything else.
 
 ## What the Space can see

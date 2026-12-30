@@ -14,7 +14,9 @@ Run `agora serve`, then `agora omp-install` from a trusted owner shell on Unix w
 
 ## Attach an existing conversation
 
-In an idle interactive terminal with the automatic extension loaded, run `/agora attach`. Choose an existing thread or create one and confirm. Only this conversation joins. The project's saved link, other terminals and future launches stay as they were. Earlier chat is not uploaded. Thread facts and pending messages may accompany your next prompt.
+In an idle interactive terminal with the automatic extension loaded, run `/agora attach`. Choose an existing thread or create one and confirm. Only this conversation joins. The project's saved link, other terminals and future launches stay as they were. Attaching does not upload earlier chat. Thread facts and pending messages may accompany your next prompt.
+
+In [Agora Remote](../../docs/REMOTE.md), the owner can separately share the conversation with a paired browser. This includes visible prompts and completed answers from before attachment. The browser reads the live conversation, not other sessions in the thread. After updating the adapter use `/reload` before pairing.
 
 This also works after `/agora stop`, `omp --no-agora`, a session switch or a fork. A fork never inherits the original connection or private memory grant. If the extension was installed or updated after the terminal started, run `/reload` first. Use `/agora switch` instead to change the saved project link.
 

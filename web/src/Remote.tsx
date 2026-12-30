@@ -36,7 +36,7 @@ type Controls = { device: RemoteDevice; busy: boolean; run: (command: RemoteComm
 
 function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: RemoteSession[]; ready: boolean }) {
   const [verified, setVerified] = useState(false);
-  const [selection, setSelection] = useState(() => new Map<string, boolean>());
+  const [selection, setSelection] = useState(() => new Map<string, { steer: boolean; history: boolean }>());
   const threads = useMemo(() => {
     const groups = new Map<string, RemoteSession[]>();
     for (const item of sessions) {
@@ -46,13 +46,14 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     }
     return Array.from(groups);
   }, [sessions]);
-  function select(session: string, steer?: boolean) {
+  function select(session: string, access?: { steer?: boolean; history?: boolean }) {
     const next = new Map(selection);
-    if (steer === undefined) next.delete(session);
-    else next.set(session, steer);
+    if (!access) next.delete(session);
+    else next.set(session, { steer: false, history: false, ...selection.get(session), ...access });
     setSelection(next);
   }
-  const changed = sessions.reduce((count, item) => selection.has(item.session) ? count + 1 : count, 0) !== selection.size;
+  const changed = Array.from(selection).some(([id, access]) => !sessions.some(item =>
+    item.session === id && (!access.history || item.historyAvailable)));
   const canApprove = ready && !busy && verified && /^\d{6}$/.test(device.check) && selection.size > 0 && !changed;
   return <section className="stack panel pad" data-device={device.id} aria-label="Pairing request">
     <div className="row between">
@@ -64,19 +65,23 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
         onChange={event => setVerified(event.target.checked)} />
       <span>I see <code className="remote-check" data-testid="remote-check">{device.check}</code> on the other screen. Reject the request if the digits don’t match.</span>
     </label>
-    <p>Choose up to four live sessions. View only shares status and new assistant replies from now on. Replies can contain private information. Access applies only to the current session connections.</p>
+    <p>Choose up to four live sessions. By default the browser sees activity and new answers only. Sharing conversation history also shows your prompts and earlier answers, including text from before you linked the session. Both can contain secrets.</p>
     {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> locally and reload a linked omp session.</p>}
     {threads.map(([thread, items]) => <section key={thread} className="stack" data-thread={thread}>
       <strong>{items[0].title}</strong>
-      {items.map(({ session, name }) => <div key={session} className="row between" data-session={session}>
+      {items.map(({ session, name, historyAvailable }) => <div key={session} className="row between" data-session={session}>
         <label className="row"><input type="checkbox" data-testid="remote-view"
           disabled={busy || (selection.size >= 4 && !selection.has(session))} checked={selection.has(session)}
-          onChange={event => select(session, event.target.checked ? false : undefined)} />
+          onChange={event => select(session, event.target.checked ? {} : undefined)} />
           Share {name}
         </label>
+        {historyAvailable ? <label className="row"><input type="checkbox" data-testid="remote-history" aria-label={`Share conversation history for ${name}`}
+          disabled={busy || !selection.has(session)} checked={!!selection.get(session)?.history}
+          onChange={event => select(session, { history: event.target.checked })} />Share conversation history</label>
+          : <span className="hint">Update and reload omp for history.</span>}
         <label className="row"><input type="checkbox" data-testid="remote-steer" aria-label={`Allow steering ${name}`}
-          disabled={busy || !selection.has(session)} checked={selection.get(session) === true}
-          onChange={event => select(session, event.target.checked)} />Allow steering</label>
+          disabled={busy || !selection.has(session)} checked={!!selection.get(session)?.steer}
+          onChange={event => select(session, { steer: event.target.checked })} />Allow steering</label>
       </div>)}
     </section>)}
     {changed && <div role="alert" className="notice row">A selected session is no longer live.
@@ -86,7 +91,7 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     <div className="row actions">
       <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>
       <button className="primary" data-testid="remote-approve" disabled={!canApprove} onClick={() => run({
-        action: 'approve', id: device.id, grants: Array.from(selection, ([session, steer]) => ({ session, steer })),
+        action: 'approve', id: device.id, grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
       })}>Approve browser</button>
     </div>
   </section>;
@@ -104,6 +109,7 @@ function Browser({ device, busy, run }: Controls) {
     </div>
     {device.grants.map(grant => <div className="row" key={grant.session} data-session={grant.session}>
       <span className={grant.steer ? 'tag warning' : 'tag'}>{grant.steer ? 'View and steer' : 'View only'}</span>
+      {grant.history && <span className="tag">Conversation history</span>}
       <span>{grant.title} / {grant.name}</span>
     </div>)}
   </article>;

@@ -275,6 +275,9 @@ async fn command(
     if op == "remote_activity" {
         return remote::activity(&state, &actor, &body).await.map(Json);
     }
+    if op == "remote_history" {
+        return remote::history(&state, &actor, &body).await.map(Json);
+    }
     if op == "omp_presence" {
         // Keep private heartbeats out of receipts, the journal and thread notifications.
         actor.require_owner()?;
@@ -314,6 +317,9 @@ async fn command(
     let mut result = dispatch(&state.pool, &actor, &op, &body)
         .await
         .map_err(|e| e.frame("dispatch").frame("server::command"))?;
+    if op == "register" && result["steering"] == true {
+        result["history"] = true.into();
+    }
     if op == "heartbeat" {
         result["sharing"] = state
             .remote

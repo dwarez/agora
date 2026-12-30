@@ -24,7 +24,7 @@ For unattended installation use `bash install.sh --non-interactive`. It preserve
 
 ## Remote browser access
 
-`agora remote setup [--name NAME]` connects a new private personal Docker Space or re-enables the existing pinned release. `agora remote status` shows the local connection, device grants and live sessions. `agora remote disable` revokes all access without deleting the Space. `agora remote remove` asks for confirmation before deleting the pinned Space. See [pairing, permissions and recovery](REMOTE.md). Remote has its own consent, separate from `agora hf enable` and `agora hf disable`.
+`agora remote setup [--name NAME]` connects a new private personal Docker Space or re-enables the existing pinned release. `agora remote update` updates the app in place and requires pairing again. `agora remote status` shows the local connection, device grants and live sessions. `agora remote disable` revokes all access without deleting the Space. `agora remote remove` asks for confirmation before deleting the pinned Space. See [pairing, permissions and recovery](REMOTE.md). Remote has its own consent, separate from `agora hf enable` and `agora hf disable`.
 
 ## Report an error
 

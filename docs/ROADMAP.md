@@ -92,7 +92,7 @@ Steering gives the browser the practical power of typing into that agent, includ
 
 - **Pass:** an unpaired collaborator, copied link, reused pairing code, expired device and revoked open tab get no session data or control. Revocation survives a restart. No credentials or message bodies appear in relay logs, URLs or persistent storage. Remote disabled generates no relay traffic.
 
-**R2. Follow a session on mobile.** Reuse the dashboard's thread navigation and session identity. Add the missing return path from the omp adapter: idle, working, waiting for local input, finished, disconnected and last confirmed update. Let the owner explicitly share visible assistant replies from that point onward. Keep a bounded replay window locally, show gaps and render replies as untrusted text. Exclude previous conversation history, hidden context, raw tool output, private memory and unlinked sessions. Warn that visible replies can themselves contain sensitive data.
+**R2. Follow a session on mobile.** Show activity, last confirmed update and new answers by default. With separate permission for a browser and session, sync the active omp conversation in order, including earlier prompts and final answers. Load earlier pages on demand, follow local and remote turns, and respect clears and branch boundaries. Exclude hidden context, raw tool output, private memory and unlinked sessions. Warn that visible text can itself contain sensitive data.
 
 - **Pass:** run two sessions in different threads. A phone granted only one sees its changing status and answer, never the other thread's name or events. Lock and reopen the phone, switch networks and recover the same session without duplicate replies. A closed terminal shows as disconnected.
 

@@ -12,6 +12,12 @@ pub(super) struct Session {
     name: String,
     thread: String,
     title: String,
+    #[sqlx(skip)]
+    #[serde(
+        rename = "historyAvailable",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(super) history_available: bool,
 }
 
 pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
@@ -21,6 +27,7 @@ pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
 
 pub(super) struct Activity {
     seq: u64,
+    pub(super) history: bool,
     state: String,
     pub(super) updated: i64,
 }
@@ -46,12 +53,13 @@ struct Receipt {
 pub(super) struct Grant {
     link: String,
     #[serde(flatten)]
-    session: Session,
+    pub(super) session: Session,
     steer: bool,
+    pub(super) history: bool,
     #[serde(skip)]
     turn: Option<String>,
     #[serde(skip)]
-    connected: bool,
+    pub(super) connected: bool,
     #[serde(skip)]
     ticket: Option<(String, i64)>,
     #[serde(skip)]
@@ -63,10 +71,11 @@ pub(super) struct Grant {
 }
 
 impl Grant {
-    pub fn new(session: Session, steer: bool) -> Self {
+    pub fn new(session: Session, steer: bool, history: bool) -> Self {
         Grant {
             session,
             steer,
+            history,
             link: id(),
             turn: None,
             connected: true,
@@ -233,17 +242,29 @@ impl Device {
 
 impl State {
     pub fn sharing(&self, connection: &str) -> bool {
-        self.devices
-            .values()
-            .any(|d| d.expires > now() && d.grants.iter().any(|g| g.session.session == connection))
+        self.devices.values().any(|d| {
+            d.expires > now()
+                && d.grants
+                    .iter()
+                    .any(|g| !g.history && g.session.session == connection)
+        })
     }
 }
 
-pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) -> Result<Value> {
+pub(super) async fn connection<'a>(app: &App, actor: &Actor, body: &'a Value) -> Result<&'a str> {
     let conn = text(body, "connection", 64)?;
     if actor.owner() || actor.thread.as_deref() != body["thread"].as_str() {
         return Err(Error::unauthorized());
     }
+    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections c JOIN actors a ON c.actor=a.id WHERE c.id=? AND c.actor=? AND c.expires>? AND a.harness=? AND a.revoked=0)")
+        .bind(conn).bind(&actor.id).bind(now()).bind(identity::STEERING).fetch_one(&app.pool).await?;
+    if !valid {
+        return Err(Error::conflict("Session disconnected"));
+    }
+    Ok(conn)
+}
+
+pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) -> Result<Value> {
     let state = text(body, "state", 16)?;
     if !matches!(state, "working" | "idle" | "waiting" | "finished") {
         return Err(Error::bad("Unknown session state"));
@@ -252,11 +273,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         .as_u64()
         .ok_or_else(|| Error::bad("Missing activity sequence"))?;
     let mut remote = app.remote.state.lock().await;
-    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections c JOIN actors a ON c.actor=a.id WHERE c.id=? AND c.actor=? AND c.expires>? AND a.harness=? AND a.revoked=0)")
-        .bind(conn).bind(&actor.id).bind(now()).bind(identity::STEERING).fetch_one(&app.pool).await?;
-    if !valid {
-        return Err(Error::conflict("Session disconnected"));
-    }
+    let conn = connection(app, actor, body).await?;
     let sharing = remote.sharing(conn);
     let prev = remote.activity.get(conn);
     if prev.is_some_and(|p| p.seq >= seq) {
@@ -264,10 +281,10 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     }
     let changed = prev.is_none_or(|p| p.state != state) || !body["reply"].is_null();
     let turn = (sharing && body["turnStart"] == true).then(id);
-    if sharing {
+    if sharing || changed {
         for device in remote.devices.values_mut().filter(|d| d.expires > now()) {
             if let Some(grant) = device.grant(conn) {
-                if body["turnStart"] == true {
+                if !grant.history && body["turnStart"] == true {
                     grant.turn = turn.clone();
                 }
                 if !body["reply"].is_null() {
@@ -283,6 +300,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         conn.to_owned(),
         Activity {
             seq,
+            history: body["history"] == true,
             state: state.to_owned(),
             updated: now(),
         },

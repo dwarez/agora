@@ -78,7 +78,7 @@ function storage(operation) {
 }
 
 let device, stopped = false;
-let view, current, fullAt, pollTimer, expiryTimer, request, sending;
+let view, current, chat, fullAt, pollTimer, expiryTimer, request, sending;
 let retryDelay = 2000;
 const drafts = new Map();
 let channel;
@@ -126,7 +126,8 @@ function renderList() {
     heading.append(node('strong', s.name));
     const meta = node('div', undefined, 'row meta');
     meta.append(node('span', states[s.state], `state ${s.state}`), node('time', time.format(s.updated)));
-    link.append(heading, meta, node('span', s.steer ? 'Can steer' : 'View only', 'hint'));
+    const access = s.steer ? 'Can steer' : 'View only';
+    link.append(heading, meta, node('span', s.history ? `${access} · Conversation` : access, 'hint'));
     groups.get(s.thread).append(link);
   }
   $('sessions').replaceChildren(...groups.values());
@@ -151,10 +152,133 @@ function renderActivity(draft) {
     if (receipt) article.dataset.status = item.status;
     const heading = node('div', undefined, 'row');
     heading.append(node('strong', receipt ? `Instruction: ${statuses[item.status]}` : 'Assistant reply'), node('time', time.format(item.at)));
-    article.append(heading, node('p', receipt ? item.body : item.text));
+    article.append(heading);
+    if (!current.history) article.append(node('p', receipt ? item.body : item.text));
     return article;
   }));
-  if (!entries.length) $('activity').append(node('p', 'No shared replies or instructions yet.'));
+  $('activity').hidden = current.history && !entries.length;
+  if (!current.history && !entries.length) $('activity').append(node('p', 'No shared replies or instructions yet.'));
+}
+
+const timeline = $('timeline');
+const messages = $('messages');
+
+function clearHistory(status) {
+  if (messages.firstElementChild) messages.replaceChildren();
+  if ($('history-status').textContent !== status) $('history-status').textContent = status;
+  $('earlier').hidden = $('latest').hidden = true;
+  $('earlier').disabled = false;
+  if (chat) {
+    chat.revision = chat.before = undefined;
+    chat.follow = true;
+  }
+}
+
+function selectHistory() {
+  const enabled = current?.history === true;
+  const session = enabled && current.state !== 'disconnected' ? current.session : undefined;
+  document.body.classList.toggle('reading', enabled);
+  $('history').hidden = !enabled;
+  $('activity-heading').hidden = enabled;
+  if (session !== chat?.session) {
+    chat = session ? {session} : undefined;
+    clearHistory(session ? 'Waiting for the conversation…' : '');
+  }
+  if (enabled && !session) $('history-status').textContent = 'Session disconnected. Waiting for a live conversation…';
+}
+
+function messageNode(message) {
+  const article = node('article', undefined, 'message');
+  article.dataset.id = message.id;
+  article.dataset.role = message.role;
+  const heading = node('div', undefined, 'row');
+  heading.append(node('strong', message.role === 'user' ? 'You' : 'Assistant'), node('time', time.format(message.at)));
+  article.append(heading, node('p', message.text));
+  if (message.clipped) article.append(node('span', 'Message clipped', 'warning'));
+  return article;
+}
+
+function jumpToLatest() {
+  timeline.scrollTop = timeline.scrollHeight;
+  $('latest').hidden = true;
+  chat.follow = true;
+}
+
+function trackPosition() {
+  if (!chat) return;
+  chat.follow = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 24;
+  $('latest').hidden = chat.follow;
+}
+
+function followLatest() {
+  const selection = window.getSelection();
+  if (chat?.follow && (selection?.isCollapsed || !timeline.contains(selection?.anchorNode))) jumpToLatest();
+  else trackPosition();
+}
+
+$('latest').onclick = jumpToLatest;
+timeline.onscroll = trackPosition;
+new ResizeObserver(followLatest).observe(timeline);
+
+$('earlier').onclick = () => {
+  chat.before = messages.firstElementChild.dataset.id;
+  $('earlier').disabled = true;
+  poll();
+};
+
+// The new page must begin with a contiguous suffix ending at our last message.
+// Otherwise we missed a page or changed branches; never stitch across a gap.
+function mergeLatest(page) {
+  let cursor = messages.lastElementChild;
+  const end = page.messages.findIndex(m => m.id === cursor?.dataset.id);
+  if (end < 0) return false;
+  for (let i = end; i >= 0; i--) {
+    if (cursor?.dataset.id !== page.messages[i].id) return false;
+    cursor = cursor.previousElementSibling;
+  }
+  if (cursor && !page.more) return false;
+  if (!cursor) $('earlier').hidden = !page.more;
+  cursor = messages.lastElementChild;
+  for (let i = end; i >= 0; i--) {
+    const m = page.messages[i];
+    const previous = cursor.previousElementSibling;
+    if (cursor.querySelector('p').textContent !== m.text || !!cursor.querySelector('.warning') !== m.clipped ||
+        cursor.dataset.role !== m.role || cursor.querySelector('time').textContent !== time.format(m.at)) {
+      cursor.replaceWith(messageNode(m));
+    }
+    cursor = previous;
+  }
+  for (let i = end + 1; i < page.messages.length; i++) messages.append(messageNode(page.messages[i]));
+  return true;
+}
+
+function applyHistory(page, before) {
+  if (!page || page.session !== chat.session || page.unavailable) {
+    return clearHistory('No live conversation available. Retrying…');
+  }
+  if (page.reset) return clearHistory('Conversation changed. Reloading…');
+  if (page.unchanged || (!before && page.revision === chat.revision)) return;
+  if (before) {
+    const first = messages.firstElementChild;
+    if (page.before !== before || first?.dataset.id !== before) return clearHistory('Conversation changed. Reloading…');
+    const top = first.getBoundingClientRect().top;
+    messages.prepend(...page.messages.map(messageNode));
+    $('earlier').hidden = !page.more;
+    $('earlier').disabled = false;
+    chat.before = undefined;
+    timeline.scrollTop += first.getBoundingClientRect().top - top;
+    trackPosition();
+    return;
+  }
+  $('history-status').textContent = page.messages.length ? '' : 'No messages yet.';
+  chat.revision = page.revision;
+  if (!mergeLatest(page)) {
+    chat.before = undefined;
+    $('earlier').disabled = false;
+    $('earlier').hidden = !page.more;
+    messages.replaceChildren(...page.messages.map(messageNode));
+    jumpToLatest();
+  } else followLatest();
 }
 
 function canSteer() {
@@ -181,6 +305,7 @@ function render() {
   const target = new URLSearchParams(location.hash.slice(1));
   const detail = target.has('thread') || target.has('session');
   current = view?.sessions.find(s => s.link === target.get('session'));
+  selectHistory();
   $('workspace').hidden = !view;
   $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
   $('chooser').hidden = detail;
@@ -202,7 +327,7 @@ function render() {
   $('updated').textContent = `Updated ${time.format(current.updated)}`;
   $('permission').textContent = !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
     current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.';
-  $('gap').hidden = !current.gap;
+  $('gap').hidden = current.history || !current.gap;
   const draft = draftFor(current);
   $('composer').hidden = !current.steer && !draft.text;
   if ($('draft').value !== draft.text) $('draft').value = draft.text;
@@ -253,7 +378,7 @@ function pending() {
   $('pending').hidden = false;
 }
 
-function applyView(result, started) {
+function applyView(result, started, target, before) {
   if (result.pending === true) {
     if (result.check !== device.check) return denied();
     clearView();
@@ -261,7 +386,7 @@ function applyView(result, started) {
   } else {
     if (result.unchanged !== true) {
       if (!Array.isArray(result.sessions) || !Number.isFinite(result.expires)) throw new Error('Invalid view');
-      view = result;
+      view = {sessions: result.sessions, expires: result.expires, revision: result.revision};
       fullAt = started;
       for (const s of view.sessions) {
         const draft = drafts.get(route(s));
@@ -281,10 +406,13 @@ function applyView(result, started) {
     $('check').textContent = '';
     connection('Connected', true);
     if (result.unchanged !== true) render();
+    if (chat && chat === target) applyHistory(result.conversation, before);
   }
   $('problem').textContent = '';
   retryDelay = 2000;
-  pollTimer = setTimeout(poll, retryDelay);
+  // Fetch a newly granted session, a queued older page, or the tail after paging.
+  const immediate = chat && (chat !== target || chat.before || before);
+  pollTimer = setTimeout(poll, immediate ? 0 : retryDelay);
 }
 
 async function poll() {
@@ -296,9 +424,12 @@ async function poll() {
   // Refresh even an unchanged session before its 30-second steering ticket ages out.
   const since = fullAt && started - fullAt < 20000 ? view.revision : undefined;
   try {
-    const result = await exchange(device, {op: 'view', since}, controller);
+    const target = chat;
+    const before = target?.before;
+    const conversation = target && {session: target.session, before, since: before ? undefined : target.revision};
+    const result = await exchange(device, {op: 'view', since, conversation}, controller);
     if (controller !== request) return;
-    applyView(result, started);
+    applyView(result, started, target, before);
     request = null;
   } catch (error) {
     if (controller !== request) return;
@@ -474,8 +605,13 @@ window.addEventListener('hashchange', () => {
     start();
   } else if (view) {
     if (!location.hash || view.sessions.some(s => location.hash === '#' + route(s))) syncLink();
+    const previous = chat;
     render();
     window.scrollTo(0, 0);
+    if (chat !== previous && !sending) {
+      cancelRequest();
+      poll();
+    }
   }
 });
 

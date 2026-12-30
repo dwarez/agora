@@ -6,11 +6,13 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { briefing, eligible, leaseStatus, notifications, promptContext, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
 
 type QueueState = typeof queueStates[number];
+type HistoryRequest = { id: string; before?: string; since?: string };
 
 interface Responses {
-  register: { connection: string; steering?: boolean };
+  register: { connection: string; steering?: boolean; history?: boolean };
   heartbeat: { ok: true; sharing?: boolean };
   remote_activity: { ok: true; sharing: boolean; turn?: string };
+  remote_history: { ok: true; request?: HistoryRequest };
   disconnect: { ok: true };
   snapshot: { me: { id: string; name: string }; agents: { id: string; name: string }[]; threads: { id: string; title: string }[]; worker: {enabled: boolean; pending: number; completed: number} };
   message: { message: Message; replies: Message[]; more: boolean };
@@ -62,32 +64,161 @@ function currentBrief({ binary, home, memory }: Settings): Promise<boolean> {
 }
 
 type Activity = { state: "idle" | "working" | "waiting" | "finished"; seq: number; turnStart?: true; turn?: string; reply?: string };
-type Answer = { role: string; stopReason?: string; content?: unknown; display?: boolean; hidden?: boolean; synthetic?: boolean };
+type Visibility = {
+  display?: boolean; hidden?: boolean; synthetic?: boolean; attribution?: string;
+  draft?: boolean; signal?: unknown; customType?: string; phase?: string;
+};
+type Answer = Visibility & { role: string; stopReason?: string; content?: unknown; timestamp?: number };
 
-function visibleAnswer(message: Answer) {
-  if (message.role !== "assistant" || message.stopReason !== "stop" || message.hidden ||
-      message.display === false || message.synthetic || !Array.isArray(message.content)) return;
-  const limit = 16 * 1024;
-  let text = "";
-  for (const block of message.content) {
-    if (!block || block.type === "toolCall") return;
-    if (block.type !== "text" || block.hidden || block.display === false || typeof block.text !== "string") continue;
-    // Responses may put commentary and partial answers alongside the final text.
-    if (typeof block.textSignature === "string" && block.textSignature.startsWith("{")) {
-      try {
-        const { phase } = JSON.parse(block.textSignature);
-        if (phase !== undefined && phase !== "final_answer") continue;
-      } catch {
-        continue;
-      }
-    }
-    if (text.length <= limit) text += block.text.slice(0, limit + 1 - text.length);
-  }
-  if (!text.trim()) return;
-  if (Buffer.byteLength(text) <= limit) return text;
+function visible(item: Visibility) {
+  return !item.hidden && item.display !== false && !item.synthetic && !item.draft && !item.signal &&
+    item.customType === undefined && (item.attribution === undefined || item.attribution === "user") &&
+    (item.phase === undefined || item.phase === "final_answer");
+}
+
+function clippedText(text: string, limit: number) {
   const prefix = Buffer.allocUnsafe(limit - 3);
   const bytes = prefix.write(text, "utf8");
   return prefix.toString("utf8", 0, bytes) + "…";
+}
+
+function visibleText(message: Answer) {
+  if (!visible(message)) return;
+  const limit = 16 * 1024;
+  let text = "";
+  if (message.role === "user" && typeof message.content === "string") {
+    text = message.content.slice(0, limit + 1);
+  } else {
+    if (message.role !== "user" && !(message.role === "assistant" && message.stopReason === "stop")) return;
+    if (!Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      if (!block || block.type === "toolCall") return;
+      if (block.type !== "text" || !visible(block) || typeof block.text !== "string") continue;
+      // Responses may put commentary and partial answers alongside the final text.
+      if (typeof block.textSignature === "string" && block.textSignature.startsWith("{")) {
+        try {
+          const { phase } = JSON.parse(block.textSignature);
+          if (phase !== undefined && phase !== "final_answer") continue;
+        } catch {
+          continue;
+        }
+      }
+      if (text.length <= limit) text += block.text.slice(0, limit + 1 - text.length);
+    }
+  }
+  if (!text.trim()) return;
+  const clipped = Buffer.byteLength(text) > limit;
+  return { text: clipped ? clippedText(text, limit) : text, clipped };
+}
+
+export type BranchEntry = {
+  id: string; parentId: string | null; timestamp: string; type: string;
+  message?: Answer; customType?: string;
+};
+export type BranchHeader = {
+  parentSession?: string; forkTrigger?: string; forkedAt?: string | null; inheritedThroughEntryId?: string;
+};
+export interface BranchSource {
+  getHeader(): BranchHeader | null;
+  getLeafId(): string | null;
+  getEntry(id: string): BranchEntry | undefined;
+  getBranch(): readonly BranchEntry[];
+}
+type HistoryMessage = { id: string; role: "user" | "assistant"; text: string; at: number; clipped: boolean };
+type HistoryPage = { revision: string; messages: HistoryMessage[]; more: boolean } |
+  { unchanged: true } | { reset: true } | { unavailable: true };
+
+function historyMessage({ type, id, timestamp, message }: BranchEntry): HistoryMessage | undefined {
+  if (type !== "message" || !message || (message.role !== "user" && message.role !== "assistant") ||
+      typeof id !== "string" || !id || Buffer.byteLength(id) > 128) return;
+  const content = visibleText(message);
+  if (!content) return;
+  const at = message.timestamp ?? Date.parse(timestamp);
+  if (Number.isSafeInteger(at) && at >= 0) return { id, role: message.role, at, ...content };
+}
+
+// The native journal is append-only. Retain only the boundary and the latest
+// page fingerprint, never a transcript or a copy of the session's entries.
+export class RemoteHistory {
+  private readonly boundary?: string | null;
+  private latest?: { leaf: string | null; revision: string };
+
+  constructor(private readonly source: BranchSource) {
+    const header = source.getHeader();
+    // A deliberate /fork can inherit an older /tan's spend marker. Without
+    // an exact cut, share only entries appended after explicit attachment.
+    if (header?.forkedAt !== undefined) this.boundary = header.forkedAt;
+    else if (header?.parentSession && header.forkTrigger !== "linked" &&
+             !(header.forkTrigger === "tan" && header.inheritedThroughEntryId)) {
+      this.boundary = source.getLeafId();
+    } else this.boundary = header?.inheritedThroughEntryId;
+  }
+
+  page({ before, since }: Pick<HistoryRequest, "before" | "since">): HistoryPage {
+    const leaf = this.source.getLeafId();
+    if (!before && this.latest && since === this.latest.revision) {
+      // A stream of tool results and bookkeeping doesn't change the page.
+      let id = leaf;
+      while (id && id !== this.latest.leaf) {
+        const entry = this.source.getEntry(id);
+        if (!entry || entry.type === "reset_boundary" || entry.customType === "tan-fork-boundary" || historyMessage(entry)) break;
+        id = entry.parentId;
+      }
+      if (id === this.latest.leaf) {
+        this.latest.leaf = leaf;
+        return { unchanged: true };
+      }
+    }
+
+    const branch = this.source.getBranch();
+    if ((branch.at(-1)?.id ?? null) !== leaf) return { unavailable: true };
+    const cut = this.boundary ? branch.findLastIndex(entry => entry.id === this.boundary) : -1;
+    if (this.boundary && cut < 0) return before ? { reset: true } : { unavailable: true };
+    const messages: HistoryMessage[] = [];
+    const hash = createHash("sha256");
+    let bytes = 2; // JSON array brackets
+    let more = false;
+    let seeking = before !== undefined;
+    for (let i = branch.length - 1; i > cut; i--) {
+      const entry = branch[i];
+      if (entry.type === "reset_boundary" ||
+          (entry.type === "custom" && entry.customType === "tan-fork-boundary")) break;
+      if (seeking && entry.id !== before) continue;
+      const message = historyMessage(entry);
+      if (!message) continue;
+      if (seeking) {
+        seeking = false;
+        continue;
+      }
+      if (messages.length === 24) {
+        more = true;
+        break;
+      }
+      let encoded = JSON.stringify(message);
+      let size = Buffer.byteLength(encoded);
+      if (bytes + size + (messages.length ? 1 : 0) > 64 * 1024) {
+        if (messages.length) {
+          more = true;
+          break;
+        }
+        // Even a single message can overflow with six-byte JSON escapes.
+        message.text = clippedText(message.text, 10 * 1024);
+        message.clipped = true;
+        encoded = JSON.stringify(message);
+        size = Buffer.byteLength(encoded);
+      }
+      bytes += size + (messages.length ? 1 : 0);
+      hash.update(encoded);
+      messages.push(message);
+    }
+    if (seeking) return { reset: true };
+    const revision = hash.update(more ? "1" : "0").digest("hex");
+    if (!before) {
+      this.latest = { leaf, revision };
+      if (since === revision) return { unchanged: true };
+    }
+    return { revision, messages: messages.reverse(), more };
+  }
 }
 
 // One instance per lease. A positive heartbeat must never arm an already-running prompt.
@@ -138,7 +269,7 @@ export class RemoteActivity {
   }
 
   answer(message?: Answer) {
-    if (this.turn?.token) this.turn.reply = message && visibleAnswer(message);
+    if (this.turn?.token) this.turn.reply = message?.role === "assistant" ? visibleText(message)?.text : undefined;
   }
 
   async finish() {
@@ -248,6 +379,8 @@ export class Agora {
   private registerNonce = crypto.randomUUID();
   private connection?: string;
   private activity?: RemoteActivity;
+  private history?: RemoteHistory;
+  private historyPoll?: AbortController;
   private steering?: string;
   private listening = false;
   private renewed = 0;
@@ -286,9 +419,10 @@ export class Agora {
     const doc = { id, revision: z.number(), path: id };
     const citation = { ...doc, thread: id, source: z.string().nullable() };
     this.schemas = {
-      register: z.object({ connection: id, steering: z.boolean().optional() }), disconnect: ok,
+      register: z.object({ connection: id, steering: z.boolean().optional(), history: z.boolean().optional() }), disconnect: ok,
       heartbeat: z.object({ ok: z.literal(true), sharing: z.boolean().optional() }),
       remote_activity: z.object({ ok: z.literal(true), sharing: z.boolean(), turn: id.optional() }),
+      remote_history: z.object({ ok: z.literal(true), request: z.object({ id, before: id.optional(), since: id.optional() }).optional() }),
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
       history: z.object({ messages: z.array(message) }),
@@ -328,7 +462,7 @@ export class Agora {
       if (!response.ok) {
         const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
           ? result.error : `HTTP ${response.status}`;
-        if (op !== "disconnect" && op !== "remote_activity" &&
+        if (op !== "disconnect" && op !== "remote_activity" && op !== "remote_history" &&
             (response.status === 401 || (op === "heartbeat" && response.status === 403))) {
           await Promise.all([this.close(), this.disable(this)]);
           this.ctx.ui.notify(`Agora disabled: ${message}`, "warning");
@@ -385,20 +519,52 @@ export class Agora {
       }, 1_000);
       this.connection = registration.connection;
       const { connection } = registration;
+      const source = this.ctx.sessionManager;
+      const history = registration.history && this.ctx.hasUI && this.owns(this.ctx) &&
+        typeof source.getBranch === "function" && typeof source.getLeafId === "function" && typeof source.getEntry === "function"
+        ? true : undefined;
+      this.history = history ? this.history ?? new RemoteHistory(source) : undefined;
       this.activity = new RemoteActivity(data => this.live(this.ctx) === connection
-        ? this.request("remote_activity", { connection, ...data }, 1_000) : undefined, !this.ctx.isIdle());
+        ? this.request("remote_activity", { connection, history, ...data }, 1_000) : undefined, !this.ctx.isIdle());
       this.steering = registration.steering ? registration.connection : undefined;
       this.registerNonce = crypto.randomUUID();
     }
     const now = Date.now();
     const lease = leaseStatus(this.renewed, now);
     if (lease !== "current") {
-      if (lease === "stale") this.activity?.revoke();
+      if (lease === "stale") {
+        this.activity?.revoke();
+        this.stopHistoryPoll();
+      }
       await this.heartbeat(this.connection, 1_000);
       this.renewed = now;
       void this.activity?.report();
     }
     return this.request("inbox", { connection: this.connection }, 1_000);
+  }
+
+  private stopHistoryPoll() {
+    this.historyPoll?.abort();
+    this.historyPoll = undefined;
+  }
+
+  private async serveHistory(connection: string, history: RemoteHistory) {
+    const poll = this.historyPoll = new AbortController();
+    const current = () => !poll.signal.aborted && this.ctx.hasUI && this.live(this.ctx) === connection;
+    try {
+      while (current()) {
+        const { request } = await this.request("remote_history", { connection, wait: true }, 25_000, poll.signal);
+        if (!request || !current()) continue;
+        const page = history.page(request);
+        if (!current()) return;
+        await this.request("remote_history", { connection, id: request.id, page }, 2_000, poll.signal);
+      }
+    } catch {
+      // The browser may have left or lost its grant. Never retry a page;
+      // the next successful inbox refresh can start another wait.
+    } finally {
+      if (this.historyPoll === poll) this.historyPoll = undefined;
+    }
   }
 
   private async listen(connection: string) {
@@ -435,6 +601,7 @@ export class Agora {
       const { messages, more } = await this.inbox().catch(error => {
         if (!(error instanceof Rejected) || error.status !== 409 || !this.connection || !this.owns(this.ctx)) throw error;
         this.activity?.revoke();
+        this.stopHistoryPoll();
         this.connection = undefined;
         this.renewed = 0;
         this.assist?.leaseLost();
@@ -443,6 +610,7 @@ export class Agora {
       });
       if (!this.owns(this.ctx)) return this.close();
       if (this.steering && !this.listening) void this.listen(this.steering);
+      if (this.history && this.connection && !this.historyPoll) void this.serveHistory(this.connection, this.history);
       const idle = this.assist ? this.assist.available(this.ctx) : this.ctx.isIdle() && !this.ctx.hasPendingMessages();
       const { seen, arrivals } = notifications(this.seen, messages, idle);
       this.seen = seen;
@@ -454,6 +622,7 @@ export class Agora {
     } catch (error) {
       if (!this.owns(this.ctx)) return this.close();
       this.activity?.revoke();
+      this.stopHistoryPoll();
       this.renewed = 0;
       if (error instanceof Rejected && error.status < 500) {
         await Promise.all([this.close(), this.disable(this)]);
@@ -471,6 +640,7 @@ export class Agora {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort();
     this.activity?.revoke();
+    this.stopHistoryPoll();
     this.assist?.reset();
     this.cancelTimer?.();
     this.ctx.ui.setStatus("agora", undefined);

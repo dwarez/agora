@@ -1,4 +1,5 @@
 mod channel;
+mod history;
 mod pump;
 mod sessions;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use axum::{
     http::HeaderMap,
 };
 use channel::{Frame, Key};
+pub(super) use history::history;
 pub(super) use pump::run;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,6 +37,7 @@ pub(super) struct Remote {
     path: PathBuf,
     state: Mutex<State>,
     changed: Notify,
+    reading: Notify,
 }
 
 #[derive(Default)]
@@ -45,6 +48,7 @@ struct State {
     invite: Option<(Key, i64)>,
     devices: HashMap<String, Device>,
     activity: HashMap<String, Activity>,
+    read: Option<history::Read>,
     generation: u64,
     awake_until: i64,
 }
@@ -79,6 +83,7 @@ impl Remote {
             path,
             state: Mutex::new(state),
             changed: Notify::new(),
+            reading: Notify::new(),
         }
     }
 
@@ -148,31 +153,16 @@ impl State {
         Some(result)
     }
 
-    async fn exchange(&mut self, app: &App, frame: &Frame) -> Option<Value> {
-        self.expire();
-        if !self.devices.contains_key(&frame.id) {
-            return self.pair(frame);
-        }
-        let device = self.devices.get_mut(&frame.id)?;
-        let request = device.key.open(frame)?;
-        device.last_seen = now();
-        let result = match device.request(app, &self.activity, &request).await {
-            Ok(v) => v,
-            Err(e) if e.0.is_client_error() => {
-                json!({"error":"Not sent. Refresh the session and check its permissions."})
-            }
-            Err(_) => return None,
-        };
-        device.key.respond(frame, &result)
-    }
-
     async fn status(&self, app: &App) -> Result<Value> {
         let deployment = self.deployment.as_ref();
         let sessions = if self.enabled() {
             sessions::live(app)
                 .await?
                 .into_iter()
-                .filter(|s| self.activity.contains_key(&s.session))
+                .filter_map(|mut session| {
+                    session.history_available = self.activity.get(&session.session)?.history;
+                    Some(session)
+                })
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -188,6 +178,8 @@ impl State {
         struct Permission {
             session: String,
             steer: bool,
+            #[serde(default)]
+            history: bool,
         }
         let permissions: Vec<Permission> = serde_json::from_value(body["grants"].clone())?;
         if !(1..=4).contains(&permissions.len()) {
@@ -198,9 +190,15 @@ impl State {
         for p in permissions {
             let index = live
                 .iter()
-                .position(|s| s.session == p.session && self.activity.contains_key(&s.session))
+                .position(|s| {
+                    s.session == p.session
+                        && self
+                            .activity
+                            .get(&s.session)
+                            .is_some_and(|a| !p.history || a.history)
+                })
                 .ok_or_else(|| Error::conflict("Session changed. Review access again."))?;
-            grants.push(Grant::new(live.swap_remove(index), p.steer));
+            grants.push(Grant::new(live.swap_remove(index), p.steer, p.history));
         }
         let device = self
             .devices
@@ -242,8 +240,11 @@ pub(super) async fn control(
                 enabled: true,
             };
             if state.deployment.as_ref().is_some_and(|d| {
-                d.enabled || d.sha != deployment.sha || d.space != deployment.space
-            }) {
+                d.enabled
+                    || d.space != deployment.space
+                    || (d.sha != deployment.sha && body["previous"] != d.sha)
+            }) || (state.deployment.is_none() && !body["previous"].is_null())
+            {
                 return Err(Error::conflict(
                     "Disable or remove the current Remote Space first",
                 ));

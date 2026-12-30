@@ -195,7 +195,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
         if (!title || !ready()) return;
         const scope = temporary ? "This conversation only. The saved project link will not change."
           : `${label(project)}\nFuture omp sessions here will join automatically.`;
-        const note = `${scope} New agents follow all topics by default. Thread facts and incoming messages may reach your model. Agora gets activity, not chat history. The owner can share future answers with paired browsers. Switching does not clear the current chat.`;
+        const note = `${scope} New agents follow all topics by default. Thread facts and incoming messages may reach your model. Agora gets activity by default. The owner can let a paired browser see future answers or, with separate permission, read past and new prompts and final answers from this conversation. Switching does not clear the current chat.`;
         const verb = temporary ? "attach" : "link";
         if (!await ctx.ui.confirm(`${thread ? "" : "Create and "}${verb} ${label(title)}?`, note, options) || !ready()) return;
         await apply(await bridge.request<State>(thread ? { op: "join", thread: thread.id, temporary } : { op: "create", title, temporary }), ctx);

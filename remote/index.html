@@ -33,7 +33,7 @@
       <label>Browser name
         <input id="name" required maxlength="64" placeholder="My phone" autocomplete="off" spellcheck="false">
       </label>
-      <p class="hint">Only pair with your own private Space. It serves this page and could read shared answers or act as you if modified.</p>
+      <p class="hint">Only pair with your own private Space. It serves this page and could read shared messages or act as you if modified.</p>
       <button id="pair" type="submit" class="primary">Pair browser</button>
     </form>
     <section id="pending" class="panel stack" hidden>
@@ -56,6 +56,17 @@
             <div class="row meta"><span id="state"></span><span id="updated"></span></div>
             <p id="permission" class="hint"></p>
           </div>
+          <section id="history" class="stack" aria-labelledby="history-title" hidden>
+            <div class="row">
+              <h2 id="history-title">Conversation</h2>
+              <button id="latest" hidden>Jump to latest ↓</button>
+            </div>
+            <div id="timeline" tabindex="0" role="region" aria-labelledby="history-title">
+              <p id="history-status" class="hint" role="status"></p>
+              <button id="earlier" hidden>Load earlier messages</button>
+              <div id="messages" class="stack"></div>
+            </div>
+          </section>
           <form id="composer" class="panel stack" autocomplete="off" hidden>
             <label>Instruction
               <textarea id="draft" required rows="3" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="What should this session do now?"></textarea>
@@ -66,7 +77,7 @@
               <button id="send" class="primary" disabled>Steer session</button>
             </div>
           </form>
-          <div class="row"><h2>Activity</h2><span class="hint">Newest first</span></div>
+          <div id="activity-heading" class="row"><h2>Activity</h2><span class="hint">Newest first</span></div>
           <p id="gap" class="warning" hidden>Some earlier replies are missing from this view.</p>
           <div id="activity" class="stack"></div>
         </section>

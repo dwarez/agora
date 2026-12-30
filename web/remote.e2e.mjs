@@ -24,7 +24,8 @@ const call = (op, data, token = owner, status) => request(`api/${op}`, { nonce: 
 async function session(title, name) {
   const { id: thread } = await call('create_thread', { title });
   const { token } = await call('enroll', { thread, name, topics: [] });
-  const { connection } = await call('register', { thread, session: crypto.randomUUID(), harness: 'omp+steer' }, token);
+  const { connection, history } = await call('register', { thread, session: crypto.randomUUID(), harness: 'omp+steer' }, token);
+  assert.equal(history, true);
   const invoke = (op, data, status) => call(op, { thread, connection, ...data }, token, status);
   let seq = 0;
   return { thread, connection, token, invoke, activity: (state, data = {}) => invoke('remote_activity', { state, seq: ++seq, ...data }) };
@@ -48,7 +49,7 @@ async function client(raw) {
   };
 }
 
-async function pair(agent, steer) {
+async function pair(agent, steer, history) {
   const {code} = await control('invite');
   const invite = await client(Buffer.from(code, 'base64url'));
   const key = randomBytes(32);
@@ -59,13 +60,62 @@ async function pair(agent, steer) {
   assert.deepEqual(await phone({op:'view'}), {pending:true,check});
   const device = (await control('status')).devices.find(d => d.pending);
   assert.equal(device.check, check);
-  const grant = {id:device.id, grants:[{session:agent.connection,steer}]};
+  const grant = {id:device.id, grants:[{session:agent.connection,steer,history}]};
+  if (!history) {
+    await control('approve', {id: device.id, grants:[{session:agent.connection,steer,history:true}]}, 409);
+  }
   await control('approve', grant);
   await control('approve', grant, 409);
   return {phone,id:device.id};
 }
 
-async function browserFlow(agent) {
+const entry = (id,role,text) => ({id, role, text, at:Date.now(), clipped:false});
+
+async function historyFlow(agent, other, basic) {
+  await agent.activity('idle', {history:true});
+  const {phone,id} = await pair(agent,false,true);
+  const session = agent.connection;
+  const query = {op:'view',conversation:{session}};
+  const prior = entry('p','user','Earlier prompt');
+  const page = {revision:'r1',messages:[prior],more:false};
+  const read = () => agent.invoke('remote_history',{wait:true});
+  const submit = (id, page, status) => agent.invoke('remote_history',{id,page},status);
+  assert.equal((await basic(query)).conversation,undefined);
+  assert.equal((await phone({op:'view',conversation:{session:other.connection}})).conversation,undefined);
+  await other.invoke('remote_history',{connection:session,wait:true},409);
+  await submit('missing', page,409);
+  const first = phone(query);
+  const {request} = await read();
+  await other.invoke('remote_history',{id:request.id,page},409);
+  await submit(request.id, {...page,private:'forbidden'},400);
+  await submit(request.id, {...page,messages:[{...prior,role:'toolResult'}]},400);
+  await submit(request.id, {...page,messages:[{...prior,metadata:'forbidden'}]},400);
+  await submit(request.id, page);
+  const view = await first;
+  assert.deepEqual(view.conversation,{session,...page});
+  assert.equal(view.sessions[0].steer,false);
+  assert.equal(view.sessions[0].history,true);
+  assert(!JSON.stringify(await basic(query)).includes(prior.text));
+  assert(!JSON.stringify(await control('status')).includes(prior.text));
+  await submit(request.id, page,409);
+  const refresh = phone({...query,since:view.revision,conversation:{session,since:'r1'}});
+  const tail = (await read()).request;
+  assert.equal(tail.since,'r1');
+  await submit(tail.id,{unchanged:true});
+  assert.deepEqual(await refresh,{unchanged:true,conversation:{session,unchanged:true}});
+  const earlier = phone({op:'view',conversation:{session,before:'p'}});
+  const old = (await read()).request;
+  assert.equal(old.before,'p');
+  await submit(old.id,{reset:true});
+  assert.deepEqual((await earlier).conversation,{session,before:'p',reset:true});
+  const pending = phone(query,403);
+  const revoked = (await read()).request;
+  await control('revoke',{id});
+  await submit(revoked.id,page,409);
+  await pending;
+}
+
+async function browserFlow(agent, withHistory = false) {
   const {chromium} = await import('playwright-core');
   const browser = await chromium.launch({executablePath:process.env.AGORA_TEST_CHROME});
   try {
@@ -88,9 +138,43 @@ async function browserFlow(agent) {
     const target = desktop.locator(`[data-session="${agent.connection}"]`);
     await target.getByTestId('remote-view').check();
     assert(!await target.getByTestId('remote-steer').isChecked());
+    assert(!await target.getByTestId('remote-history').isChecked());
     await target.getByTestId('remote-steer').check();
+    if (withHistory) await target.getByTestId('remote-history').check();
     await local('approve').click();
     await phone.locator('.session').click();
+    if (withHistory) {
+      const first = entry('1','user','Why is the queue paused?');
+      const repeated = entry('2','user',first.text);
+      const answer = entry('3','assistant','All <b>clear</b>');
+      const tail = {messages:[repeated,answer],revision:'3',more:true};
+      const respond = async (page, before) => {
+        const {request} = await agent.invoke('remote_history',{wait:true});
+        assert.equal(request.before,before);
+        await agent.invoke('remote_history',{id:request.id,page});
+      };
+      await respond(tail);
+      const rows = phone.locator('#messages .message p');
+      await phone.getByText(answer.text,{exact:true}).waitFor();
+      await phone.locator('#earlier').click();
+      await respond({messages:[first],revision:'1',more:false},'2');
+      await phone.locator('.message[data-id=\"1\"]').waitFor();
+      assert.deepEqual(await rows.allTextContents(),[first.text,repeated.text,answer.text]);
+      const next = entry('4','user','Inspect the queue');
+      await respond({messages:[answer,next],revision:'4',more:true});
+      await phone.getByText(next.text,{exact:true}).waitFor();
+      assert.deepEqual(await rows.allTextContents(),[first.text,repeated.text,answer.text,next.text]);
+      assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await phone.reload();
+      await respond(tail);
+      await phone.getByText(answer.text,{exact:true}).waitFor();
+      assert.deepEqual(await rows.allTextContents(),[repeated.text,answer.text]);
+      await respond({messages:[],revision:'5',more:false});
+      await phone.locator('.message').first().waitFor({state:'detached'});
+      await local('revoke').click();
+      await phone.getByText('Access ended').waitFor();
+      return;
+    }
     await phone.locator('#draft').fill('Inspect the queue');
     await phone.locator('#send').click();
     await phone.locator('.receipt[data-status="open"]').waitFor();
@@ -140,6 +224,7 @@ try {
   await phone({op:'view'},403);
   const second=await pair(visible,true);
   await visible.activity('finished',{turn,reply:'Reply for revoked device'});
+  await historyFlow(visible,hidden,second.phone);
   const snapshot = await second.phone({op:'view'});
   assert.deepEqual(snapshot.sessions[0].replies,[]);
   assert.deepEqual(await second.phone({op:'view',since:snapshot.revision}),{unchanged:true});
@@ -160,8 +245,10 @@ try {
   await control('revoke',{id:second.id});
   if (process.env.AGORA_TEST_CHROME) {
     const browserAgent = await session('Mobile','Agent');
-    await browserAgent.activity('idle');
+    await browserAgent.activity('idle',{history:true});
     await browserFlow(browserAgent);
+    await browserAgent.activity('idle',{history:true});
+    await browserFlow(browserAgent,true);
   }
   await control('disable');
   assert.equal((await control('status')).enabled,false);

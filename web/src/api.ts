@@ -228,7 +228,7 @@ type ReportPreview = {
   report: { code: string; version: string; os: string; arch: string; error?: Diagnostic; user_description?: string };
 };
 
-type RemoteGrant = { session: string; steer: boolean };
+type RemoteGrant = { session: string; steer: boolean; history: boolean };
 export type RemoteDevice = {
   id: string;
   name: string;
@@ -238,7 +238,7 @@ export type RemoteDevice = {
   lastSeen: number;
   grants: (RemoteGrant & { name: string; title: string })[];
 };
-export type RemoteSession = { thread: string; title: string; session: string; name: string };
+export type RemoteSession = { thread: string; title: string; session: string; name: string; historyAvailable?: boolean };
 type RemoteStatus = {
   inviteExpires: number | null;
   enabled: boolean;
