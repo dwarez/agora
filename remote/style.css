@@ -112,7 +112,8 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 #models button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-wrap: anywhere; }
 #models button:is(:hover, :focus-visible) { background: var(--raised); color: var(--blue); outline-offset: -2px; }
 #actions:has(:is(#picker, #review-action):not([hidden])) :is(#choose-model, #compact) { display: none; }
-#info-dialog:has(:is(#picker, #review-action):not([hidden])) :is(#info-content, #full-thread, #full-session, #info-expiry) { display: none; }
+#info-dialog:has(:is(#picker, #review-action, #rename-form):not([hidden])) :is(#info-content, #session-identity, #info-expiry),
+#info-dialog:has(#rename-form:not([hidden])) #actions { display: none; }
 .heading .meta { background: var(--panel); border-left: 3px solid var(--line); padding: 8px 12px; border-radius: 4px; }
 .heading .meta:has(.working) { border-color: var(--blue); }
 .heading .meta:has(.waiting) { border-color: var(--amber); }

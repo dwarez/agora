@@ -149,7 +149,15 @@
   <dialog id="info-dialog" aria-labelledby="info-title">
     <div class="stack">
       <div class="row"><h2 id="info-title">Session settings</h2><button id="close-info" autofocus>Close</button></div>
-      <div><strong id="full-thread"></strong><p id="full-session"></p></div>
+      <div id="session-identity" class="row">
+        <div><strong id="full-thread"></strong><p id="full-session"></p></div>
+        <button id="rename" hidden>Rename</button>
+      </div>
+      <form id="rename-form" class="stack" hidden autocomplete="off">
+        <label>Session name<input id="session-name" required maxlength="120"></label>
+        <p id="rename-error" class="warning" role="alert"></p>
+        <div class="row"><button id="cancel-rename" type="button">Cancel</button><button id="save-name" class="primary">Save name</button></div>
+      </form>
       <div id="info-content"></div>
       <section id="actions" class="stack" hidden>
         <div class="row"><div><p class="hint">Current model</p><strong id="active-model"></strong></div><button id="choose-model">Switch</button></div>

@@ -63,14 +63,14 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
       {direct && !to && <label>Recipient
         <select required disabled={send.isPending} value={target} onChange={event => setTarget(event.target.value)}>
           <option value="">{targets.length ? 'Choose an agent' : 'Enroll an external agent first'}</option>
-          {targets.map(agent => <option value={agent.id} key={agent.id}>{agent.name}{agent.online ? '' : ' (offline)'}</option>)}
+          {targets.map(agent => <option value={agent.id} key={agent.id}>{agent.session_name ?? agent.name}{agent.online ? '' : ' (offline)'}</option>)}
         </select>
       </label>}
       {steering ? <label>Live omp session
         <select required disabled={send.isPending || !sessions.length} value={selected ? session : ''}
           onChange={event => setSession(event.target.value)}>
           <option value="">{sessions.length ? 'Choose a session' : 'No connected session supports steering'}</option>
-          {sessions.map(agent => <option value={agent.steering} key={agent.steering}>{agent.name}</option>)}
+          {sessions.map(agent => <option value={agent.steering} key={agent.steering}>{agent.session_name ?? agent.name}</option>)}
         </select>
       </label> : <label>Topic
         <input placeholder="e.g. build.completed" required maxLength={128} value={topic} spellCheck={false}

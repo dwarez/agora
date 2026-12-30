@@ -293,7 +293,7 @@ For a specific question about the routed note, call `agora_memory_get` with its 
 
 ### Record paired field work
 
-Use a **separate private workspace** for an optional comparison of context strategies. Initialize it once with this build's `agora --home FIELD_HOME serve --port 0`, then stop the service. This build uses schema 11. Never point it at a live workspace. Run the following in a trusted owner shell, not inside either measured session. Keep the same field home across repositories and days.
+Use a **separate private workspace** for an optional comparison of context strategies. Initialize it once with this build's `agora --home FIELD_HOME serve --port 0`, then stop the service. This build uses schema 12. Never point it at a live workspace. Run the following in a trusted owner shell, not inside either measured session. Keep the same field home across repositories and days.
 
 ```sh
 agora --home FIELD_HOME memory field start --nonce UNIQUE_ATTEMPT_KEY

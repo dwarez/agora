@@ -10,6 +10,7 @@ export type Agent = Actor & {
   topics: string[];
   harness: string | null;
   steering?: string;
+  session_name?: string;
 };
 export type Enrollment = Actor & { token: string; thread: string };
 export type Message = {
@@ -198,6 +199,7 @@ type Writes = {
   create_thread: [{ title: string }, Thread];
   enroll: [Scope & Pick<Agent, 'name' | 'topics'>, Enrollment];
   revoke: [Scope & { agent: string }, { id: string }];
+  rename_session: [Scope & { session: string; name: string }, { name: string }];
   worker: [Scope & { enabled: boolean }, Worker];
   send: [Scope & { body: string } & (
     { kind: 'steer'; to: string; session: string } |

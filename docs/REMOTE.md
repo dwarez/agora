@@ -32,6 +32,8 @@ Open a thread's session, enter an instruction and choose **Steer session**. Book
 
 Tap the sliders beside the message box to open **Settings** for session metrics and **Copy last reply**. When the message box is unavailable, look for **Settings** in the header. Switch between **View chat** and **Answer** without losing your choices.
 
+With **Conversation** and **Allow steering**, choose **Settings → Rename** to change the session name on the dashboard and all paired browsers sharing this session. The work thread and access permissions stay the same.
+
 Choose **Conversation** and **Allow steering** together to answer an agent’s open `ask` form. Pick one or several options, fill in any text fields and submit. The first answer wins, whether it comes from the terminal or a paired browser. The answer returns to the waiting tool in omp and reaches the model. It does not start a second turn. If delivery is uncertain, check the original session before trying again.
 
 With both permissions, open **Settings** in an idle session. **Switch** lists authenticated models with your current provider first. Search by provider or model ID, select a model and confirm. This changes the session, not your default. Future turns can send existing context to the new provider. **Compact conversation** asks omp to summarize earlier context, which may lose details and incur charges. Neither action sends a chat message. If the controls are missing, update the adapter with `agora omp-install` and restart omp.

@@ -109,12 +109,30 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1200, height: 900 });
   await button('Agents').click();
-  await button('Message', page.locator('section.panel').filter({ hasText: 'Reviewer' })).click();
+  const rename = {session:connection,name:'Release review'};
+  await call(peer,'rename_session',rename,403);
+  for (const name of [' ', 'You', 'bad\nname', 'é'.repeat(61)]) {
+    await call(owner,'rename_session',{thread,session:connection,name},400);
+  }
+  await call(owner,'rename_session',{thread,session:connection,name:'observer'},409);
+  await button('Rename Reviewer').click();
+  await field('Session name').fill(rename.name);
+  await save('Save name');
+  await button('Rename Release review').waitFor();
+  const renamed = (await scoped('snapshot')).agents.find(agent => agent.id === peer.id);
+  assert.equal(renamed.name,'Reviewer');
+  assert.equal(renamed.session_name,rename.name);
+  assert.equal(renamed.steering,connection);
+  assert.equal((await call(peer,'snapshot')).agents.find(agent => agent.id === peer.id).session_name,undefined);
+  await button('Message', page.locator('section.panel').filter({ hasText: rename.name })).click();
   await button('Steer', dialog).click();
+  assert.equal(await dialog.getByLabel('Live omp session').locator('option:checked').innerText(),rename.name);
   await field('Message').fill('Do not replay after reconnect');
   await save('Steer session');
   await call(peer, 'disconnect', { connection });
   const replacement = await register('omp+steer');
+  await call(owner,'rename_session',{thread,...rename},409);
+  assert.equal((await scoped('snapshot')).agents.find(agent => agent.id === peer.id).session_name,undefined);
   assert.deepEqual((await call(peer, 'inbox', { ...listen, connection: replacement.connection })).messages, []);
   await call(owner, 'send', { ...instruction, session: connection }, 409);
   await button('Messages').click();

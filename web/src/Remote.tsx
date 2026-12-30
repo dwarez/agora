@@ -83,7 +83,7 @@ function Access({ device, busy, run, sessions, ready, cancel }: Controls & { ses
               disabled={busy || !access} checked={!!access?.steer}
               onChange={event => select(session, access?.history, event.target.checked)} />Allow steering</label>
           </div>
-          {access?.history && access.steer && <p className="hint">This browser can also list available models, switch providers and compact context. Your provider may charge for this.</p>}
+          {access?.history && access.steer && <p className="hint">This browser can also rename the session, list available models, switch providers and compact context. Your provider may charge for this.</p>}
           <div className="row" role="radiogroup" aria-label={`Share ${name}`}>
             <label className="choice"><input type="radio" name={`${device.id}-${session}`} data-testid="remote-history"
               disabled={disabled || !historyAvailable} checked={access?.history === true}

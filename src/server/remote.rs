@@ -181,7 +181,15 @@ impl State {
         } else {
             Vec::new()
         };
-        let devices:Vec<_>=self.devices.values().map(|d|json!({"id":d.key.id,"name":d.name,"pending":d.grants.is_empty(),"check":d.check,"expires":d.expires,"lastSeen":d.last_seen,"grants":d.grants})).collect();
+        let devices:Vec<_>=self.devices.values().map(|d| {
+            let mut grants = json!(d.grants);
+            for (grant, view) in d.grants.iter().zip(grants.as_array_mut().unwrap()) {
+                if let Some(live) = sessions.iter().find(|s| s.session == grant.session.session) {
+                    view["name"] = json!(live.name);
+                }
+            }
+            json!({"id":d.key.id,"name":d.name,"pending":d.grants.is_empty(),"check":d.check,"expires":d.expires,"lastSeen":d.last_seen,"grants":grants})
+        }).collect();
         Ok(
             json!({"enabled":self.enabled(),"connected":self.connected,"space":deployment.map(|d|&d.space),"sha":deployment.map(|d|&d.sha),"url":deployment.map(|d|format!("https://huggingface.co/spaces/{}",d.space)),"issue":self.issue,"devices":devices,"sessions":sessions,"inviteExpires":self.invite.as_ref().map(|i|i.1)}),
         )

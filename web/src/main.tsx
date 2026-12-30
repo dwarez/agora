@@ -206,7 +206,11 @@ function ThreadView({ api, data, thread, page, setPage, showThreads, message, sh
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ['thread', thread] });
   }, [client, thread, data.seq]);
-  const names = useMemo(() => new Map([data.me, ...data.agents].map(actor => [actor.id, actor.name])), [data.me, data.agents]);
+  const names = useMemo(() => {
+    const labels = new Map([[data.me.id, data.me.name]]);
+    for (const agent of data.agents) labels.set(agent.id, agent.session_name ?? agent.name);
+    return labels;
+  }, [data.me, data.agents]);
   const messages = inbox.data?.messages ?? [];
   const activeTab = page === 'Archived' ? 'Inbox' : page;
   const badges: Partial<Record<Page, number>> = {

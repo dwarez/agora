@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Ban, Bot, Mail, Terminal, UserPlus, Users } from 'lucide-react';
+import { ArrowRight, Ban, Bot, Mail, Pencil, Terminal, UserPlus, Users } from 'lucide-react';
 import { Assistant } from './Assistant';
 import { serviceUrl, type Agent, type Enrollment } from './api';
 import { Composer } from './Composer';
@@ -111,10 +111,36 @@ function Revoke({ agent, close }: { agent: Agent; close: () => void }) {
   </Dialog>;
 }
 
+function Rename({ session, initial, close }: { session: string; initial: string; close: () => void }) {
+  const { api, thread } = useSpace();
+  const [name, setName] = useState(initial);
+  const rename = useCommand(() => api.write('rename_session', { thread, session, name: name.trim() }), close);
+  const tooLong = new TextEncoder().encode(name.trim()).length > 120;
+  return <Dialog title="Rename session" close={close} busy={rename.isPending}>
+    <form className="stack" onSubmit={submit(rename.mutate)}>
+      <label>Session name
+        <input required data-focus maxLength={120} value={name} onFocus={event => event.target.select()}
+          onChange={event => setName(event.target.value)} />
+      </label>
+      <p className="hint">Shown in this work thread and on browsers paired with this session.</p>
+      {tooLong && <p className="warning" role="alert">Use at most 120 UTF-8 bytes.</p>}
+      <Failure error={rename.error} />
+      <div className="row actions">
+        <button type="button" disabled={rename.isPending} onClick={close}>Cancel</button>
+        <button className="primary" disabled={rename.isPending || !name.trim() || name.trim() === initial || tooLong}>Save name</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
 function Identity({ agent }: { agent: Agent }) {
+  const [rename, setRename] = useState(false);
+  const name = agent.session_name ?? agent.name;
   return <div className="row nowrap">
     <Bot className={agent.online && !agent.revoked ? 'success' : 'muted'} />
-    <strong className="grow">{agent.local ? 'Local assistant' : agent.name}</strong>
+    <strong className="grow">{agent.local ? 'Local assistant' : name}</strong>
+    {agent.steering && <button className="small quiet" title="Rename session" aria-label={`Rename ${name}`} onClick={() => setRename(true)}><Pencil /></button>}
+    {rename && agent.steering && <Rename key={agent.steering} session={agent.steering} initial={name} close={() => setRename(false)} />}
     <span className={`tag ${agent.revoked ? 'danger' : agent.online ? 'success' : ''}`}>
       {agent.revoked ? 'Revoked' : agent.online ? 'Online' : 'Offline'}
     </span>
@@ -173,7 +199,7 @@ export function Agents({ openBudget }: { openBudget: () => void }) {
     </div>
     {connect && <ConnectOmp close={() => setConnect(false)} />}
     {revoke && <Revoke agent={revoke} close={() => setRevoke(undefined)} />}
-    {target && <Dialog title={`Message ${target.name}`} close={() => setTarget(undefined)}>
+    {target && <Dialog title={`Message ${target.session_name ?? target.name}`} close={() => setTarget(undefined)}>
       <Composer to={target.id} done={() => setTarget(undefined)} />
     </Dialog>}
   </>;

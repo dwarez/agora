@@ -11,7 +11,7 @@ pub(super) struct Session {
     pub(super) actor: String,
     #[serde(skip)]
     pub(super) launch: String,
-    name: String,
+    pub(super) name: String,
     thread: String,
     title: String,
     #[sqlx(skip)]
@@ -24,7 +24,10 @@ pub(super) struct Session {
 }
 
 pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
-    Ok(sqlx::query_as("SELECT c.id AS session,c.session AS launch,c.actor,a.name,a.thread,t.title FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,a.name")
+    Ok(sqlx::query_as("SELECT c.id AS session,c.session AS launch,c.actor,coalesce(n.name,a.name) AS name,a.thread,t.title
+        FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread
+        LEFT JOIN session_names n ON n.actor=c.actor AND n.launch=c.session
+        WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,name")
         .bind(now()).bind(identity::STEERING).fetch_all(&app.pool).await?)
 }
 
@@ -248,6 +251,40 @@ impl Device {
         if self.grants.is_empty() {
             return Ok(json!({"pending":true,"check":self.check}));
         }
+        if request["op"] == "rename" {
+            let session = text(request, "session", 64)?;
+            let nonce = text(request, "nonce", 36)?;
+            let device = self.key.id.clone();
+            let grant = self.grant(session).ok_or_else(Error::unauthorized)?;
+            if !grant.history
+                || !grant.connected
+                || uuid::Uuid::try_parse(nonce).is_err()
+                || !grant.take_ticket(request)
+            {
+                return Err(Error::forbidden("No session control permission"));
+            }
+            let owner = Actor {
+                id: "owner".into(),
+                name: "You".into(),
+                thread: None,
+            };
+            let result = dispatch(
+                &app.pool,
+                &owner,
+                "rename_session",
+                json!({
+                    "thread":grant.session.thread,"session":session,"name":request["name"],
+                    "nonce":format!("remote:{device}:{nonce}")
+                }),
+            )
+            .await;
+            app.updates.publish(Some(&grant.session.thread));
+            self.revision = id();
+            return match result {
+                Err(e) if e.0.is_client_error() => Ok(json!({"error":e.1})),
+                other => other,
+            };
+        }
         if request["op"] == "steer" {
             let device = self.key.id.clone();
             let session = text(request, "session", 64)?;
@@ -268,9 +305,14 @@ impl Device {
         let mut states = Vec::new();
         for grant in &mut self.grants {
             let key = &grant.session.session;
-            let status = activity
-                .get(key)
-                .filter(|_| current.iter().any(|s| s.session == *key));
+            let live = current.iter().find(|s| s.session == *key);
+            if let Some(session) = live
+                && session.name != grant.session.name
+            {
+                grant.session.name.clone_from(&session.name);
+                self.revision = id();
+            }
+            let status = activity.get(key).filter(|_| live.is_some());
             if grant.refresh(app, status.is_some()).await? || grant.connected != status.is_some() {
                 grant.connected = status.is_some();
                 self.revision = id();

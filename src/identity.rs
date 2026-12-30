@@ -109,6 +109,70 @@ pub(crate) async fn expire(db: &mut Db, all: bool) -> Result<bool> {
     Ok(!rows.is_empty())
 }
 
+async fn rename_session(db: &mut Db, thread: &str, body: &Value) -> Result<Value> {
+    let session = text(body, "session", 64)?;
+    let name = label(body, "name", 120)?;
+    if ["owner", "you", crate::worker::NAME, "local assistant"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        || name.contains(['\u{2028}', '\u{2029}'])
+        || name
+            .chars()
+            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err(Error::bad("Choose a different session name"));
+    }
+    let (actor, launch, original): (String, String, String) = sqlx::query_as(
+        "SELECT a.id,c.session,a.name FROM connections c JOIN actors a ON a.id=c.actor
+         WHERE c.id=? AND c.expires>? AND a.thread=? AND a.harness=? AND NOT a.revoked",
+    )
+    .bind(session)
+    .bind(now())
+    .bind(thread)
+    .bind(STEERING)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(|| Error::conflict("Session disconnected. Choose a live session."))?;
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM actors a
+         LEFT JOIN connections c ON c.actor=a.id AND c.expires>?
+         LEFT JOIN session_names n ON n.actor=a.id AND n.launch=c.session
+         WHERE a.thread=? AND NOT a.revoked AND a.id<>? AND
+         (a.name=? COLLATE NOCASE OR n.name=? COLLATE NOCASE))",
+    )
+    .bind(now())
+    .bind(thread)
+    .bind(&actor)
+    .bind(name)
+    .bind(name)
+    .fetch_one(&mut *db)
+    .await?;
+    if taken {
+        return Err(Error::conflict(
+            "That name is already in use in this work thread",
+        ));
+    }
+    if name == original {
+        sqlx::query("DELETE FROM session_names WHERE actor=? AND launch=?")
+            .bind(&actor)
+            .bind(launch)
+            .execute(&mut *db)
+            .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO session_names(actor,launch,name) VALUES(?,?,?)
+            ON CONFLICT(actor,launch) DO UPDATE SET name=excluded.name",
+        )
+        .bind(&actor)
+        .bind(launch)
+        .bind(name)
+        .execute(&mut *db)
+        .await?;
+    }
+    record(db, thread, "owner", "agent.renamed", &original).await?;
+    Ok(json!({"name":name}))
+}
+
 pub(crate) async fn handle(
     db: &mut Db,
     actor: &Actor,
@@ -155,6 +219,10 @@ pub(crate) async fn handle(
             crate::messaging::bind_requests(db, t, &agent, &topics).await?;
             record(db, t, &actor.id, "agent.enrolled", name).await?;
             Ok(json!({"id":agent,"name":name,"token":token,"thread":t}))
+        }
+        "rename_session" => {
+            actor.require_owner()?;
+            rename_session(db, t, b).await
         }
         "revoke" => {
             actor.require_owner()?;

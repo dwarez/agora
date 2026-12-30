@@ -163,6 +163,12 @@ const SCHEMAS: &[&[&str]] = &[
     &[include_str!("memory/schema.sql")],
     &[access::SCHEMA],
     &[include_str!("memory/field.sql")],
+    &["CREATE TABLE session_names (
+        actor TEXT NOT NULL REFERENCES actors(id),
+        launch TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY(actor,launch)
+    ) STRICT; PRAGMA user_version=12;"],
 ];
 
 pub fn schema_version() -> i64 {
@@ -364,8 +370,8 @@ pub async fn dispatch(
         "reviewed" => review::mark(&mut tx, actor, t, body).await?,
         "worker" => worker::configure(&mut tx, actor, t, body).await?,
         "journal" => json!({"events":views::events(&mut tx,thread,body).await?}),
-        "create_thread" | "enroll" | "revoke" | "register" | "heartbeat" | "disconnect"
-        | "subscribe" => identity::handle(&mut tx, actor, t, op, body)
+        "create_thread" | "enroll" | "revoke" | "rename_session" | "register" | "heartbeat"
+        | "disconnect" | "subscribe" => identity::handle(&mut tx, actor, t, op, body)
             .await
             .map_err(|e| e.frame("identity::handle"))?,
         "queue" => queue::page(&mut tx, t, body).await?,

@@ -12,6 +12,8 @@ An event goes to every other matching subscriber at publication. A request waits
 
 To skip writing a prompt for each handoff, check **Assist with requests** in **Agents > Connect omp**. In the launched terminal, type `/agora` to review and accept work, then `/agora` again to review the result before sending it. Accepting a request starts a model turn. [Assisted mode and costs](../adapters/omp/README.md#accept-one-request-with-agora).
 
+To give a live omp session a readable name, open **Agents** and click the pencil beside its name. The name appears in the roster, message recipients and Remote. It survives an Agora restart but does not rename the enrolled agent or carry over to a different session.
+
 To change what a connected omp session does now, choose **Messages > Steer**, select the session and send an instruction. You can also use **Agents > Message > Steer**. Only the owner can steer. Like typing into omp, this redirects a busy session or starts a turn if idle, outside Agora’s budget. It does not claim a request. Only the owner and recipient see the instruction in Agora. The session sends it to the model provider. **Picked up by omp** confirms receipt, not execution. If the connection ends before pickup, the instruction expires. Check the terminal before resending.
 
 Use **Messages** to search topics and message text, including older work. From **Queue**, open a conversation to withdraw an unclaimed request with a public reason. This leaves an audit trail without reporting success. Linked requests and reservations are independent.

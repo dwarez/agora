@@ -252,6 +252,18 @@ async function restartFlow() {
   await control('revoke',{id:revoked.id});
   const before = await kept.phone({op:'view'});
   const [first] = before.sessions;
+  const rename = {op:'rename',name:'Release editor',session:agent.connection,nonce:crypto.randomUUID()};
+  assert((await limited.phone({...rename,ticket:first.ticket})).error);
+  assert.equal((await kept.phone({...rename,ticket:first.ticket})).name,rename.name);
+  assert((await kept.phone({...rename,ticket:first.ticket,name:'Reused ticket'})).error);
+  const named = await kept.phone({op:'view',since:before.revision});
+  assert.equal(named.sessions[0].name,rename.name);
+  assert.equal(named.sessions[0].link,first.link);
+  assert.equal((await limited.phone({op:'view'})).sessions[0].name,rename.name);
+  await call('rename_session',{thread:agent.thread,session:agent.connection,name:'Desktop editor'});
+  const renamed = await kept.phone({op:'view',since:named.revision});
+  assert.equal(renamed.sessions[0].name,'Desktop editor');
+  assert.equal((await control('status')).devices.find(d=>d.id===kept.id).grants[0].name,'Desktop editor');
   const {code} = await control('invite');
   const pending = await client(Buffer.from(code,'base64url'));
   const file = await readFile(`${home}/remote.json`,'utf8');
@@ -271,6 +283,7 @@ async function restartFlow() {
   const restored = await kept.phone({op:'view',since:disconnected.revision});
   const [current] = restored.sessions;
   assert.equal(current.link,first.link);
+  assert.equal(current.name,'Desktop editor');
   assert.equal(current.session,resumed.connection);
   assert.notEqual(current.session,first.session);
   assert.equal(current.history,true);
@@ -306,6 +319,7 @@ async function restartFlow() {
   const updated = await kept.phone({op:'view',since:stale.revision});
   assert.equal(updated.expires,before.expires);
   assert.equal(updated.sessions[0].session,replacement.connection);
+  assert.equal(updated.sessions[0].name,'Editor');
   assert.equal(updated.sessions[0].ticket,null);
   assert.notEqual(updated.sessions[0].link,first.link);
   await control('replace',{...swap,persistent:true});
@@ -499,6 +513,12 @@ async function browserFlow(agent, withHistory = false) {
       };
       await phone.locator('#draft').fill('Keep my draft');
       await phone.locator('#composer').getByRole('button',{name:'Settings'}).click();
+      await phone.getByRole('button',{name:'Rename',exact:true}).click();
+      await phone.getByLabel('Session name').fill('Deployment review');
+      await phone.getByRole('button',{name:'Save name'}).click();
+      await phone.locator('#full-session').filter({hasText:'Deployment review'}).waitFor();
+      await desktop.getByText('Mobile / Deployment review',{exact:true}).waitFor();
+      assert.equal((await call('snapshot',{thread:agent.thread})).agents.find(a=>a.steering===agent.connection).session_name,'Deployment review');
       assert.equal(await phone.locator('#active-model').innerText(),initialModel.model);
       await phone.locator('#choose-model').click();
       const model = 'other/beta';
@@ -630,6 +650,7 @@ async function browserFlow(agent, withHistory = false) {
     await phone.reload();
     await phone.locator('#settings').click();
     await phone.locator('#info-expiry').filter({hasText:'Paired until revoked'}).waitFor();
+    assert(!await phone.locator('#rename').isVisible());
     await phone.locator('#close-info').click();
     await phone.locator('#draft').fill('Inspect the queue');
     await phone.locator('#send').click();

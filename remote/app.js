@@ -232,7 +232,7 @@ function placeSettings() {
 }
 settings.onclick = () => {
   $('full-thread').textContent = $('thread').textContent;
-  $('full-session').textContent = $('session').textContent;
+  renderSessionName();
   $('info-expiry').textContent = $('expires').textContent;
   $('info-content').append($('session-info'));
   renderActions();
@@ -240,9 +240,61 @@ settings.onclick = () => {
 };
 $('close-info').onclick = () => info.close();
 info.onclose = () => {
+  closeRename();
   resetActions();
   document.querySelector('.heading').append($('session-info'));
   for (const id of ['full-thread', 'full-session', 'info-expiry']) $(id).textContent = '';
+};
+
+function renderSessionName() {
+  $('full-session').textContent = current.name;
+  $('rename').hidden = !current.history || !current.steer || current.state === 'disconnected';
+  $('rename').disabled = $('save-name').disabled = !current.ticket || !!managing || !!sending || !!answering;
+  if ($('rename').hidden) closeRename();
+}
+
+function closeRename() {
+  $('rename-form').hidden = true;
+  $('session-name').value = $('rename-error').textContent = '';
+}
+
+$('rename').onclick = () => {
+  $('rename-form').hidden = false;
+  $('session-name').value = current.name;
+  $('session-name').focus();
+  $('session-name').select();
+};
+$('cancel-rename').onclick = closeRename;
+$('rename-form').onsubmit = async event => {
+  event.preventDefault();
+  if ($('save-name').disabled || document.hidden || !current?.history || !current.steer) return;
+  const name = $('session-name').value.trim();
+  if (!name || utf8.encode(name).length > 120) {
+    $('rename-error').textContent = 'Enter a name of up to 120 UTF-8 bytes.';
+    return;
+  }
+  if (name === current.name) return closeRename();
+  const {session, ticket} = current;
+  cancelRequest();
+  const controller = request = managing = new AbortController();
+  current.ticket = null;
+  fullAt = 0;
+  renderSessionName();
+  controls();
+  try {
+    const reply = await exchange(device, {op:'rename', session, ticket, name, nonce:crypto.randomUUID()}, controller);
+    if (controller !== request) return;
+    request = managing = null;
+    if (info.open && current?.session === session) {
+      if (reply.name === name) closeRename();
+      else $('rename-error').textContent = reply.error || 'Name not confirmed. Check this session again.';
+    }
+    poll();
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected(error);
+  }
 };
 
 let selection, managing, catalog = [];
@@ -892,6 +944,7 @@ function render() {
   }
   $('thread').textContent = current.title || current.thread;
   $('session').textContent = current.name;
+  if (info.open) renderSessionName();
   $('updated').textContent = `Updated ${time.format(current.updated)}`;
   $('gap').hidden = current.history || !current.gap;
   const draft = draftFor(current);
