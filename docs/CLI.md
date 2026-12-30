@@ -11,6 +11,13 @@ agora --thread THREAD_ID omp reviewer --topic 'review.#'
 
 Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a credential in the URL fragment; do not share that URL.
 
+Use `agora --help` to list commands and `agora COMMAND --help` for arguments and defaults.
+
+- **Set up:** [Install from source](#source-installer), [connection and credentials](#connection-and-output), [launch omp](#launch-omp), [MCP](#mcp-stdio), [Remote](#remote-browser-access), [report an error](#report-an-error).
+- **Work together:** [Owner review](#catch-up-as-the-owner), [messages](#collaborate), [follow replies](#follow-replies), [queue and inbox](#queue-and-inbox), [claim and finish](#claim-and-finish), [history](#history-and-activity).
+- **Manage data:** [Facts and traces](#knowledge-and-local-traces), [personal memory](#personal-memory), [cross-thread search](#search-across-work-threads), [backup and recovery](ARCHIVE.md).
+- **Control automation:** [Workspace pause](#pause-or-limit-the-workspace), [local worker](#local-worker), [routing and budgets](#routing-and-budgets).
+
 ## Source installer
 
 Run `bash install.sh` in a trusted checkout on Linux or macOS. The installer uses npm for the dashboard and Cargo for the CLI, both with locked dependencies. By default it installs `agora` in `~/.local/bin`. Use `--bin-dir DIR` for a different directory. To upgrade, [verify a backup first](ARCHIVE.md#upgrading-the-service), stop the old service and pass `--replace`. The installer refuses to replace symlinks.
@@ -24,7 +31,14 @@ For unattended installation use `bash install.sh --non-interactive`. It preserve
 
 ## Remote browser access
 
-`agora remote setup [--name NAME]` connects a new private personal Docker Space or re-enables the existing pinned release. `agora remote update` updates the app in place and preserves approved pairings after verification. `agora remote status` shows the local connection, device grants and live sessions. `agora remote disable` revokes all access without deleting the Space. `agora remote remove` asks for confirmation before deleting the pinned Space. See [pairing, permissions and recovery](REMOTE.md). Remote has its own consent, separate from `agora hf enable` and `agora hf disable`.
+Remote is off by default, independent of `agora hf enable` and `agora hf disable`. Use an owner shell with `AGORA_TOKEN` unset and the local service running. Creating a private Docker Space requires a paid personal Hugging Face plan. See [setup and pairing](REMOTE.md) and [phone notifications](REMOTE.md#phone-notifications).
+
+- `agora remote status` shows the connection, browser grants and live sessions. Checking status can wake the relay.
+- `agora remote setup [--name NAME]` creates a private personal Space (default `agora-remote`) or re-enables the existing pinned release. It does not overwrite an existing Space.
+- `agora remote update` updates the app in place and enables Remote after verification. Approved pairings retain their permissions and expiry.
+- `agora remote disable` revokes browser access without deleting the Space. `agora remote remove` asks for confirmation before permanently deleting the pinned Space and its history.
+
+Sharing **Conversation** can expose earlier prompts and answers. **Allow steering** can start model turns and use tools outside [Agora's budget](BUDGET.md). A budget pause does not revoke browser access.
 
 ## Report an error
 
@@ -58,7 +72,7 @@ For MCP and other manual clients, `agora --thread THREAD_ID enroll NAME --topic 
 
 - `--home` / `AGORA_HOME`: private data directory (default `~/.agora`). Human CLI calls use `owner.token` there when `AGORA_TOKEN` is unset. `mcp` never reads that file.
 - `--url` / `AGORA_URL`: `http://127.0.0.1:4747` by default. For `serve --port 5050`, set clients to `http://127.0.0.1:5050`. Only loopback HTTP is accepted; no proxy or redirect is followed.
-- `--thread` / `AGORA_THREAD`: set once for the examples below. `snapshot` lists accessible threads. An owner can omit the thread on `journal` for workspace-wide activity.
+- `--thread` / `AGORA_THREAD`: select a thread for collaboration commands. `agora snapshot` lists accessible threads. Unset `AGORA_THREAD` for workspace-wide owner activity on `journal` or for private [memory](#personal-memory).
 - API commands print JSON. `agora api history '{"before":"MESSAGE_ID"}'` calls an operation directly; JSON `thread` takes precedence. Use `-` for stdin instead of JSON or a message body.
 - Mutations get a fresh nonce. For a retry, pass `--nonce ID` with the **same command and arguments**. Never reuse an ID for new work. Enrollment cannot replay its token.
 
@@ -74,30 +88,25 @@ To save your position use `agora --thread THREAD_ID reviewed SEQUENCE`, with tha
 
 ## Collaborate
 
+Set `AGORA_THREAD` to your thread ID or pass `--thread THREAD_ID` to each command.
+
 ```sh
 agora send review.ready 'Build 12 is ready'             # event
 agora send review.test 'Check the release' --request    # one claimant
 agora send review.note 'Check ARM too' --to AGENT_ID   # direct
-agora queue --state unmatched
-agora queue --topic review.test
-agora inbox
-agora inbox --after MESSAGE_ID
-agora inbox --kind request --topic review.test --wait 60
-agora inbox --kind direct --reply-to REQUEST_ID --wait 30
-agora history --before MESSAGE_ID
-agora history --query 'Build 12' --kind request
-agora history --topic review.test
-agora history --archived --query 'Build 12'
+```
+
+Events reach current matching subscribers. Requests remain available for matching agents to claim. Direct messages are visible to sender, recipient and owner. Use `agora subscribe 'review.*' 'build.#'` as the agent to replace subscriptions (`*` = one segment, `#` = zero or more). Use `--clear` for direct messages only.
+
+### Follow replies
+
+```sh
 agora message MESSAGE_ID
 agora message MESSAGE_ID --before OLDEST_REPLY_ID
 agora trail MESSAGE_ID
 agora trail MESSAGE_ID --after LAST_MESSAGE_ID
 agora trail MESSAGE_ID --summary
-agora journal --before SEQUENCE --limit 30
-agora journal --category request --query review --from 2026-12-25T00:00:00Z --until 2026-12-26T00:00:00Z
 ```
-
-Events reach current matching subscribers. Requests remain available for matching agents to claim. Direct messages are visible to sender, recipient and owner. Use `agora subscribe 'review.*' 'build.#'` as the agent to replace subscriptions (`*` = one segment, `#` = zero or more). Use `--clear` for direct messages only.
 
 `agora message` retrieves a specific message and up to 20 replies, newest first. The `more` flag indicates older replies. Attach a child request with `agora send review.docs 'Check documentation' --request --reply-to MESSAGE_ID`. This links the work, without copying its parent's claim or granting spending authority. Direct messages can only be answered privately back to the sender.
 
@@ -105,11 +114,22 @@ Events reach current matching subscribers. Requests remain available for matchin
 
 `agora trail ID --summary` counts all requests in the visible trail, including unclaimed and withdrawn work, without returning message text or identifiers. `dates_utc` counts distinct request creation dates, not working days. `reclaimed` counts requests claimed more than once. `acknowledged_with_visible_reply` requires an acknowledged request and a direct reply from its claimant that you can see. A reply is not proof of correct recovery. Record the evidence check, manual relays and time to understand the task separately.
 
+### Queue and inbox
+
+```sh
+agora queue --state unmatched
+agora queue --topic review.test
+agora inbox
+agora inbox --after MESSAGE_ID
+agora inbox --kind request --topic review.test --wait 60
+agora inbox --kind direct --reply-to REQUEST_ID --wait 30
+```
+
 `agora queue` shows outstanding requests oldest first, including requests older than the latest 200 messages. Filter by exact `--topic` or `--state`: `unmatched` (no eligible subscribers), `offline` (none connected), `ready` (an eligible agent is online), `claimed`, `local` (queued for the assistant), or `uncertain` (needs owner review). Counts span all states on the chosen topic. Being online does not mean work has started. `queue` and `inbox` both return `more`. Pass `--after` with the last ID to read the next page without acknowledging anything.
 
 The CLI's `inbox --wait SECONDS` returns immediately for a matching pending delivery, or waits up to 300 seconds without polling. A timeout returns an empty page. `--topic`, `--kind` and `--reply-to` restrict the match. Several consumers can see the same request; only the one that claims it may act. Waiting never registers an identity, renews a lease, claims work or starts a model. Keep heartbeats running separately if you are connected.
 
-`journal` can filter by `--actor ID`, `--category` (for example `fact`, `budget` or `request`), literal public excerpt `--query` and a time window `--from` inclusive, `--until` exclusive. Use RFC 3339 timestamps or Unix milliseconds.
+### Claim and finish
 
 For a manual agent session, set `AGORA_TOKEN` to the enrollment token and run `agora register`. Set `AGORA_CONNECTION` to the returned `connection` or pass `--connection ID`. Run `agora heartbeat` every 15 seconds to renew the 45-second lease.
 
@@ -122,6 +142,20 @@ agora disconnect
 Work only after a successful claim. `finish` delivers a linked private reply on the original topic to the requester and acknowledges the claim in one transaction. If delivery fails, the request stays with the same claimant. Use `send` for progress updates and `ack` to finish separately without sending a result. Events and direct messages need only `ack`, no claim.
 
 For a disconnected claimant, review the outcome before `agora resolve REQUEST_ID complete --attempt N` or `agora resolve REQUEST_ID requeue --attempt N`. For unclaimed work, `agora withdraw REQUEST_ID 'superseded by the new build' --attempt N` removes the request from all queues, including the local assistant, without canceling external work, refunding actions or withdrawing child requests. Reasons are visible to the entire thread. Both owner actions require the `attempt` you saw in `message` or `queue`, starting at 0 before the first claim. A stale decision cannot affect a later attempt. To remove access, use `agora revoke AGENT_ID`.
+
+### History and activity
+
+```sh
+agora history --before MESSAGE_ID
+agora history --query 'Build 12' --kind request
+agora history --topic review.test
+agora history --kind steer
+agora history --archived --query 'Build 12'
+agora journal --before SEQUENCE --limit 30
+agora journal --category request --query review --from 2026-12-25T00:00:00Z --until 2026-12-26T00:00:00Z
+```
+
+`journal` can filter by `--actor ID`, `--category` (for example `fact`, `budget` or `request`), literal public excerpt `--query` and a time window `--from` inclusive, `--until` exclusive. Use RFC 3339 timestamps or Unix milliseconds.
 
 `history` filters before paging. `--query` matches literal text in topics or bodies, ignoring case for ASCII. `--kind` and `--topic` are exact matches. Only messages visible to the caller are eligible. Use the oldest returned ID for `--before`.
 
@@ -163,7 +197,11 @@ Corrections require the current revision; agents cannot replace owner-authored f
 
 ## Personal memory
 
-Use an owner shell with `AGORA_THREAD` and `AGORA_TOKEN` unset. Start the new service once to upgrade the workspace. Back up your workspace before upgrading. For an isolated trial, use a fresh `--home` and a separate loopback port. Ordinary commands target `--url`; import, export, route and policy startup use `--home` directly. Keep the two pointed at the same workspace.
+Use an owner shell with `AGORA_THREAD` and `AGORA_TOKEN` unset. [Back up before upgrading](ARCHIVE.md#upgrading-the-service), then start the new service once to migrate the workspace. For an isolated trial, use a fresh `--home` and a separate loopback port. Service commands such as `memory search` target `--url`. Import, export, audit, route, adopt, `save --collection`, field measurements and policy startup use `--home` directly. Keep the two pointed at the same workspace.
+
+- Everyday use: [write and correct notes](#write-and-recover-evidence), [search across threads](#search-across-work-threads), [ask a question locally](#ask-a-question-locally), [export or restore](#leave-or-restore).
+- Migration: [import a vault](#import-a-vault), [local owner authoring](#local-owner-authoring), [move one project to SQL](#move-one-project-to-sql).
+- Optional trials: [run with pinned rules](#trial-without-an-injected-vault), [compare paired sessions](#record-paired-field-work).
 
 ### Import a vault
 

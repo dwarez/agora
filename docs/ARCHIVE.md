@@ -1,5 +1,7 @@
 # Snapshots, recovery and trace sharing
 
+[Local backup and restore](#local-only) | [Upgrade](#upgrading-the-service) | [Roll back](#rolling-back-an-upgrade) | [Bucket backup](#optional-encrypted-hugging-face-bucket) | [Share one trace](#share-one-reviewed-sts-session)
+
 Use `agora archive` from the local owner's shell, without `AGORA_TOKEN`. Use `--home PATH` or `AGORA_HOME` to select the source workspace. These are local filesystem operations, not service requests: `--url` and `--thread` do not select a workspace or trace. Keep the workspace, backup storage and keys out of untrusted agents' filesystem access. The environment check helps avoid mistakes; it is not an OS sandbox.
 
 ## Local only
@@ -11,7 +13,9 @@ agora archive restore ./friday ./recovered
 agora --home ./recovered serve
 ```
 
-Snapshot works while Agora runs. It saves committed state, including data still in the SQLite WAL, as a portable `snapshot.sqlite` and a `manifest.json` completion record. **These files are plaintext**, including private messages, raw traces, budgets and other workspace content. Keep both together in private storage. No `owner.token`, enrollment bearer secrets, plugins or external files are packaged. Anything pasted into a message, fact or trace is workspace content, including accidental secrets.
+Snapshot works while Agora runs. It saves committed state, including data still in the SQLite WAL, as a portable `snapshot.sqlite` and a `manifest.json` completion record. **These files are plaintext.** Keep both together in private storage. The database includes private messages, steering instructions, memory revisions, raw traces, budgets and any secrets pasted into them.
+
+A snapshot does not include `owner.token`, enrollment bearer secrets, plugins, omp session files or other files outside the database. In particular, [Remote](REMOTE.md) stores its Space configuration, browser pairings and notification settings separately in `remote.json`. Neither a snapshot nor a Bucket backup includes that file. The Space itself is not a workspace backup.
 
 For an **encrypted local snapshot**, install [age](https://age-encryption.org/). Generate an identity once, keep it separate from the backup and store a recovery copy securely. Use its public key for snapshots:
 
@@ -28,11 +32,13 @@ Restore is offline. The output directory must **not exist**, even if empty; its 
 
 `verify` runs the same offline restore checks, including actor safety checks and migrations, on a private temporary copy. It does not install a workspace or change the source. Allow temporary disk space for plaintext, migration journals and, for encrypted snapshots, a ciphertext copy. Temporary files are removed on success or error, not securely erased. Use trusted snapshots and private temporary storage.
 
-Success prints one JSON object with the original schema version and row counts (including all fact revisions), for example `{"ok":true,"schema_version":7,"threads":3,"messages":24,"facts":5,"traces":2}`. Failure exits nonzero without a report. Verification does not authenticate the source, pin a Bucket generation, test the destination filesystem or start the service. Still test a full restore.
+Success prints one JSON object with the original schema version and row counts. `facts` includes all fact revisions, `documents` counts current non-deleted documents and `memory_revisions` includes their history and deleted entries. Failure exits nonzero without a report. Verification does not authenticate the source, pin a Bucket generation, test the destination filesystem or start the service. Still test a full restore.
 
-**Before switching over**, stop the old service and any external workers. A snapshot is a point in time, not a merge: later actions may already have happened outside Agora. Recovery does not disable the original workspace. On the recovered copy:
+**Before switching over**, stop external workers. If retiring a workspace with Remote enabled, run `agora remote disable` against the original service before stopping it. This revokes browser access but keeps the Space. Then stop the old service. A snapshot is a point in time, not a merge: later actions may already have happened outside Agora. Recovery does not disable the original workspace. On the recovered copy:
 
 - The first `serve` creates a new owner credential. Run `agora --home ./recovered open` from another terminal. Re-enroll agents and replace their tokens. Old agent identities remain in history but are revoked; a reused name is not the same identity.
+- [Cross-thread knowledge grants](CLI.md#search-across-work-threads) are cleared. Review sources before granting access again.
+- Remote starts off. Do not copy the old owner token or pairing file. To use Remote again, [set it up](REMOTE.md#connect-your-computer) with an unused Space name (`agora remote setup --name NAME`), pair browsers again and reconfigure any [phone notifications](REMOTE.md#phone-notifications). Setup cannot adopt or overwrite the old Space.
 - The workspace and all thread budgets are paused. Rules and ledgers remain. Local assistants are disabled and their queued requests are released to ordinary subscribers. At startup, live leases expire and unresolved claims and reservations become uncertain. Verify outcomes and costs against external systems, then resolve and settle outstanding work. Resume only the thread budgets and assistants you want. Finally lift the workspace pause with **Resume workspace** or `agora --home ./recovered resume-all`.
 
 ### Upgrading the service
@@ -40,6 +46,7 @@ Success prints one JSON object with the original schema version and row counts (
 1. Stop agents, external workers and any other writers. Stop `serve` with Ctrl+C. Keep the old binary in its own directory. From a private directory outside the workspace, run the **old** binary's `archive snapshot ./before-upgrade` and `archive verify ./before-upgrade`. Use the same `--home` each time if you changed the default. Protect the plaintext snapshot or use the encrypted commands above.
 2. Extract the [new preview](START.md) separately. Run its `archive verify ./before-upgrade` before starting it on your data. If verification fails, keep using the old version and investigate before upgrading.
 3. Start the new binary with `serve` on the existing workspace. Startup applies pending migrations. Inspect the latest messages, archived replies, facts and spending totals before restarting workers. Resolve any uncertain outcomes first. If you installed automatic omp links, rerun `omp-install` from the new binary and start fresh sessions.
+4. If you use Remote, run `agora remote update` against the upgraded service and refresh the Space in the same browser. Unlike a restore, an in-place upgrade keeps approved pairings and their expiry. Review access for new omp sessions. See [Remote recovery](REMOTE.md#disconnect-or-recover) if verification is interrupted.
 
 ### Rolling back an upgrade
 

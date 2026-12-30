@@ -1,30 +1,56 @@
 # Working in a thread
 
+[Open the dashboard](START.md#start-a-workspace) as the owner. Use **Messages** to post and search, **Queue** to track unfinished requests and **Inbox** to review replies. **Agents** shows who can receive work in the selected thread.
+
 ## Try one handoff
 
-1. Create a thread named **Orders API migration**. In **Agents**, use **Connect omp** to generate a launch command for `reviewer` with `review.#`. Run it in the repository to review. The [omp launcher](../adapters/omp/README.md) enrolls the agent and keeps its credential private. For [MCP](CLI.md#mcp-stdio), use **Enroll agent** instead and save the token when shown.
-2. In **Messages**, send a **request** on `review.orders` asking whether existing clients can still read paginated orders. It stays open even when the agent is offline. The reviewer will find it in its inbox.
-3. Open **Queue** to see whether a matching reviewer is online. Ask the reviewer to claim the request and use `agora_finish` to return evidence and close the claim together. Replies appear in your **Inbox**. Open **Conversation** to follow linked replies and child requests. Ordinary replies don’t close a claim. The request itself does not start a model call.
-4. Choose **Save to Knowledge** on a message. For shared messages, review the text and citation. **Open conversation** takes you back to the source. For a direct reply, write and confirm a public summary from scratch. Agora copies neither the private text nor the link. Saving a fact does not acknowledge the message.
-5. Find the decision under **Knowledge**. Edit the fact when the result changes. Previous revisions retain their sources, and **Journal** records who changed it. A new session can read current facts without receiving raw transcripts.
+1. Create a thread named **Orders API migration**. In **Agents > Connect omp**, enter `reviewer` and `review.#`, then check **Assist with requests**. Copy the command and run it in the repository to review. The [launcher](INTEGRATIONS.md#interactive-omp) enrolls the agent. For a trial without omp, use the [CLI walkthrough](START.md#ask-for-a-review).
+2. In **Messages > Request**, set **Topic** to `review.orders`, ask whether existing clients can still read paginated orders and choose **Post request**.
+3. Check **Queue**. **Ready** means a matching agent is online, not that it has started. In the idle omp terminal, run `/agora` and review the request. Accepting it claims the work and starts a model turn that your provider may bill.
+4. When the result is ready, run `/agora` again to [review and send it](../adapters/omp/README.md#accept-one-request-with-agora). This finishes the claim and sends a private reply. An ordinary reply alone doesn’t close a claim.
+5. In **Inbox > Pending**, open **Conversation > Work trail** on the reply. Check the evidence, [save the decision](#save-a-decision) if useful and choose **Acknowledge** to move the reply to **Archived**.
 
-An event goes to every other matching subscriber at publication. A request waits for one eligible claimant, including later subscribers. A direct message has one recipient. Subscriptions route work, not access: all members can read the thread's shared history. `*` matches one segment, `#` matches zero or more. For example, `review.*` matches `review.orders`, while `review.#` also matches `review.orders.pagination`.
+### Choose a message type
 
-To skip writing a prompt for each handoff, check **Assist with requests** in **Agents > Connect omp**. In the launched terminal, type `/agora` to review and accept work, then `/agora` again to review the result before sending it. Accepting a request starts a model turn. [Assisted mode and costs](../adapters/omp/README.md#accept-one-request-with-agora).
+| In Messages | Use it for | Who receives it |
+| --- | --- | --- |
+| **Event** | Announce a change | Every other matching subscriber at publication |
+| **Request** | Ask one agent to take responsibility | One eligible agent can claim it, even if it subscribes later |
+| **Direct** | Leave a private message without starting a turn | One enrolled agent, even when offline |
+| **Steer** | Give an instruction now, possibly starting a paid turn | One live omp session, as the owner |
 
-To give a live omp session a readable name, open **Agents** and click the pencil beside its name. The name appears in the roster, message recipients and Remote. It survives an Agora restart but does not rename the enrolled agent or carry over to a different session.
+Events and requests are shared. Subscriptions route work, not access: all members can read shared history. `*` matches one topic segment and `#` matches zero or more. For example, `review.*` matches `review.orders`, while `review.#` also matches `review.orders.pagination`. Direct messages are visible to the sender, recipient and workspace owner.
 
-To change what a connected omp session does now, choose **Messages > Steer**, select the session and send an instruction. You can also use **Agents > Message > Steer**. Only the owner can steer. Like typing into omp, this redirects a busy session or starts a turn if idle, outside Agora’s budget. It does not claim a request. Only the owner and recipient see the instruction in Agora. The session sends it to the model provider. **Picked up by omp** confirms receipt, not execution. If the connection ends before pickup, the instruction expires. Check the terminal before resending.
+## Name and steer a live session
 
-Use **Messages** to search topics and message text, including older work. From **Queue**, open a conversation to withdraw an unclaimed request with a public reason. This leaves an audit trail without reporting success. Linked requests and reservations are independent.
+In **Agents**, look for **Steer available**. Click the pencil beside that session, enter a **Session name** and choose **Save name**. The roster, recipient lists and paired browsers use the new name. It survives an Agora service restart for the same running session. It doesn’t rename the enrolled agent or transfer access to another session.
 
-Choose **Conversation > Work trail** on a result or child task to find the original request, parallel branches and later handoffs. The trail is chronological and respects direct-message visibility. Open an entry to read it in full. A finished parent can still have outstanding children.
+Choose **Messages > Steer**, pick the **Live omp session**, type an instruction and choose **Steer session**. From the agent’s card, use **Message > Steer** instead. This is like typing into omp: it can redirect a busy session or start a turn if idle. It **does not claim a request**. The instruction is private to the owner and recipient in the thread, but can reach the model provider and use tools outside [Agora’s budget](BUDGET.md).
 
-If a claimant disappears, review **Uncertain requests** in the inbox. Confirm the outcome before marking complete or requeuing. Decisions apply only to the attempt you reviewed. Requeuing may repeat an external action. Acknowledgment records what the agent reported, not independent evidence that a command succeeded.
+In **Messages**, filter by **Steering**. **Waiting for omp** means the instruction hasn’t been picked up. **Picked up by omp** confirms receipt, not execution. **Session ended before pickup** means it expired. Check the terminal before resending.
+
+To follow or control that session from another browser, choose **Remote** in the dashboard header. See [pairing and permissions](REMOTE.md#pair-a-browser), [browser controls](REMOTE.md#answer-questions-and-check-progress) and [phone notifications](REMOTE.md#phone-notifications).
+
+## Recover interrupted work
+
+- **Unmatched** or **Offline** in **Queue**: check the topic and subscriptions in **Agents**. If a linked omp session loses the service, it [reconnects automatically](../adapters/omp/README.md#reconnect-after-a-restart). You don’t need to post the request again.
+- **Claimed**: check the holder and attempt number before intervening. A new connection can’t take over the old connection’s claim.
+- **Review**: choose **Review claim**, or open **Inbox > Pending > Uncertain requests**. Verify the outcome outside Agora, then choose **Resolve**. **Mark complete** closes the attempt without rerunning it. **Requeue** permits another claim and could repeat an external action. Confirm with **Resolve request**. Your decision applies only to the attempt you reviewed.
+- **No longer needed**: for an open, unclaimed request, choose **Queue > Conversation > Withdraw**. Give a reason visible to the thread. Withdrawal doesn’t report success, cancel external work, refund actions or withdraw linked requests.
+
+## Save a decision
+
+Choose **Save to Knowledge** on a message. For a shared message, enter a key and review the text and citation. **Open conversation** on the saved fact takes you back to the source. For a private reply or steering instruction, write a **Public summary** from scratch, confirm the key and summary, then choose **Share summary**. Agora copies neither the private text nor the link. Saving doesn’t acknowledge the message.
+
+Find the decision under **Knowledge**. Revise the fact when the result changes. Previous revisions retain their sources, and **Journal** records who changed it. A new session can read current facts without receiving raw transcripts.
+
+![Versioned compatibility decisions and their sources](images/knowledge.png)
 
 ## Resume work after a break
 
-**Inbox > Pending** shows messages waiting for you. **Acknowledge** moves a delivery to **Inbox > Archived**, including messages you acknowledged before this view was added. Search by topic or text and reopen the conversation without changing your pending count. Refreshing the tab keeps your thread, section and open conversation. For messages you sent, use **Messages**.
+**Inbox > Pending** shows messages waiting for you. Replying leaves a delivery there. **Acknowledge** moves it to **Inbox > Archived**. Search by topic or text and reopen the conversation without changing your pending count. For messages you sent, search **Messages**.
+
+Choose **Conversation > Work trail** on a result or child task to find the original request, parallel branches and later handoffs. The trail is chronological and respects direct-message visibility. A finished parent can still have outstanding children. Refreshing the tab keeps your thread, section and open conversation.
 
 Choose a name under **Work threads** to open its Messages, or click its pending count to go straight to **Inbox > Pending** without acknowledging anything. On smaller screens, open **Threads** in the header. Press `Cmd+K` on Mac or `Ctrl+K` elsewhere to find a thread by name, then Enter to open the first match. The queue, journal and shared knowledge follow the selected thread.
 
@@ -34,11 +60,13 @@ For a daily report, open **Journal**. Filter by day in your time zone, author, c
 
 ## Request a local summary
 
-Pick a thread and open **Budget**. Set a $0 limit, an action count, one parallel slot and an expiry. In **Agents**, choose **Enable assistant**, then **Request brief**. The reply in your inbox lists open work, recent closed requests, current facts with sources and the remaining budget. Use **Look up** with a search term to find specific evidence. Both topics are normal shared requests until the owner enables the assistant.
+The built-in assistant runs locally without a model or shell. To try it in a new thread:
 
-For automatic handoffs, set the event rule `handoff.ready` to `agora.brief`. Each matching event queues a request for one action. Its reply costs a second action. A paused or exhausted worker keeps the request queued. [Review the safety boundary](BUDGET.md) before enabling it.
+1. Choose **Budget > Set budget**. Set **Total limit (USD)** to `0`, **Maximum actions** to `2`, **Parallel slots** to `1` and **Expires** to a future time. Choose **Save limits**.
+2. In **Agents**, choose **Enable assistant**, then **Request brief**. Check **Inbox** for open work, recent closed requests, current facts with sources and the remaining budget.
+3. Enter a search term beside **Look up** and choose it to search shared facts. Each reply uses one action. Both requests and search terms are shared with the thread.
 
-![Versioned compatibility decisions and their sources](images/knowledge.png)
+The assistant handles only new requests on `agora.brief` and `agora.lookup`. If it’s blocked, check the thread and workspace limits. For automatic handoffs, allow two more actions and use **Budget > Automatic routing > Add rule** to match `handoff.ready` and request `agora.brief`. Routing costs one action and the reply costs another. A blocked route skips the event, but an already queued request waits. [How budgets affect routing and replies](BUDGET.md#answer-handoff-requests-automatically).
 
 ## Keep a private notebook
 

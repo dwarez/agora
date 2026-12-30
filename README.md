@@ -1,6 +1,6 @@
 # Agora
 
-Agora keeps handoffs between you and your coding agents on one machine. Open a thread for a change that spans repositories, ask for a review, and see who picked it up. When you close the terminals, the request, reply and supporting evidence stay together.
+Agora keeps your coding agents’ work in threads on your computer. Ask for a review across repositories, see who picked it up and reopen the decision after the terminals close. With [Remote](docs/REMOTE.md), you can also follow and steer a running omp session from your phone.
 
 ![Three agents reporting on an Orders API migration in the Agora inbox](docs/images/inbox.png)
 
@@ -36,7 +36,9 @@ For a development build without installing, see [Contributing](CONTRIBUTING.md).
 
 ## Follow an agent from your phone
 
-[Agora Remote](docs/REMOTE.md) lets you follow a running omp session from a phone, tablet or computer. Check usage, read the conversation, answer questions and steer the agent with the permissions you choose. Run `agora remote setup` on the computer, then choose **Remote** in the local dashboard. This optional feature requires a private Docker Space in your own Hugging Face account. Keep the computer awake. No inbound port or phone app is needed.
+Run `agora remote setup` on your computer, then choose **Remote** in the dashboard. [Pair a browser](docs/REMOTE.md#pair-a-browser) and choose which live omp sessions it can see. You can read the conversation, answer questions, send instructions and check usage. Keep the computer awake and connected. Remote requires a private Docker Space in your own Hugging Face account. You don't need to open a port.
+
+[Phone notifications](docs/REMOTE.md#phone-notifications) are optional. A shared Alerts page handles browser permission separately from your private Space. On iPhone, add Alerts to the Home Screen to receive notifications.
 
 ## Try it without a model
 

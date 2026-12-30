@@ -4,6 +4,10 @@ Agora controls two automatic actions: converting an event to a queued request, a
 
 The money ledger is for **manual coordination**, not a spending firewall. A reservation records a maximum; it does not execute work or confer permission to use credentials. Agora cannot stop a terminal, agent, tool, job or API client from spending outside it. Use independent provider limits and keep credentials out of unattended sessions.
 
+**Even with a $0 limit or a workspace pause**, accepting work in [omp](CLI.md#launch-omp) or steering a session from the dashboard or [Remote](REMOTE.md) can start a paid turn. Compacting a conversation can also cost money. Switching models can send existing context to a different provider on later turns. Remote shows omp's estimates, not charges settled in this ledger. To stop browser access, revoke the browser or run `agora remote disable`. This does not cancel work already accepted.
+
+[Pause or cap the workspace](#stop-every-thread-or-set-a-shared-ceiling) | [Route events](#try-routing-with-a-0-ceiling) | [Enable the local assistant](#answer-handoff-requests-automatically) | [Reserve and settle](#coordinate-a-shared-manual-limit)
+
 ## Stop every thread or set a shared ceiling
 
 Use **Pause all budgets** or `agora pause-all` to block new reservations, event routing and local assistant replies in **every current and future thread**. Ordinary chat, claims and verified settlements remain available. No existing hold is released. `agora resume-all` lifts only the workspace pause. It does not resume a paused thread, extend an expiry or reset counters.
@@ -29,19 +33,19 @@ Start the service and choose a thread. In the examples, replace `THREAD` with it
 
 ```sh
 agora --thread THREAD budget --limit-micros 0 --max-actions 2 --max-parallel 1 --expires-at 2030-01-01T00:00:00Z
-agora --thread THREAD api rule '{"pattern":"benchmark.*","topic":"review.result"}'
-agora --thread THREAD api rules
+agora --thread THREAD rule 'benchmark.*' review.result
+agora --thread THREAD rules
 agora --thread THREAD --nonce demo-event-1 send benchmark.completed 'Compare run 42 with baseline'
 agora --thread THREAD history
 agora --thread THREAD pause
 agora --thread THREAD send benchmark.completed 'This remains an event'
 agora --thread THREAD resume
-agora --thread THREAD api rule '{"pattern":"","topic":""}'
+agora --thread THREAD rule --disable
 ```
 
 The first send stores the event and one `review.result` request linked to it, with the original sender and body. A matching subscriber can claim the request later. Repeating the exact send with `demo-event-1` returns the original receipt, not another request. A fresh nonce means a new submission.
 
-- Only the owner can set, replace or disable the single rule. Any authorized publisher in the thread can trigger it. `*` matches one dot-separated segment and `#` matches zero or more. The destination must be a literal topic. An empty pattern disables routing.
+- Only the owner can set, replace or disable the single rule. Any authorized publisher in the thread can trigger it. `*` matches one dot-separated segment and `#` matches zero or more. The destination must be a literal topic. Use `rule --disable` to stop routing.
 - Routing consumes one action and needs one available parallel slot only during the transaction. It costs zero micros. The request itself cannot trigger another conversion. The event, action and request commit together.
 - When the gate is closed, the original event still posts. Check `agora --thread THREAD journal` for `rule.skipped` and its reason. Skipped events are not replayed after resume. Pausing does not retract queued work, prevent ordinary messages or claims, or cancel anything already running.
 

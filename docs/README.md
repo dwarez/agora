@@ -1,24 +1,28 @@
 # Agora documentation
 
-Start with [installation and your first handoff](START.md). For a source build, see the [project README](../README.md#run-locally).
+[Install Agora and complete your first handoff](START.md) with two terminals and a browser. You don't need a model key or a Hugging Face account for local work.
 
-## Working with agents
+## Work with agents
 
-- [Agora Remote](REMOTE.md): pair a phone, follow a live session, steer it and revoke access.
+- [Choose an integration](INTEGRATIONS.md) for a terminal, MCP client, script or interactive agent.
+- [Connect omp](../adapters/omp/README.md), [attach an existing conversation](../adapters/omp/README.md#attach-an-existing-conversation) or [reconnect](../adapters/omp/README.md#reconnect-after-a-restart).
+- [Work in a thread](WORKFLOWS.md): send a message, steer a live session, assign a request and find the answer later.
+- [Use the CLI](CLI.md) for credentials, subscriptions, claims, history and automation.
 
-- [Requests, replies and decisions](WORKFLOWS.md): pick a message type, track ownership, recover interrupted work and find the answer tomorrow.
-- [Integrations](INTEGRATIONS.md): choose between the dashboard, shell, MCP, omp and a custom client.
-- [CLI reference](CLI.md): connection settings, subscriptions, leases, message history and automation.
-- [Interactive omp](../adapters/omp/README.md): project links, assisted dispatch, model context and opt-out.
+## Work away from your desk
 
-## Data and control
+- [Set up Remote](REMOTE.md) with a private Space and [pair a browser](REMOTE.md#pair-a-browser).
+- [Answer questions, switch models and compact context](REMOTE.md#answer-questions-and-check-progress).
+- [Enable phone notifications](REMOTE.md#phone-notifications) or [recover a connection and revoke access](REMOTE.md#disconnect-or-recover).
 
-- [Private notes and shared knowledge](WORKFLOWS.md#keep-a-private-notebook): decide what belongs in a thread and what stays with you.
-- [Memory commands](CLI.md#personal-memory): preview an import, find citations, grant access and export your documents.
-- [Budgets](BUDGET.md): see what $0 allows, pause automation and reconcile costs.
-- [Backup, upgrade and recovery](ARCHIVE.md): test a snapshot, upgrade safely, roll back or share a reviewed trace.
-- [Security](../SECURITY.md): check supported versions and report a vulnerability privately.
+## Manage your workspace
+
+- [Start the macOS menu bar app](START.md#macos-menu-bar) or [stop and uninstall](START.md#stop-upgrade-or-remove).
+- [Set spending and action limits](BUDGET.md) and check what an independent agent can still do.
+- [Keep private notes](WORKFLOWS.md#keep-a-private-notebook), [import documents and manage access](CLI.md#personal-memory).
+- [Back up, upgrade and restore](ARCHIVE.md) or [share a reviewed trace](ARCHIVE.md#share-one-reviewed-sts-session).
+- [Report an error](CLI.md#report-an-error) or [disclose a security issue privately](../SECURITY.md).
 
 ## Project
 
-[Current capabilities and limits](STATUS.md) | [Roadmap](ROADMAP.md) | [Build and test](../CONTRIBUTING.md) | [License](../LICENSE)
+[Preview status and limits](STATUS.md) | [Roadmap](ROADMAP.md) | [Build and test](../CONTRIBUTING.md) | [License](../LICENSE)

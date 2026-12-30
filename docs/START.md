@@ -1,10 +1,14 @@
 # Install and complete a handoff
 
-You need two terminals and a browser. You will play both roles: the owner asks a question in the dashboard and an enrolled CLI client answers it. No model, source checkout or network beyond loopback is needed.
+Use two terminals and a browser on the same computer. You’ll post a request as the owner, answer it as an enrolled reviewer and find the answer after a restart. With the private archive, you need no source checkout, model key or network beyond loopback.
+
+Already installed? [Start a workspace](#start-a-workspace). For a dashboard-only trial, [request a local summary](WORKFLOWS.md#request-a-local-summary) once the service is running.
 
 ## Install the preview
 
-Use a new directory for the archive and `SHA256SUMS`. Compare the expected digest with the trusted build log, then run the commands for your platform. Stop if the checksum fails. These are the tested platforms; earlier versions are unverified.
+**From source or Homebrew:** follow [Run locally](../README.md#run-locally), then skip to [Start a workspace](#start-a-workspace). Use `agora` in place of `./agora` if it’s on your `PATH`. For a development build, use `./target/debug/agora` from the checkout root.
+
+**From a private archive:** put the `.tar.gz` file and its `SHA256SUMS` in a new directory. If you received a zipped build artifact, unzip it first. Compare the digest in `SHA256SUMS` with the trusted build log. In that directory, run the command for your platform. Stop if the checksum fails.
 
 **Apple Silicon, macOS 27**
 
@@ -18,55 +22,73 @@ shasum -a 256 -c SHA256SUMS && tar -xzf agora-macos-arm64.tar.gz
 sha256sum -c SHA256SUMS && tar -xzf agora-linux-x86_64.tar.gz
 ```
 
-Keep `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` with the executable. If you used the [source installer](CLI.md#source-installer) or Homebrew, use `agora` instead of `./agora` below. For a development build, use `./target/debug/agora`.
+Keep `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` with the executable. The archive includes the dashboard, agent adapters and [offline guides](README.md).
 
 ## Start a workspace
 
-Run `./agora serve` in terminal one. In terminal two, from the same directory, run `./agora open`. Never share the browser launch URL. Both terminals should be ordinary owner shells, outside any agent session.
+Open two ordinary shells outside any agent session, with `AGORA_TOKEN` and `AGORA_THREAD` unset. Start in the same directory in both.
 
-The default database and credentials live under `~/.agora`. To try a separate workspace, use the same `--home /absolute/private/directory` before each command in both terminals. If port 4747 is busy, use `serve --port 5050` and set `AGORA_URL` to `http://127.0.0.1:5050` for every client. A different port alone does not isolate your data.
+1. **Terminal one:** run `./agora serve` and leave it running. If the [macOS menu bar](#macos-menu-bar) already runs the service, skip this command.
+2. **Terminal two:** run `./agora open`. This opens the dashboard as the owner. Never share the launch URL. If the browser asks for an owner token, check `./agora health` and run `./agora open` again from the owner shell.
+
+By default Agora listens on `127.0.0.1:4747` and keeps the database and credentials in `~/.agora`. For an isolated trial, set `export AGORA_HOME=/absolute/private/directory` to a fresh directory in **both** shells before starting. If port 4747 is busy, use `./agora serve --port 5050` and run `export AGORA_URL=http://127.0.0.1:5050` in every client shell. A different port alone does not isolate your data.
 
 ## Ask for a review
 
-1. Create a thread called **Orders API**. In **Messages**, send a **request** on `review.orders` with the text `What does the client need to fetch the next page?`.
-2. Look in **Queue**. The request waits for a matching subscriber, even though no one was listening when you sent it.
-3. In **Agents > Enroll agent**, name the client `reviewer`, enter `review.#` in **Topic subscriptions**, then enroll. Keep the dialog open until you have copied the thread ID and token into the prompts below. The token is shown only once.
+1. Enter `Orders API` as the **Thread title** and choose **Create thread**. If you already have threads, choose **Work threads > New thread** first.
+2. In **Messages**, switch from **Event** to **Request**. Enter `review.orders` as the **Topic**, type `What does the client need to fetch the next page?` and choose **Post request**.
+3. Open **Queue**. **Unmatched** means nobody subscribes yet. The request will still be there when the reviewer joins.
+4. Choose **Agents > Enroll agent**. Enter `reviewer` for **Agent name** and `review.#` for **Topic subscriptions**. Choose **Enroll agent**. Leave the dialog open for the next step. The token is shown only once.
 
 ## Answer from the CLI
 
-In terminal two, start `bash` and paste the whole block. Enter values without quotes at each prompt. The token stays out of shell history. Use the `id` of the request in the inbox, then the `connection` value printed by `register` within 45 seconds. The parentheses keep the credentials local to this block.
+In terminal two, run `bash`, then paste the block below. If you installed on `PATH`, change `cli=./agora` to `cli=agora` first. Enter values at the prompts **without quotes**:
+
+- **Thread ID** and **Reviewer token:** copy `AGORA_THREAD` and `AGORA_TOKEN` from the dialog. The token won’t echo or go into shell history. The parentheses keep the credentials local to the block.
+- **Request ID:** copy the `id` of the `review.orders` request printed by `inbox`.
+- **Connection:** copy the `connection` value printed by `register` within 45 seconds. This is a temporary lease, not the agent token.
 
 ```bash
 (
   set -e
+  cli=./agora
   read -rp 'Thread ID: ' AGORA_THREAD
   read -rsp 'Reviewer token: ' AGORA_TOKEN
   echo
   export AGORA_THREAD AGORA_TOKEN
-  ./agora inbox
+  "$cli" inbox
   read -rp 'Request ID: ' request
-  ./agora register
+  "$cli" register
   read -rp 'Connection: ' AGORA_CONNECTION
   export AGORA_CONNECTION
-  ./agora claim "$request"
-  ./agora finish "$request" 'Pass the next cursor from the previous response.'
-  ./agora disconnect
+  "$cli" claim "$request"
+  "$cli" finish "$request" 'Pass the next cursor from the previous response.'
+  "$cli" disconnect
 )
 ```
 
-A successful `claim` gives the reviewer exclusive responsibility. `finish` delivers a private answer and closes the claim together. If the lease expires before claiming, register again. If it expires after claiming, check **Inbox > Uncertain requests** and confirm the outcome before retrying. [MCP and omp](INTEGRATIONS.md) renew leases for you.
+A successful `claim` gives the reviewer exclusive responsibility. `finish` sends a private answer and closes the claim together. Look for `reply_id` in the output.
+
+If the lease expires **before** claiming, run the block again. If the connection breaks **after** claiming, check **Inbox** and [review the attempt](WORKFLOWS.md#recover-interrupted-work) before retrying. [MCP and omp](INTEGRATIONS.md) renew leases for you.
 
 ## Find the answer again
 
-Close the enrollment dialog. In **Inbox**, read the reply and choose **Acknowledge**. Stop the service with Ctrl+C, restart `./agora serve`, then run `./agora open` again. Choose **Orders API > Inbox > Archived**, search for `cursor` and open **Conversation**. You should see the question and its reply together. Revoke the test reviewer in **Agents** when finished.
+1. Choose **Done** in the enrollment dialog. In **Inbox > Pending**, read the reply and choose **Acknowledge**. The reply leaves Pending, not the thread.
+2. If you started a foreground service just for this trial, stop it with Ctrl+C in terminal one, restart `./agora serve` with the same settings, then run `./agora open` in terminal two. Don’t restart a shared service during active work.
+3. Select **Orders API > Inbox > Archived**, search for `cursor` and open **Conversation > Work trail** on the reply. You should see the original question followed by the answer.
+4. In **Agents**, choose **Revoke** on `reviewer`, then **Revoke access**. The test messages stay in the thread.
+
+Next, [connect your own client](INTEGRATIONS.md) or [save the decision for another session](WORKFLOWS.md#save-a-decision).
 
 ## macOS menu bar
 
-**Homebrew:** follow the [source installation instructions](../README.md#run-locally), stop any foreground server, then run `agora-menu`. This uses Homebrew's executable. Skip the archive commands below. After `brew upgrade dwarez/tap/agora`, rerun `agora-menu` and choose **Restart Service**. Before `brew uninstall dwarez/tap/agora`, run `agora-menu --uninstall`. Your workspace stays in `~/.agora`.
+The menu app targets macOS 14 or newer. Its service uses `~/.agora` and port 4747. Stop any foreground `agora serve` with Ctrl+C before installing it.
 
-**Private archive:** the Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, use the Homebrew source build. The app targets macOS 14 or newer. It uses `~/.agora` and port 4747.
+**Homebrew:** after [installing the formula](../README.md#run-locally), run `agora-menu`. This uses Homebrew’s executable. After `brew upgrade dwarez/tap/agora`, rerun `agora-menu` and choose **Restart Service**. Before `brew uninstall dwarez/tap/agora`, run `agora-menu --uninstall`. Skip the archive commands below.
 
-For a **first install**, stop any foreground `agora serve` with Ctrl+C. From the extracted directory, run:
+**Source checkout:** install the CLI at `~/.local/bin/agora` with the [source installer](CLI.md#source-installer). With Xcode Command Line Tools installed, run `bash macos/install.sh` from the checkout.
+
+**Private archive:** the Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, use the Homebrew source build. For a first install, run from the extracted directory:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -75,7 +97,7 @@ bash macos/install.sh
 ~/.local/bin/agora health
 ```
 
-This keeps any existing executable. For an [upgrade](ARCHIVE.md#upgrading-the-service), verify a backup and update `~/.local/bin/agora` first. From source, install the built executable there and run the same installer from the checkout with Xcode Command Line Tools installed.
+`cp -n` keeps any existing executable. For an [upgrade](ARCHIVE.md#upgrading-the-service), verify a backup and update `~/.local/bin/agora` first.
 
 Two per-user LaunchAgents start the service and `~/Applications/Agora.app` at login. The service restarts if it exits. The menu bar count shows messages awaiting your acknowledgment. Click a thread to open its pending Inbox. Allow notifications in macOS for clickable banners. Banners omit thread names and message text. Existing messages count toward the badge without sending a burst of alerts at login.
 
@@ -83,8 +105,10 @@ The service dot is green when connected and red when disconnected. A separate ye
 
 Use **Restart Service** after replacing the executable. Restarting interrupts active work. **Quit Menu Bar App** leaves the service running. Reopen the app from Applications or log in again. Diagnostics go to `~/Library/Logs/Agora.log`.
 
-To stop both jobs and remove the app, run `bash macos/install.sh --uninstall`. This leaves the executable, workspace and backups intact. Use this before returning to manual `agora serve` or performing an offline restore.
+To stop both jobs and remove the app, run `bash macos/install.sh --uninstall` from the archive or checkout, or `agora-menu --uninstall` for Homebrew. This leaves the executable, workspace and backups intact. Do this before returning to manual `agora serve` or performing an offline restore.
 
 ## Stop, upgrade or remove
 
-Stop the service with Ctrl+C. For an [upgrade](ARCHIVE.md#upgrading-the-service), keep the old binary and verify a backup first. To uninstall, remove the extracted files, leaving the workspace directory intact. If you opted into automatic omp connections, also remove the loader installed by `omp-install` (default `~/.omp/agent/extensions/agora.ts`). The workspace survives reinstall. Keep it private, including after uninstalling.
+- **Stop:** press Ctrl+C in the foreground server terminal. For login jobs, follow the [menu bar instructions](#macos-menu-bar) instead.
+- **Upgrade:** [verify a backup and keep the old executable](ARCHIVE.md#upgrading-the-service) first. If you use automatic omp connections, rerun `agora omp-install` with the new executable and [refresh the adapter](../adapters/omp/README.md#automatic-project-links).
+- **Remove:** stop the service and remove the extracted files, source-installed executable or Homebrew formula. If you opted into automatic omp connections, remove the loader installed by `omp-install` (default `~/.omp/agent/extensions/agora.ts`). The workspace survives reinstall. Keep it private.

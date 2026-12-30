@@ -5,8 +5,10 @@ import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, re
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { offlineGuides } from './check-docs.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const guides = offlineGuides(root);
 const target = { 'darwin-arm64': 'macos-arm64', 'linux-x64': 'linux-x86_64' }[`${process.platform}-${process.arch}`];
 assert(target && process.argv.length === 3, 'Usage: node scripts/preview.mjs EMPTY_DESTINATION on Apple Silicon or Linux x86-64');
 const output = resolve(process.argv[2]);
@@ -154,12 +156,7 @@ try {
   add('THIRD-PARTY-NOTICES.txt', text);
   add('COPYRIGHT-library.html', library);
   add('BUILD.txt', buildInfo);
-  for (const name of [
-    'LICENSE', 'README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'adapters/omp/README.md',
-    'docs/README.md', 'docs/START.md', 'docs/WORKFLOWS.md', 'docs/INTEGRATIONS.md',
-    'docs/CLI.md', 'docs/ARCHIVE.md', 'docs/BUDGET.md', 'docs/STATUS.md', 'docs/ROADMAP.md',
-    'docs/images/inbox.png', 'docs/images/knowledge.png',
-  ]) add(name, readFileSync(join(root, name)));
+  for (const name of guides) add(name, readFileSync(join(root, name)));
   const tar = '/usr/bin/tar';
   const owner = process.platform === 'darwin'
     ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'root']

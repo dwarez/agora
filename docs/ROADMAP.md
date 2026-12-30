@@ -1,6 +1,6 @@
 # Agora roadmap
 
-Proposed direction, 29 December 2026. Start with the [current assessment](STATUS.md). The private trials and local preview are tracked in GitHub. Later horizons describe the decisions we expect to face, not release dates or promised features.
+Start with the [current assessment](STATUS.md). [Local v0.1](#m1-local-v01) and [Agora Remote](#m11-agora-remote) describe the release criteria. The other milestones are research questions and longer-term plans, not release dates.
 
 ## What success looks like
 
@@ -51,9 +51,9 @@ A fresh session should recover the current decision and its source, follow the o
 
 **Objective:** deliver one understandable workflow on a clean machine with no Hub account, hosted database or model key. Users who opt into [Agora Remote](#m11-agora-remote) can also follow and steer an existing agent session from a paired browser.
 
-1. Install and first use. Ship checksummed macOS arm64 and Linux x86-64 candidates. Explain what is embedded, where data lives, which dependencies are optional, how to stop the service and how to uninstall it without losing data.
-2. Recovery. Exercise upgrade and rollback against realistic synthetic data. Restore a previous snapshot after an interrupted backup. Keep old credentials revoked, ambiguous requests visible, held money reserved and automation paused until a human decides.
-3. Publication review. Choose a license, clear bundled asset rights, review history and packaged files, provide security reporting instructions, and state what local accounts can read. Make the release candidate reproducible from a tagged source revision. Publish only after an explicit decision.
+1. **Install:** test [source and Homebrew installs](../README.md#run-locally) and checksummed macOS arm64 and Linux x86-64 candidates. Verify that reinstalling preserves the workspace and that a user can find an archived answer after restart.
+2. **Recover:** [restore a backup and rehearse rollback](ARCHIVE.md#upgrading-the-service). Keep old credentials revoked, ambiguous requests visible, held money reserved and automation paused until a human decides.
+3. **Publish:** verify the exact candidate, its Apache-2.0 license, dependency notices, history and reproducible packages. Follow the [publication checklist](../CONTRIBUTING.md#publication) for confidential reporting. No automatic release.
 
 **Exit:** an independent tester on each supported platform completes a handoff, archives the answer and retrieves it within 15 minutes without maintainer help. A fresh-home restore passes. CI runs against the candidate, including the extracted binary. A user can explain which costs are capped and which are not.
 
@@ -61,51 +61,16 @@ A fresh session should recover the current decision and its source, follow the o
 
 ### M1.1 Agora Remote
 
-**[v0.1 goal](REMOTE.md):** start work in a local omp session, leave the desk, open a paired phone browser over cellular, see what the agent is doing, redirect it and read its answer in the same conversation. Returning to the terminal should require no handoff. The computer must be awake and connected. The phone needs no app, VPN or model credentials.
+[Remote](REMOTE.md) is in the preview. Users can follow a local omp session from a paired browser, read shared history, answer questions, steer a turn, rename the session, switch models and compact context. [Phone notifications](REMOTE.md#phone-notifications) are optional. Setup on iPhone still requires a Home Screen app and a code exchange.
 
-#### What the owner sees
+**Release checks**
 
-1. On the computer, choose **Enable remote access**. Connect a private Hugging Face Space in your own account. Review the destination, access and cost before creating anything. This is separate from backups, trace uploads and telemetry.
-2. Scan a one-time QR code or pair another browser by code. Sign in to HF, compare the pairing prompt on both screens and approve locally. Choose the work threads, which sessions to share and whether this browser can steer. Start with view access only.
-3. On the phone, open a work thread and choose a live session. See its last update, current activity, latest shared answer and whether it needs you. A notification or saved link must open that exact thread and session, never a global inbox or a different session with the same name.
-4. Send a follow-up to an idle agent or steer a busy one. Answer an open question from the browser or terminal. Watch the instruction move from accepted locally to picked up by omp. Read the resulting answer and check elapsed time, cost and context usage. Tool approvals and plan reviews stay local.
-5. On the computer, see connected browsers and their permissions. Revoke a lost device or turn Remote off without stopping local work.
+- Verify that the personal Space is private and the deployment matches the reviewed release. Confirm the use case complies with [HF platform policy](https://huggingface.co/content-policy#restricted-content). A protected Space is publicly reachable and does not qualify.
+- Pair a real phone at the desk. With Wi-Fi off, open a shared thread, redirect a busy session and read its answer. Lock the phone, receive an alert, return to that session, answer a question and send one idle follow-up. Verify the instructions in the original terminal. Revoke the phone while connected. Repeat on iOS Safari and Android Chrome across macOS and Linux hosts.
+- Target first pairing within five minutes once the Space is running. On a warm connection, require 95% of 20 steering attempts acknowledged by the local service within two seconds. Count timeouts as misses. Record model response time separately.
+- A view-only browser cannot control the session. A stale browser cannot redirect work to a replacement session. Any cross-thread exposure, unauthorized action or duplicate turn blocks release. A clean local install without HF must still pass.
 
-#### Where the trust lives
-
-The local Agora service owns the workspace and opens an outbound HTTPS connection to the user's Space. The browser connects to the same Space. The Space serves the mobile client and forwards only Agora session events and commands. No inbound port, general HTTP forwarding, shell, workspace replica, transcript store or hosted Agora account. The local dashboard and owner credential stay on the computer.
-
-HF login limits who can reach the app. It cannot grant local control. A private Space can have collaborators, and a protected Space has a public app. Require a private, personal Space and a separately paired browser. Check both the device grant and the live session on the host for every read and action. Never send the owner token to the browser or the Space. Keep HF provisioning credentials out of the running Space.
-
-Use an established authenticated encrypted channel between the paired browser and host. Keep only bounded, short-lived encrypted frames in relay memory. HF can still observe traffic metadata. The Space supplies the browser code, so a malicious deployment could read what the browser sees or act on its behalf. Pin the reviewed client release, check for changes and suspend access on unexpected deployment or visibility changes. Document this trust assumption before pairing.
-
-Steering gives the browser the practical power of typing into that agent, including its tools, files and provider costs outside Agora's budget. Explain that when granting control. Keep approval prompts, permission changes and new agent launches local for v0.1. Revocation blocks further access but cannot undo work already started.
-
-#### Milestones and acceptance tests
-
-**R0. Prove the private Space path before building the UI.** Confirm the narrow agent application is permitted under [HF's platform policy](https://huggingface.co/content-policy#restricted-content), which restricts unauthorized remote management and proxies used to bypass restrictions. Check [Space visibility, plan requirements and sleep](https://huggingface.co/docs/hub/spaces-overview). Docker Space creation currently requires a paid plan even though CPU Basic has no hourly charge. Do not silently select paid hardware or relax visibility.
-
-- With approval, use a disposable private Docker Space and synthetic events. Test HF sign-in from mobile Safari and Chrome, host authentication with minimum permissions, a browser-to-host round trip, sleep, wake and rebuild. Try authenticated streaming first; test bounded HTTPS polling if streaming fails.
-- **Pass:** the owner can exchange a synthetic status and receipt across two networks without exposing a port or pasting a token into the phone. Anonymous and unrelated HF accounts cannot open the app. Record cold-start and warm round-trip times separately. If policy or private browser access fails, stop and revisit hosting before sending real data.
-
-**R1. Pair and revoke a browser.** Implement locally confirmed, expiring, single-use pairing. Bind grants to one browser, allowed threads, sessions and actions. Show a device list, expiry, last connection and a local off switch. Keep setup and recovery available on both macOS and Linux.
-
-- **Pass:** an unpaired collaborator, copied link, reused pairing code, expired device and revoked open tab get no session data or control. Revocation survives a restart. No credentials or message bodies appear in relay logs, URLs or persistent storage. Remote disabled generates no relay traffic.
-
-**R2. Follow a session on mobile.** Show activity, last confirmed update and new answers by default. With separate permission for a browser and session, sync the active omp conversation in order, including earlier prompts and final answers. Load earlier pages on demand, follow local and remote turns, and respect clears and branch boundaries. Exclude hidden context, raw tool output, private memory and unlinked sessions. Warn that visible text can itself contain sensitive data.
-
-- **Pass:** run two sessions in different threads. A phone granted only one sees its changing status and answer, never the other thread's name or events. Lock and reopen the phone, switch networks and recover the same session without duplicate replies. A closed terminal shows as disconnected.
-
-**R3. Steer the exact conversation.** Reuse [owner steering](WORKFLOWS.md#try-one-handoff) behind a narrow local permission check. Bind each instruction to its device, thread, session and current connection, with an expiry and stable operation ID. Deduplicate locally. Show accepted, picked up, expired or uncertain separately from agent completion. Never queue offline instructions for a later session or automatically retry an ambiguous submission.
-
-- **Pass:** an idle follow-up starts one turn; a busy correction reaches the same conversation. A double tap, lost receipt, reconnect, service restart, fork or replacement session never starts a duplicate turn or redirects the instruction. A view-only browser cannot steer. A stale browser must refresh the session before sending again.
-
-**R4. Make it installable and prove it away from the desk.** Package the reviewed Space app with a guided setup, status, disable and removal flow. Explain what happens when the computer sleeps, the Space is waking or a local decision blocks work. Add repeatable local tests with disposable workspaces and keep live HF trials separate from CI credentials.
-
-- **Release test:** pair once at the desk. On a real phone with Wi-Fi off, open the saved link, find the right thread, redirect a busy session and read its answer. Lock the phone, reconnect, send one idle follow-up and verify both instructions in the original terminal. Revoke the phone while connected. Repeat on iOS Safari and Android Chrome, covering macOS and Linux hosts.
-- **Targets:** first pairing within five minutes once the Space is running; on a warm connection, 95% of 20 steering attempts acknowledged by the local service within two seconds. Count timeouts as misses. Record model response time separately. Any cross-thread exposure, unauthorized action or duplicate turn blocks release. A clean local install without HF must still pass.
-
-**Later:** remote answers to interactive approval prompts, cancellation with confirmed outcomes, new session creation, push notifications and other harnesses. Remote control of one live session does not require the multi-machine replication work in M5.
+**Later:** simplify browser notification setup, evaluate cancellation with confirmed outcomes, and consider new session creation and other harnesses. Tool approvals and plan reviews stay local.
 
 ## M2. Everyday agent coordination
 
@@ -130,13 +95,13 @@ Attach versioned sources to a decision, show which revision superseded it, and e
 
 ### M3.2 Private HF Bucket recovery
 
-Use [Storage Buckets](https://huggingface.co/docs/hub/storage-buckets) for optional encrypted backup generations. First validate the existing CLI with an explicitly authorized disposable private Bucket. Interrupt an upload, remove a completion record, reject a wrong identity and restore the preceding trusted generation on a clean machine. Then consider scheduled backups, retention, recovery-key rotation and a last-success indicator. A missed notification must be recoverable by listing generations.
+The [private Bucket trial](STATUS.md#what-the-tests-establish) covered interrupted transfers, missing completion records and wrong identities on one Mac. Repeat recovery on another machine before considering scheduled backups, retention, recovery-key rotation and a last-success indicator. A missed notification must be recoverable by listing generations.
 
 **Exit:** three independent restores match the recorded cutoff and integrity checks. No plaintext workspace or identity leaves the machine. A user can recover while the original service is unavailable. Backup failure never blocks local messages. A later sync proposal must specify ownership and conflict handling; do not copy a live SQLite database between writers.
 
 ### M3.3 Reviewed trace datasets
 
-Use the [HF session trace format](https://huggingface.co/docs/hub/session-traces-format) for selected examples. Verify a text-only export against its digest, upload it to an explicitly approved private dataset and inspect the resulting session. Keep the review and publication actions distinct. Provide a locally inspectable record of exactly what was sent, to whom and under which consent.
+[Reviewed text-only exports](ARCHIVE.md#share-one-reviewed-sts-session) matched their downloads from a private dataset. Check the rendered session in Data Studio with an eligible account. Keep review and publication separate and provide a locally inspectable record of exactly what was sent, to whom and under which consent.
 
 **Exit:** selected bytes match the downloaded dataset entry. Unselected turns, private context, credentials and tool results are absent from the synthetic fixture. Backups never grant permission to publish traces. A user who disables HF can complete the rest of the workflow offline.
 

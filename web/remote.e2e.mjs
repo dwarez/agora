@@ -470,10 +470,9 @@ async function checkMarkdown(phone, container) {
   assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
-async function persistentBrowser() {
-  const {chromium} = await import('playwright-core');
-  const open = () => chromium.launchPersistentContext(`${home}/browser-profile`,{
-    executablePath:process.env.AGORA_TEST_CHROME,viewport:{width:375,height:720},isMobile:true,hasTouch:true,
+async function persistentBrowser(engine, options) {
+  const open = () => engine.launchPersistentContext(`${home}/browser-profile`,{
+    ...options,viewport:{width:375,height:720},isMobile:true,hasTouch:true,
   });
   const agent = await session('Daily','Reader');
   await agent.activity('idle',{history:true});
@@ -519,9 +518,8 @@ async function persistentBrowser() {
   } finally { await context.close(); }
 }
 
-async function browserFlow(agent, withHistory = false) {
-  const {chromium} = await import('playwright-core');
-  const browser = await chromium.launch({executablePath:process.env.AGORA_TEST_CHROME});
+async function browserFlow(engine, options, agent, withHistory = false) {
+  const browser = await engine.launch(options);
   try {
     const other = !withHistory && await session('Research notes','Writer');
     if (other) await other.activity('idle',{history:true});
@@ -883,14 +881,17 @@ try {
   const interactive = await session('Questions','Planner');
   await questionsFlow(interactive,hidden);
   await actionFlow(interactive,hidden);
-  if (process.env.AGORA_TEST_CHROME) {
+  if (process.env.AGORA_TEST_CHROME || process.env.AGORA_TEST_WEBKIT) {
+    const {chromium, webkit} = await import('playwright-core');
+    const engine = process.env.AGORA_TEST_WEBKIT ? webkit : chromium;
+    const options = engine === chromium ? {executablePath:process.env.AGORA_TEST_CHROME} : {};
     const browserAgent = await session('Mobile','Agent');
     await browserAgent.activity('idle',{history:true});
-    await browserFlow(browserAgent);
+    await browserFlow(engine, options, browserAgent);
     await browserAgent.invoke('heartbeat',{});
     await browserAgent.activity('idle',{history:true,metrics,actions:initialModel});
-    await browserFlow(browserAgent,true);
-    await persistentBrowser();
+    await browserFlow(engine, options, browserAgent,true);
+    await persistentBrowser(engine, options);
   }
   await restartFlow();
   await notificationFlow();

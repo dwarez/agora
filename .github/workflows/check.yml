@@ -2,7 +2,7 @@ name: Check
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   schedule:
     - cron: '17 6 * * 1'
@@ -48,8 +48,34 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash scripts/ci-security.sh
 
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.5.0'
+      - name: Check offline guides, links and images
+        run: node scripts/check-docs.mjs
+      - name: Test every omp and dashboard policy
+        run: bun test ./adapters/omp/*.test.ts ./web/*.test.ts
+      - name: Exercise phone notification targets without a push account
+        run: |
+          npm --prefix web ci --no-fund --no-audit
+          node web/alerts.e2e.mjs "$(command -v google-chrome)"
+
   homebrew:
-    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [candidate, pinned]
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -60,14 +86,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Build from the pinned source and exercise the installed formula
+      - name: Build and exercise the installed formula
         shell: bash
+        env:
+          SOURCE: ${{ matrix.source }}
         run: |
-          git config --global "url.file://$PWD.insteadOf" git@github.com:dwarez/agora.git
-          brew tap dwarez/tap "file://$PWD"
+          source_repo="$RUNNER_TEMP/agora.git"
+          git init --bare --initial-branch=main "$source_repo"
+          git -C "$source_repo" fetch "$PWD" "$GITHUB_SHA:refs/heads/main"
+          git config --global "url.file://$source_repo.insteadOf" git@github.com:dwarez/agora.git
+          brew tap dwarez/tap "file://$source_repo"
           brew trust --formula dwarez/tap/agora
-          brew install --build-from-source dwarez/tap/agora
-          brew test dwarez/tap/agora
+          if [[ $SOURCE == candidate ]]; then
+            brew install --HEAD dwarez/tap/agora
+            brew test --HEAD dwarez/tap/agora
+          else
+            brew install --build-from-source dwarez/tap/agora
+            brew test dwarez/tap/agora
+          fi
           node tests/standalone.mjs "$(brew --prefix agora)/bin/agora"
           agora-menu
           trap 'agora-menu --uninstall' EXIT
@@ -79,7 +115,6 @@ jobs:
           test -s "$HOME/.agora/agora.db"
 
   menu:
-    if: github.event_name != 'schedule'
     runs-on: macos-15
     timeout-minutes: 5
     steps:
@@ -95,9 +130,8 @@ jobs:
           test -s "$RUNNER_TEMP/Agora.app/Contents/Resources/agora.svg"
 
   check:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -107,18 +141,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.5.0'
       - name: Install Rust and age
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends age
-      - name: Check formatting and client policies
-        run: |
-          cargo fmt --check
-          bun test ./adapters/omp/model.test.ts ./adapters/omp/questions.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
+      - name: Check Rust formatting
+        run: cargo fmt --check
       - name: Build dashboard and release CLI through the private-default source installer
         run: bash tests/installer.sh
       - name: Lint, test and build
@@ -126,6 +155,10 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           AGORA_TEST_CHROME="$(command -v google-chrome)" cargo test --locked -- --include-ignored
           cargo build --locked
+      - name: Rehearse mobile Remote on WebKit
+        run: |
+          web/node_modules/.bin/playwright-core install --with-deps webkit
+          AGORA_TEST_WEBKIT=1 cargo test --locked --lib server::remote
       - name: Check standalone CLI and MCP handoff
         run: |
           cp target/debug/agora "$RUNNER_TEMP/agora"
@@ -156,9 +189,20 @@ jobs:
           cargo build --locked --manifest-path "$previous/Cargo.toml" --target-dir "$PWD/target" --bin agora
           node tests/recovery.mjs target/debug/agora "$RUNNER_TEMP/agora" "$(dirname "$(command -v age)")"
 
+  ready:
+    if: always()
+    needs: [security, clients, menu, check, homebrew]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every feature check to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+
   preview:
-    if: inputs.preview && github.ref == 'refs/heads/main' && github.event.repository.private
-    needs: [security, menu, check, homebrew]
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.preview)
+    needs: ready
     strategy:
       fail-fast: false
       matrix:
@@ -188,6 +232,7 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/ci-macos-install.sh
       - name: Retain verified private preview
+        if: inputs.preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agora-${{ matrix.target }}-${{ github.sha }}

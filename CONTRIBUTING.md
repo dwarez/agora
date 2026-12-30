@@ -8,7 +8,8 @@ npm --prefix web run build
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-bun test ./adapters/omp/model.test.ts ./adapters/omp/questions.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
+bun test ./adapters/omp/*.test.ts ./web/*.test.ts
+node scripts/check-docs.mjs
 cargo test --lib archive::tests::age_roundtrip -- --ignored
 ```
 
@@ -16,7 +17,18 @@ Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the 
 
 `bash tests/installer.sh` builds the dashboard and release CLI in the checkout, installs into a disposable home and checks consent, overwrite protection, telemetry fields and the private transfer gate. It disables telemetry and runs archive commands without the HF CLI.
 
-`cargo test --locked --lib server::remote` runs an isolated local Space and workspace. Set `AGORA_TEST_CHROME` to a Chromium executable to also drive mobile and desktop pairing. No HF login is used. Keep the QR generator's MIT notice alongside qrcode.react's ISC notice.
+`cargo test --locked --lib server::remote` runs an isolated local Space and workspace. For browser coverage, run the following after building the dashboard. Use an absolute path for Chromium. These checks use no HF login, model or external push service.
+
+```sh
+AGORA_TEST_CHROME=/path/to/chromium cargo test --locked --lib server::remote
+web/node_modules/.bin/playwright-core install webkit
+AGORA_TEST_WEBKIT=1 cargo test --locked --lib server::remote
+node web/alerts.e2e.mjs /path/to/chromium
+```
+
+The Remote checks cover pairing, reconnect, revocation, steering, questions, model controls and encrypted notification requests. The Alerts check drives the service worker in Chromium, including rejected notification links. WebKit emulation does not prove installation or delivery on a physical iPhone. Keep the QR generator's MIT notice alongside qrcode.react's ISC notice.
+
+When adding a guide, link it from [the documentation index](docs/README.md) and add it and its assets to the reviewed list in `scripts/check-docs.mjs`. The check resolves local links, headings and images without contacting external sites. It runs on both the source and unpacked previews.
 
 `node tests/reports.mjs ./target/debug/agora` tests report consent, the owner boundary and the write-only HTTP receiver locally. `reports/` contains the separate Space build context. It requires a dedicated private Bucket mounted at `/reports` and no account token. The receiver checks codes, messages, source files and frames against `reports/codes.json` and accepts a bounded user description. It limits writes globally without keeping per-user identifiers. Treat reports as unverified, not authenticated user counts.
 
@@ -36,9 +48,11 @@ For the optional [offline reader](docs/CLI.md#ask-a-question-locally), run `node
 
 ## Private previews
 
-Pushes to `main` and pull requests run the Linux checks, an encrypted upgrade and rollback from schema 8, and a native Apple Silicon menu build and signature check. A separate job checks workflow and shell syntax, scans history for secrets and checks Rust and npm advisories. This job also runs weekly. High or critical npm advisories and known Rust vulnerabilities block previews.
+Every branch push and pull request runs the Linux checks, an encrypted schema 8 upgrade and rollback, client and documentation checks, and native Apple Silicon menu and Homebrew installs. Homebrew tests the pinned formula and the candidate revision separately. Security checks cover workflow and shell syntax, secrets in history, Rust vulnerabilities and high or critical npm advisories. The `ready` job fails if any prerequisite fails or is skipped. Use it as the required feature check when enabling branch protection.
 
-In **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. In a private repository, after all four checks pass, Ubuntu 24.04 x86-64 and macOS 15 arm64 runners build packages in parallel. Each platform verifies the source revision, checksum and notices, tests its extracted executable and compares the archive byte for byte with a second build. Each passing platform retains its archive and checksum for one day. Require both to pass before testing a candidate. Normal checks never upload a build. No tag, release or deployment is created.
+On private `main`, every push and the weekly run rehearse packaging after `ready` passes. Ubuntu 24.04 x86-64 and macOS 15 arm64 runners build in parallel. Each verifies the source revision, checksum and notices, tests its extracted executable and compares the archive byte for byte with a second build. Require both platforms to pass before release.
+
+To retain private artifacts for one day, go to **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. Automatic runs never upload a build. No tag, release or deployment is created.
 
 For a local preview on Apple Silicon or Linux x86-64, run `npm --prefix web ci`, then `cargo fetch --locked`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This rebuilds the dashboard and the native release with remapped source paths under `target/preview` and packages the binary, build information, offline guides, Apache license, dependency notices and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
 

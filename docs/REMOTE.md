@@ -30,9 +30,14 @@ Open a thread's session, enter an instruction and choose **Steer session**. Book
 
 **Turn finished** and **Input needed** are optional for each paired browser. They cover all sessions shared with that browser, including view-only sessions. Tap an alert to open the corresponding session in your private Space. Use the same browser profile you paired. Approvals and plans still need your computer.
 
-In your paired browser choose **Work threads → Notifications → Set up notifications → Open Agora Alerts**. Tap **Enable notifications** and allow the browser prompt. Return to Remote and choose **Test notification**. The shared [Agora Alerts](https://hf-dwarez-agora-alerts.hf.space/) page handles browser permission outside the Hub frame. It needs no login, separate Space or pairing code.
+In your paired browser, open **Work threads → Notifications** and choose **Set up notifications and copy code**. If your browser blocks copying, use **Copy** beside the setup code or manually copy the selected text. Choose **Open Agora Alerts**.
 
-Setup copies the public setup code to your clipboard. If your browser blocks copying, select and copy the visible code in Remote. On iPhone or iPad (16.4 or newer), open Alerts in Safari, choose **Share → Add to Home Screen**, then launch it from the Home Screen. Paste the setup code, tap **Enable notifications**, copy the private return code back into Remote and choose **Enable**. Use this same manual exchange if your browser separates the two tabs.
+The shared [Agora Alerts](https://hf-dwarez-agora-alerts.hf.space/) page handles browser permission outside the Hub frame. It needs no login or Space of your own. **Never paste a pairing code or HF token into Alerts.**
+
+- **iPhone or iPad (16.4 or newer):** in Safari choose **Share → Add to Home Screen**. Open Alerts from the Home Screen, paste the setup code and tap **Enable notifications**. Allow notifications. Copy the private return code back to Remote and tap **Enable**.
+- **Other browsers:** tap **Enable notifications** and allow the prompt. If the tabs cannot communicate, paste the setup code into Alerts and copy the return code back to Remote as above.
+
+In Remote, choose **Test notification**. “Test queued” means your computer accepted the request. Look for an alert on the device to confirm delivery.
 
 To stop, choose **Turn off** in Remote and disable the subscription in Agora Alerts. Do both before changing pairings. Revoking the browser or letting it expire also stops new sends. Forgetting a browser only deletes its local pairing key.
 

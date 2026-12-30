@@ -2,13 +2,13 @@
 
 Agora is a private, single-machine preview (`0.1.0-dev`). Use the [first handoff guide](START.md) to try it without a model. See the [roadmap](ROADMAP.md) for what comes later.
 
-## What still needs evidence
+## Before a public v0.1
 
 - **First use:** an independent person on each trial platform should install the package, enroll a client, receive an answer, archive it and reopen the conversation in under 15 minutes without maintainer help. Record the platform, build, elapsed time, slowest step and any manual corrections. Check that the tester can explain which costs Agora limits. Automated tests cannot establish this.
-- **Everyday handoffs:** compare ten real handoffs over five working days across two repositories against the existing workflow. Include a correction, a changed session, a genuine blocker and a next-day retrieval. For each attempt, record time to recover the decision, citation, owner and next step, manual relays and any missing or duplicated work. Keep failed attempts in the denominator and transcripts out of the report. See the [decision criteria](ROADMAP.md#m0-private-field-trial).
+- **Remote:** complete the [phone release checks](ROADMAP.md#m11-agora-remote) across networks and host platforms. A successful browser test does not establish that a locked phone receives alerts and reopens the right conversation.
 - **Publication:** review the exact candidate, notices, history and provenance. Use the [private contact route](../SECURITY.md) during the preview. After an approved change to public visibility, [enable and verify GitHub confidential reporting](../CONTRIBUTING.md#publication) before release. Require passing checks and explicit release approval.
 
-Personal memory is optional. During normal use, report missing citations, stale results, unexpected access or failed writes privately. A separate migration study is not required for this preview.
+The [everyday handoff comparison](ROADMAP.md#m0-private-field-trial) remains open. Avoid speed or reliability claims until it covers ten real handoffs across two repositories over five working days. Personal memory is optional. Report missing citations, stale results, unexpected access or failed writes privately during normal use.
 
 ## What works today
 
@@ -17,13 +17,17 @@ Personal memory is optional. During normal use, report missing citations, stale 
 | Human dashboard | Thread notifications, messages, searchable Inbox archive, work queue, linked work trails, journal, agents, knowledge, traces and budgets | One owner on one machine. Acknowledgment clears a delivery, not its history. |
 | Coordination | Thread-scoped identities, topic subscriptions, event fan-out, competing request claims, private replies, retry receipts and owner recovery | A claim gives one worker ownership. It cannot guarantee that an external action happened only once. Lost leases require review. |
 | Agent clients | Embedded interactive omp extension, automatic reuse of approved project links, reviewed dispatch and MCP over stdio | Only explicit owner steering can start a turn on delivery. Forking or switching sessions disconnects the original grant. |
+| [Remote](REMOTE.md) | Pair browsers, read shared history, steer live sessions, answer questions, change models, compact context and rename sessions | Requires an awake host and a private personal HF Space. Steering and model controls can incur provider costs. Tool and plan approvals stay local. |
+| [Phone alerts](REMOTE.md#phone-notifications) | Optional encrypted alerts for completed turns and requests for input | The shared Alerts page handles browser permission. iPhone setup requires a Home Screen app and copying codes. |
 | Knowledge | Private and thread memory, reviewed import, revisions, citations, journals, local search, byte audits and export | No two-way synchronization. Direct messages require a new, reviewed summary before sharing through the dashboard. |
 | Automation | A bounded local assistant answers brief and lookup requests. One opt-in routing rule can convert events to requests. | These operations are deterministic and local. The assistant does not perform coding tasks. |
 | Spending | Thread and optional workspace ceilings, action limits, expiration, parallel slots, pauses, manual reservations and reconciliation | Agora can block its own admissions. An ordinary terminal with independent credentials can still spend. A pause cannot cancel an external job. |
 | Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Both private Hub transfers were verified with synthetic data. Backup is separate from trace sharing. It does not merge changes between machines. |
-| Distribution | One binary with the dashboard and omp adapter embedded. Private CI offers Linux x86-64 and macOS arm64 previews. The Mac archive includes an optional menu app and login installer. | Apache-2.0. No public release. CI artifacts are temporary. |
+| Distribution | Source installer, Apple Silicon Homebrew formula and checksummed Linux x86-64 and macOS arm64 previews. The Mac archive includes an optional menu app and login installer. | Apache-2.0. No public CLI release. CI artifacts are temporary. |
 
 ## What the tests establish
+
+Remote tests use a local relay and disposable workspaces. They exercise session isolation, steering, question responses, model controls, browser grants across restarts and revocation. A separate Chromium trial received both **Input needed** and **Turn finished** through the browser push service. A phone user also confirmed delivery after setup. These checks do not measure carrier latency or cover every phone and host combination.
 
 Three restores from two private HF Bucket generations reproduced all three synthetic traces byte for byte in separate workspaces on one Mac. Each workspace started paused. A wrong key and a missing completion manifest both prevented recovery. Resuming the partial sync transferred only the missing manifest.
 

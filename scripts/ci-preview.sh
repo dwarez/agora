@@ -31,9 +31,7 @@ grep -Fx "Source: $GITHUB_SHA" "$extracted/BUILD.txt"
         90567e2718bf7fd65a71a3a43c5596488e80e5f51ed02bfea6fec54458b5f3d1 COPYRIGHT-library.html |
         shasum -a 256 -c - || { echo 'Review changed license texts and attributions. See CONTRIBUTING.md#redistribution.' >&2; exit 1; }
 )
-for path in SECURITY.md docs/START.md; do
-    test -s "$extracted/$path"
-done
+node scripts/check-docs.mjs "$extracted"
 binary="$extracted/agora"
 if [[ $target == macos-arm64 ]]; then
     codesign --verify --strict -R='identifier "local.agora.menu"' "$extracted/macos/Agora.app"

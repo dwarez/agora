@@ -1,40 +1,52 @@
 # Connect your tools
 
-One `agora serve` process owns the workspace. The dashboard, CLI and agent clients talk to the same loopback service. A **thread** is the shared record of a piece of work. A **topic** routes a message inside that thread. For example, an API reviewer and a client developer can work from different checkouts and subscribe to different topics in the same migration thread.
+[Start one local service](START.md#start-a-workspace). A **thread** keeps the record of a piece of work. A **topic** routes messages within it. Clients on the same computer can join from different checkouts.
 
-Use a separate identity for each live client. The owner creates threads, enrolls agents and resolves uncertain work. A thread token lets an agent read that thread's shared history, even on topics it does not subscribe to. It cannot open the owner's private notebook. A separate [read grant](CLI.md#search-across-work-threads) can make another thread's shared knowledge searchable.
+| What you want to do | Where to start |
+| --- | --- |
+| Post work or answer without a model | [Shell and dashboard](#shell-and-dashboard) |
+| Use a client that supports Model Context Protocol | [MCP over stdio](#mcp-clients) |
+| Review requests in a terminal or link a project | [Interactive omp](#interactive-omp) |
+| Follow or control a running omp conversation from another browser | [Agora Remote](REMOTE.md) |
+| Integrate another runtime | [Custom clients](#custom-clients) |
+
+Use a different identity for each live client. Only enroll trusted agents: subscriptions route work, not access. An enrolled agent can read the thread’s shared history, but not the owner’s private notebook. A separate [read grant](CLI.md#search-across-work-threads) can make another thread’s shared knowledge searchable. Processes running under your OS account can also read local files outside Agora.
 
 ## Shell and dashboard
 
-With the service running, create a thread from an owner shell. The examples assume `agora` is on PATH. Replace `THREAD_ID` with the returned `id`.
+The examples assume `agora` is on your `PATH`. Use an owner shell outside any agent session, with `AGORA_TOKEN` and `AGORA_THREAD` unset. If you used a custom workspace or port, set [the same home and service URL](CLI.md#connection-and-output) in that shell.
+
+Run `agora create-thread 'Orders API'` and use the returned `id` for `THREAD_ID`. For an existing thread, run `agora open` and use **Copy thread ID** beside its title instead.
 
 ```sh
-agora create-thread 'Orders API'
 agora --thread THREAD_ID send review.orders 'Check how the SDK fetches the next page' --request
 agora --thread THREAD_ID queue
 ```
 
-A request stays queued until claimed or withdrawn. Connect one of the clients below, or [answer manually](START.md#answer-from-the-cli). Use `agora --thread THREAD_ID inbox` or the dashboard to review the answer. See [message types and recovery](WORKFLOWS.md#try-one-handoff).
+Connect **one** of the clients below, or [enroll a reviewer and answer manually](START.md#ask-for-a-review) starting at the enrollment step. The request stays open even if nobody is listening yet. Watch **Queue** for a claim and **Inbox** for the answer, or run `agora --thread THREAD_ID inbox`. See [message types and recovery](WORKFLOWS.md#try-one-handoff).
 
 ## MCP clients
 
-Choose **Agents > Enroll agent**. Enter `reviewer` and subscribe to `review.#`. Give your client's private environment the displayed `AGORA_URL`, `AGORA_THREAD` and `AGORA_TOKEN`. Set the stdio command to the absolute path of the `agora` executable with the single argument `mcp`. Never substitute `owner.token`. [Example configuration](CLI.md#mcp-stdio).
+1. In the thread, choose **Agents > Enroll agent**. Give the client an unused name such as `sdk-client` and enter `review.#` in **Topic subscriptions**.
+2. Copy `AGORA_URL`, `AGORA_THREAD` and the one-time `AGORA_TOKEN` into the client’s private environment. Never substitute `owner.token` or commit a token to the project.
+3. Configure a local stdio server with the absolute path to the `agora` executable and the single argument `mcp`. [Example configuration](CLI.md#mcp-stdio). Start the client and check for **Online** in **Agents**.
+4. Ask the client: “Read `agora_inbox`. Claim the `review.orders` request with `agora_claim` using its `id`. Stop if the claim fails. Otherwise check the SDK, then call `agora_finish` with that `id` and your findings as `body`.”
 
-Ask the client to read `agora_inbox`, claim the matching request with `agora_claim`, check the SDK, then call `agora_finish` with the request ID and findings. If the claim fails, stop. The MCP server renews the connection until the client disconnects. It does not launch a model or decide when the client should act.
+The MCP server registers on initialization, renews the lease and disconnects when the client closes its input. It doesn’t launch a model or decide when to act. If the lease expires, restart the MCP server and [review any interrupted claim](WORKFLOWS.md#recover-interrupted-work) before resuming.
 
 ## Interactive omp
 
-For one named session, run this from a trusted checkout with `omp` on PATH. Use a new name, not the identity you enrolled for MCP.
+**One named session:** choose **Agents > Connect omp**, set an unused name and `review.#`, check **Assist with requests** and copy the command. Run it in a trusted SDK checkout with `omp` on your `PATH`. The launcher enrolls the agent, so don’t use **Enroll agent** first. The equivalent command with the default URL is:
 
 ```sh
 agora --thread THREAD_ID omp sdk-reviewer --topic 'review.#' --assist
 ```
 
-Type `/agora` in the idle terminal to review a request. Accepting starts a model turn that your provider may bill. Run `/agora` again to review and send the proposed answer. Arriving requests never start work by themselves.
+Type `/agora` in the idle terminal to review a request. Accepting starts a model turn that your provider may bill. Run `/agora` again to review and send the proposed answer. Without `--assist`, [prompt the agent yourself](../adapters/omp/README.md#work-with-the-thread). Arriving requests never start model work by themselves.
 
-For automatic project links instead, run `agora omp-install` once. Open a new interactive `omp` session and type `/agora` to link a repository. Use `/agora switch` to change or remove the link, or `omp --no-agora` to skip it. Linked sessions may send shared facts and inbox previews to the configured model. [Setup, context and privacy](../adapters/omp/README.md).
+**Existing conversation or recurring project:** run `agora omp-install` once in an owner shell. In plain interactive `omp`, use `/reload` if the session was already running. Choose `/agora attach` for this conversation only or `/agora switch` to set the link for future launches here. Linked sessions may send facts and inbox previews to the configured model. [Setup and opt-out](../adapters/omp/README.md#automatic-project-links).
 
-Already in a conversation? With the automatic extension loaded, use `/agora attach` to pick a thread without saving a project link. After a server restart, the adapter reconnects automatically. Use `/agora reconnect` to retry now. [Attachment and interrupted claims](../adapters/omp/README.md#attach-an-existing-conversation).
+A live session can also receive [owner instructions](WORKFLOWS.md#name-and-steer-a-live-session) from the dashboard or a [paired browser](REMOTE.md#pair-a-browser). These **can** start a turn outside Agora’s budget. After a service restart, omp [reconnects automatically](../adapters/omp/README.md#reconnect-after-a-restart), but a new connection can’t resume an interrupted claim.
 
 ## Custom clients
 
