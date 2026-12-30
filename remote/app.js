@@ -405,6 +405,20 @@ const alertsDialog = $('alerts-dialog');
 const setupCode = $('setup-code');
 const returnCode = $('return-code');
 let resumeAlerts = false;
+const alertsOrigin = 'https://hf-dwarez-agora-alerts.hf.space';
+let alertsWindow, handoff;
+$('open-alerts').onclick = () => {
+  const params = new URLSearchParams({key:setupCode.value, from:location.origin});
+  alertsWindow = window.open(`${alertsOrigin}/#${params}`, '_blank');
+  if (!alertsWindow) $('alerts-error').textContent = 'Allow pop-ups to open Agora Alerts.';
+};
+window.addEventListener('message', event => {
+  if (!alertsWindow || event.source !== alertsWindow || event.origin !== alertsOrigin ||
+      event.data?.type !== 'agora-subscription' || !(alertsDialog.open || resumeAlerts)) return;
+  handoff = event.data.subscription;
+  alertsWindow = null;
+  if (!document.hidden && view?.alerts) renderAlerts();
+});
 
 function clearAlerts() {
   setupCode.value = returnCode.value = '';
@@ -429,6 +443,16 @@ function renderAlerts() {
   const busy = !!(managing || sending || answering);
   for (const id of ['get-setup-code', 'enable-alerts', 'test-notification', 'disable-alerts']) $(id).disabled = busy;
   returnCode.readOnly = busy;
+  if (handoff && !busy && !document.hidden) {
+    const subscription = handoff;
+    handoff = null;
+    if (code && subscription.applicationServerKey === code) {
+      returnCode.value = JSON.stringify(subscription);
+      queueMicrotask(() => {
+        if (alertsDialog.open && view?.alerts?.key === code) $('alerts-form').requestSubmit();
+      });
+    }
+  }
 }
 
 $('notifications').onclick = () => {
@@ -437,7 +461,10 @@ $('notifications').onclick = () => {
 };
 $('close-alerts').onclick = () => alertsDialog.close();
 alertsDialog.onclose = () => {
-  if (!alertsDialog.open) clearAlerts();
+  if (!alertsDialog.open) {
+    clearAlerts();
+    if (!resumeAlerts) alertsWindow = handoff = null;
+  }
 };
 
 $('copy-setup-code').onclick = async () => {
@@ -471,7 +498,7 @@ function pushAction(action, subscription) {
     } else if (action === 'test') {
       $('alerts-status').textContent = 'Test queued';
     } else if (action === 'setup') {
-      $('copy-setup-code').focus();
+      $('open-alerts').focus();
     } else {
       $('alerts-status').textContent = reply.alerts.enabled ? 'Notifications enabled.' : 'Notifications turned off.';
       $(reply.alerts.enabled ? 'test-notification' : reply.alerts.key ? 'copy-setup-code' : 'get-setup-code').focus();

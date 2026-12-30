@@ -155,11 +155,13 @@
       <p><strong id="alerts-state" class="state"></strong> Alerts include no thread names or messages. Agora Alerts can’t read or control your sessions.</p>
       <p id="alerts-issue" class="warning" role="status"></p>
       <div id="alerts-off" class="stack">
-        <p>Open the Agora Alerts Home Screen app from your workspace operator. To install it on iPhone, use Safari → Share → Add to Home Screen.</p>
-        <p class="warning">Never paste your Remote pairing code into Agora Alerts.</p>
-        <p>1. Paste the setup code into Agora Alerts and tap Enable notifications.</p>
-        <button id="get-setup-code" class="primary">Get setup code</button>
+        <p>Get a notification when a turn finishes or needs your input. Only the public setup key goes to the shared Alerts page.</p>
+        <button id="get-setup-code" class="primary">Set up notifications</button>
         <div id="alerts-setup" class="stack" hidden>
+          <button type="button" class="primary" id="open-alerts">Open Agora Alerts</button>
+          <p class="hint">Tap Enable notifications there. On iPhone, add Alerts to your Home Screen, then open it and use the codes below.</p>
+          <details><summary>Manual setup and iPhone</summary>
+          <p>Paste this setup code into Agora Alerts. Never use your pairing code.</p>
           <div class="row">
             <input id="setup-code" aria-label="Setup code" readonly autocomplete="off" spellcheck="false">
             <button id="copy-setup-code" aria-label="Copy setup code">Copy</button>
@@ -170,6 +172,7 @@
             <textarea id="return-code" aria-label="Return code" aria-describedby="return-instructions" rows="2" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Return code"></textarea>
             <button id="enable-alerts" type="submit" class="primary">Enable</button>
           </form>
+          </details>
         </div>
       </div>
       <div id="alerts-on" class="row" hidden>

@@ -30,12 +30,11 @@ Open a thread's session, enter an instruction and choose **Steer session**. Book
 
 **Turn finished** and **Input needed** are optional for each paired browser. They cover all sessions shared with that browser, including view-only sessions. Tap an alert to open the corresponding session in your private Space. Use the same browser profile you paired. Approvals and plans still need your computer.
 
-The Hub embeds Remote in a frame that cannot ask for notification permission. Host just the contents of [`alerts/`](../alerts/) at a stable HTTPS address you trust. Serve the files unchanged, including the JavaScript service worker, manifest, icons and font license. Use a separate origin from your dashboard. This static site needs no backend, HF token, private Space files or access to your computer. Remote setup does not publish it.
+In your paired browser choose **Work threads → Notifications → Set up notifications → Open Agora Alerts**. Tap **Enable notifications** and allow the browser prompt. Return to Remote and choose **Test notification**. The shared [Agora Alerts](https://hf-dwarez-agora-alerts.hf.space/) page handles browser permission outside the Hub frame. It needs no login, separate Space or pairing code.
 
-1. Open that address on your phone. On iPhone or iPad (16.4 or newer), use Safari → **Share → Add to Home Screen**, then open **Agora Alerts** from the Home Screen. On Android use Chrome or Firefox.
-2. In your paired Remote browser, open **Work threads → Notifications → Get setup code**. Copy this public key into Agora Alerts. Never give the Alerts app a pairing code.
-3. Tap **Enable notifications** and allow notifications. Copy the return code back into Remote and choose **Enable**. Treat the return code as private. Choose **Test notification** to check delivery.
-4. To stop, choose **Turn off** in Remote and disable the subscription in Agora Alerts. Do both before changing pairings. Revoking the browser or letting it expire also stops new sends. Forgetting a browser only deletes its local pairing key.
+On iPhone or iPad (16.4 or newer), open Alerts in Safari, choose **Share → Add to Home Screen**, then launch it from the Home Screen. Under **Manual setup and iPhone** in Remote, copy the public setup code into Alerts. Tap **Enable notifications**, copy the private return code back into Remote and choose **Enable**. Use this same manual exchange if your browser separates the two tabs.
+
+To stop, choose **Turn off** in Remote and disable the subscription in Agora Alerts. Do both before changing pairings. Revoking the browser or letting it expire also stops new sends. Forgetting a browser only deletes its local pairing key.
 
 Your computer sends Web Push directly to Apple, Google or Mozilla. The provider can see network metadata and timing. The encrypted payload contains only the event type and a private Space link with an opaque session reference, not names, messages, questions or credentials. The Alerts site can read this payload but cannot open a conversation on its own. Your computer encrypts the subscription and signing key with the other pairing settings. Alerts expire after at most two minutes; delivery depends on connectivity, phone permissions and Focus settings. Keep Agora and omp running.
 

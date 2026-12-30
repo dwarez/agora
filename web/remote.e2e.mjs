@@ -559,6 +559,8 @@ async function browserFlow(agent, withHistory = false) {
     if (other) {
       await phone.locator('#notifications').click();
       await phone.locator('#get-setup-code').click();
+      await phone.locator('#open-alerts').waitFor();
+      await phone.locator('#alerts-setup summary').click();
       await phone.locator('#setup-code').waitFor();
       const push = receiver(await phone.locator('#setup-code').inputValue());
       await phone.locator('#return-code').fill(JSON.stringify(push.subscription));

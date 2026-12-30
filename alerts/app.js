@@ -1,6 +1,15 @@
 const $ = id => document.getElementById(id);
 let registration;
 let subscription;
+const params = new URLSearchParams(location.hash.slice(1));
+const source = params.get('from');
+const offered = params.get('key');
+if (location.hash) history.replaceState(null, '', location.pathname);
+const linked = window.opener && /^https:\/\/[a-z0-9-]+\.hf\.space$/.test(source) && setupKey(offered || '');
+if (linked) {
+  $('code').value = offered;
+  $('hint').textContent = `Only enable notifications if you trust ${source}.`;
+}
 let permission;
 
 function encode(buffer) {
@@ -63,6 +72,10 @@ $('setup').addEventListener('submit', async event => {
     }
     $('status').textContent = 'Subscribing…';
     show(await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey}));
+    if (linked && window.opener && offered === encode(applicationServerKey) && $('result').value) {
+      window.opener.postMessage({type:'agora-subscription', subscription:JSON.parse($('result').value)}, source);
+      window.close();
+    }
   } catch (error) {
     if (Notification.permission === 'denied') show(null);
     else if (error.name === 'InvalidStateError') $('problem').textContent = 'A different subscription exists. Reopen this app to manage it.';
