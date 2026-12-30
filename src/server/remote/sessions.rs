@@ -44,6 +44,7 @@ struct Receipt {
 
 #[derive(Serialize)]
 pub(super) struct Grant {
+    link: String,
     #[serde(flatten)]
     session: Session,
     steer: bool,
@@ -66,6 +67,7 @@ impl Grant {
         Grant {
             session,
             steer,
+            link: id(),
             turn: None,
             connected: true,
             ticket: None,

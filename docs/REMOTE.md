@@ -19,7 +19,7 @@ Give the browser a name and compare all six digits on the two screens. If they d
 - **View only** shows activity and final assistant replies from new turns. Earlier turns, hidden reasoning, tool output and conversation history are not mirrored. Visible replies can still contain private information. Answers are clipped to 16 KiB, and the most recent 12 replies within 32 KiB and four instructions per session are kept in the current browser grant.
 - **Allow steering** lets the browser act as you in that session. An instruction can redirect work or start a model turn, use the agent's tools and access files or paid services outside Agora's budget. Local approval prompts still need someone at the computer.
 
-Open a thread's session, enter an instruction and choose **Steer session**. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
+Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
 
 ## Disconnect or recover
 

@@ -1,12 +1,22 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-const files = new Map([
-  ['/', 'text/html; charset=utf-8'], ['/app.js', 'text/javascript'], ['/style.css', 'text/css'],
-  ['/agora.svg', 'image/svg+xml'], ['/departure-mono.woff2', 'font/woff2'], ['/DepartureMono-LICENSE.txt', 'text/plain'],
-]);
+// Only the initial iframe navigation is guaranteed to carry the Hub's private Space sign-in.
+async function page(directory) {
+  const [html, script, css, icon, font] = await Promise.all(
+    ['index.html', 'app.js', 'style.css', 'agora.svg', 'departure-mono.woff2'].map(name => readFile(new URL(name, directory))));
+  const logo = `data:image/svg+xml;base64,${icon.toString('base64')}`;
+  const style = css.toString().replace('/departure-mono.woff2', `data:font/woff2;base64,${font.toString('base64')}`);
+  const hash = data => `'sha256-${createHash('sha256').update(data).digest('base64')}'`;
+  return {
+    html: html.toString().replaceAll('/agora.svg', logo)
+      .replace('<link rel="stylesheet" href="/style.css">', () => `<style>${style}</style>`)
+      .replace('<script type="module" src="/app.js"></script>', () => `<script type="module">${script}</script>`),
+    policy: `default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; img-src data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://huggingface.co`,
+  };
+}
 
 function sealed(value) {
   return typeof value?.iv === 'string' && /^[\w-]{16}$/.test(value.iv) &&
@@ -14,6 +24,7 @@ function sealed(value) {
 }
 
 export function relay(directory = new URL('./', import.meta.url)) {
+  let client;
   const pending = new Map();
   let listener;
   function deliver() {
@@ -30,18 +41,25 @@ export function relay(directory = new URL('./', import.meta.url)) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors https://huggingface.co");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
     const finish = (status, value) => {
       res.writeHead(status, {'Content-Type':'application/json'});
       res.end(JSON.stringify(value));
     };
     const path = req.url.split('?')[0];
-    if (req.method === 'GET' && files.has(path)) {
+    if (req.method === 'GET' && path === '/') {
       try {
-        const data = await readFile(new URL(path === '/' ? 'index.html' : path.slice(1), directory));
-        res.writeHead(200, {'Content-Type':files.get(path)});
-        res.end(data);
-      } catch { finish(404); }
+        client ??= page(directory);
+        const {html,policy} = await client;
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Content-Security-Policy':policy});
+        res.end(html);
+      } catch { finish(503); }
+      return;
+    }
+    if (req.method === 'GET' && path === '/DepartureMono-LICENSE.txt') {
+      res.setHeader('Content-Type','text/plain; charset=utf-8');
+      try { res.end(await readFile(new URL('DepartureMono-LICENSE.txt',directory))); }
+      catch { finish(404); }
       return;
     }
     if (req.method === 'GET' && path === '/health') return finish(200, {version:1});

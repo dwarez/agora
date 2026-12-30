@@ -1,9 +1,16 @@
 const $ = id => document.getElementById(id);
+const signed = new URLSearchParams(location.search).get('__sign');
+const headers = {'Content-Type':'application/json'};
+if (signed) headers.Authorization = `Bearer ${signed}`;
+function syncLink() {
+  if (window.parent !== window) window.parent.postMessage({hash: location.hash.slice(1)}, 'https://huggingface.co');
+}
 
 function takeInvite() {
   const hash = new URLSearchParams(location.hash.slice(1));
   if (!hash.has('pair')) return false;
   history.replaceState(null, '', location.pathname + location.search);
+  syncLink();
   $('code').value = hash.get('pair');
   return true;
 }
@@ -31,7 +38,7 @@ async function exchange({id, key}, message, controller) {
   const timer = setTimeout(() => controller.abort(), 16000);
   try {
     const response = await fetch('/v1/exchange', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
+      method: 'POST', headers, credentials: signed ? 'omit' : 'same-origin',
       body: JSON.stringify({id, iv, data: encode(new Uint8Array(ciphertext))}),
       cache: 'no-store', redirect: 'error', signal: controller.signal,
     });
@@ -89,7 +96,7 @@ const statuses = {
   expired: 'Expired', uncertain: 'Delivery uncertain',
 };
 const time = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
-const route = s => new URLSearchParams({thread: s.thread, session: s.session}).toString();
+const route = s => `session=${s.link}`;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -173,7 +180,7 @@ function controls() {
 function render() {
   const target = new URLSearchParams(location.hash.slice(1));
   const detail = target.has('thread') || target.has('session');
-  current = view?.sessions.find(s => s.thread === target.get('thread') && s.session === target.get('session'));
+  current = view?.sessions.find(s => s.link === target.get('session'));
   $('workspace').hidden = !view;
   $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
   $('chooser').hidden = detail;
@@ -431,6 +438,7 @@ function forget() {
   $('problem').textContent = '';
   connection('');
   history.replaceState(null, '', location.pathname + location.search);
+  syncLink();
   start();
 }
 
@@ -465,6 +473,7 @@ window.addEventListener('hashchange', () => {
     invited = true;
     start();
   } else if (view) {
+    if (!location.hash || view.sessions.some(s => location.hash === '#' + route(s))) syncLink();
     render();
     window.scrollTo(0, 0);
   }
