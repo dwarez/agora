@@ -140,27 +140,34 @@ pub(super) struct Job {
 }
 
 impl Job {
-    fn request(&self, state: &State, client: &Client) -> Option<Request> {
+    fn request(&self, state: &mut State, remote: &Remote, client: &Client) -> Option<Request> {
         let deployment = state
             .deployment
             .as_ref()
             .filter(|d| d.enabled && state.update.is_none())?;
-        let device = state.devices.get(&self.device)?;
+        let device = state.devices.get_mut(&self.device)?;
         let ttl = (self.until.min(device.expires.unwrap_or(i64::MAX)) - now()) / 1000;
         if self.instance != device.alerts.instance || ttl < 1 {
             return None;
         }
-        let config = device.alerts.config.as_ref()?;
+        let config = device.alerts.config.as_mut()?;
         let mut url = format!("https://huggingface.co/spaces/{}", deployment.space);
         if let Some(link) = &self.link {
             device.grants.iter().find(|grant| grant.link == *link)?;
             url.push_str("#session=");
             url.push_str(link);
         }
-        config
-            .subscription
-            .as_ref()?
-            .request(client, &config.signer, self.event, &url, ttl as u64)
+        let (request, refreshed) = config.subscription.as_mut()?.request(
+            client,
+            &config.signer,
+            self.event,
+            &url,
+            ttl as u64,
+        )?;
+        if refreshed && remote.save(deployment, state.devices.values()).is_err() {
+            tracing::warn!("Could not persist push authorization across restarts");
+        }
+        Some(request)
     }
 
     pub(super) async fn complete(&self, remote: &Remote, status: Option<StatusCode>) {
@@ -249,8 +256,8 @@ impl Outbox {
                 .recv()
                 .await
                 .expect("outbox owns sender");
-            let state = remote.state.lock().await;
-            if let Some(request) = job.request(&state, client) {
+            let mut state = remote.state.lock().await;
+            if let Some(request) = job.request(&mut state, remote, client) {
                 return (job, request);
             }
         }

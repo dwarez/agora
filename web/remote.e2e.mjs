@@ -253,6 +253,8 @@ function receiver(applicationServerKey) {
     endpoint:`https://web.push.apple.com/${randomBytes(32).toString('base64url')}`,
     applicationServerKey, keys:{auth:auth.toString('base64url'),p256dh:keys.generateKeys().toString('base64url')},
   };
+  let firstToken;
+  const senders = new Set();
   async function expectPush(event, link, status = 201) {
     const packet = JSON.parse(await serviceCommand(`push ${status}`));
     assert.equal(packet.endpoint,subscription.endpoint);
@@ -260,6 +262,9 @@ function receiver(applicationServerKey) {
     assert.equal(packet.encoding,'aes128gcm');
     const [,token,key] = /^vapid t=([\w.-]+), k=([\w-]+)$/.exec(packet.auth);
     assert.equal(key,applicationServerKey);
+    firstToken ??= token;
+    assert.equal(token,firstToken,'Keep the same push authorization across events and restarts');
+    assert(!(await readFile(`${home}/remote.json`,'utf8')).includes(token));
     const [header,claims,sig] = token.split('.');
     const publicKey = await crypto.subtle.importKey('raw',Buffer.from(key,'base64url'),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
     assert(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},publicKey,Buffer.from(sig,'base64url'),Buffer.from(`${header}.${claims}`)));
@@ -270,6 +275,8 @@ function receiver(applicationServerKey) {
     assert.equal(body.readUInt32BE(16),4096);
     assert.equal(body[20],65);
     const sender = body.subarray(21,86);
+    assert(!senders.has(sender.toString('hex')), 'Every alert needs a fresh encryption key');
+    senders.add(sender.toString('hex'));
     const info = Buffer.concat([Buffer.from('WebPush: info\0'),keys.getPublicKey(),sender]);
     const secret = hkdfSync('sha256',keys.computeSecret(sender),auth,info,32);
     const derive = (label,n) => hkdfSync('sha256',secret,body.subarray(0,16),`Content-Encoding: ${label}\0`,n);

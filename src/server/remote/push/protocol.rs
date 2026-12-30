@@ -19,6 +19,14 @@ pub(super) struct Subscription {
     endpoint: String,
     receiver: Vec<u8>,
     auth: [u8; 16],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authorization: Option<Authorization>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Authorization {
+    refresh_at: i64,
+    value: String,
 }
 
 fn endpoint(value: &str) -> Option<Url> {
@@ -69,33 +77,59 @@ impl Subscription {
             endpoint: endpoint.into(),
             receiver,
             auth,
+            authorization: None,
         })
     }
 
+    fn authorize(
+        &mut self,
+        signer: &SigningKey,
+        target: &Url,
+        at: i64,
+    ) -> Result<bool, Unspecified> {
+        if self
+            .authorization
+            .as_ref()
+            .is_some_and(|auth| at < auth.refresh_at)
+        {
+            return Ok(false);
+        }
+        // Safari limits JWT refreshes to once per hour. Leave an hour of expiry margin.
+        let refresh_at = at + 3_600_000;
+        self.authorization = Some(Authorization {
+            refresh_at,
+            value: signer.authorization(
+                &target.origin().ascii_serialization(),
+                refresh_at / 1000 + 3600,
+            )?,
+        });
+        Ok(true)
+    }
+
     pub(super) fn request(
-        &self,
+        &mut self,
         http: &Client,
         signer: &SigningKey,
         event: &str,
         url: &str,
         ttl: u64,
-    ) -> Option<Request> {
+    ) -> Option<(Request, bool)> {
         let target = endpoint(&self.endpoint)?;
-        let auth = signer
-            .authorization(&target.origin().ascii_serialization())
-            .ok()?;
         let message = serde_json::to_vec(&json!({"event":event,"url":url})).ok()?;
         let encrypted = self.encrypt(&message).ok()?;
-        http.post(target)
+        let refreshed = self.authorize(signer, &target, now()).ok()?;
+        let request = http
+            .post(target)
             .timeout(Duration::from_secs(6))
-            .header("Authorization", auth)
+            .header("Authorization", &self.authorization.as_ref()?.value)
             .header("TTL", ttl)
             .header("Urgency", "high")
             .header("Content-Type", "application/octet-stream")
             .header("Content-Encoding", "aes128gcm")
             .body(encrypted)
             .build()
-            .ok()
+            .ok()?;
+        Some((request, refreshed))
     }
 
     // RFC 8291 section 3.4 and RFC 8188: a fresh sender key and one fixed-size final record.
@@ -172,10 +206,9 @@ impl SigningKey {
         Ok(B64.encode(self.pair()?.public_key()))
     }
 
-    fn authorization(&self, origin: &str) -> Result<String, Unspecified> {
+    fn authorization(&self, origin: &str, expires: i64) -> Result<String, Unspecified> {
         let pair = self.pair()?;
-        let claims =
-            json!({"aud":origin,"exp":now()/1000 + 3600,"sub":env!("CARGO_PKG_REPOSITORY")});
+        let claims = json!({"aud":origin,"exp":expires,"sub":env!("CARGO_PKG_REPOSITORY")});
         let header = B64.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
         let input = format!("{header}.{}", B64.encode(claims.to_string()));
         let signature = pair.sign(&SystemRandom::new(), input.as_bytes())?;
@@ -185,4 +218,26 @@ impl SigningKey {
             B64.encode(pair.public_key())
         ))
     }
+}
+
+#[test]
+fn legacy_subscription_rotates_authorization_after_a_full_hour() {
+    let signer = SigningKey::generate().unwrap();
+    let mut subscription: Subscription = serde_json::from_value(json!({
+        "endpoint":"https://web.push.apple.com/example",
+        "receiver": B64.decode(signer.public().unwrap()).unwrap(),
+        "auth": vec![0; 16]
+    }))
+    .unwrap();
+    let target = endpoint(&subscription.endpoint).unwrap();
+    let start = 1_800_000_000_999;
+    let mut token = |at| {
+        subscription.authorize(&signer, &target, at).unwrap();
+        subscription.authorization.as_ref().unwrap().value.clone()
+    };
+    let first = token(start);
+    assert_eq!(token(start + 3_599_999), first);
+    let next = token(start + 3_600_000);
+    assert_ne!(next, first);
+    assert_eq!(token(start + 7_199_999), next);
 }

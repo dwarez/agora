@@ -66,9 +66,11 @@ A fresh session should recover the current decision and its source, follow the o
 **Release checks**
 
 - Verify that the personal Space is private and the deployment matches the reviewed release. Confirm the use case complies with [HF platform policy](https://huggingface.co/content-policy#restricted-content). A protected Space is publicly reachable and does not qualify.
-- Pair a real phone at the desk. With Wi-Fi off, open a shared thread, redirect a busy session and read its answer. Lock the phone, receive an alert, return to that session, answer a question and send one idle follow-up. Verify the instructions in the original terminal. Revoke the phone while connected. Repeat on iOS Safari and Android Chrome across macOS and Linux hosts.
-- Target first pairing within five minutes once the Space is running. On a warm connection, require 95% of 20 steering attempts acknowledged by the local service within two seconds. Count timeouts as misses. Record model response time separately.
 - A view-only browser cannot control the session. A stale browser cannot redirect work to a replacement session. Any cross-thread exposure, unauthorized action or duplicate turn blocks release. A clean local install without HF must still pass.
+
+**Field checks for platform and performance claims**
+- Pair a real phone at the desk. With Wi-Fi off, open a shared thread, redirect a busy session and read its answer. Lock the phone, receive an alert, return to that session, answer a question and send one idle follow-up. Verify the instructions in the original terminal. Revoke the phone while connected. Repeat on iOS Safari and Android Chrome across macOS and Linux hosts.
+- Target first pairing within five minutes once the Space is running. On a warm connection, measure whether the local service acknowledges 95% of 20 steering attempts within two seconds. Count timeouts as misses. Record model response time separately.
 
 **Later:** simplify browser notification setup, evaluate cancellation with confirmed outcomes, and consider new session creation and other harnesses. Tool approvals and plan reviews stay local.
 

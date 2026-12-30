@@ -1,11 +1,11 @@
 # Developer preview status
 
-Agora is a private, single-machine preview (`0.1.0-dev`). Use the [first handoff guide](START.md) to try it without a model. See the [roadmap](ROADMAP.md) for what comes later.
+Agora `0.1.0-rc.1` is a private release candidate. The workspace runs on one computer. Use the [first handoff guide](START.md) to try it without a model, or [pair a browser](REMOTE.md) to follow an existing omp session. See the [roadmap](ROADMAP.md) for what comes later.
 
 ## Before a public v0.1
 
 - **First use:** an independent person on each trial platform should install the package, enroll a client, receive an answer, archive it and reopen the conversation in under 15 minutes without maintainer help. Record the platform, build, elapsed time, slowest step and any manual corrections. Check that the tester can explain which costs Agora limits. Automated tests cannot establish this.
-- **Remote:** complete the [phone release checks](ROADMAP.md#m11-agora-remote) across networks and host platforms. A successful browser test does not establish that a locked phone receives alerts and reopens the right conversation.
+- **Remote:** confirm the private relay use case with Hugging Face before recommending deployment broadly. Monitor real use for missed alerts, duplicate instructions and reconnect issues. The [phone checks](ROADMAP.md#m11-agora-remote) describe how to investigate platform coverage and latency before making performance claims.
 - **Publication:** review the exact candidate, notices, history and provenance. Use the [private contact route](../SECURITY.md) during the preview. After an approved change to public visibility, [enable and verify GitHub confidential reporting](../CONTRIBUTING.md#publication) before release. Require passing checks and explicit release approval.
 
 The [everyday handoff comparison](ROADMAP.md#m0-private-field-trial) remains open. Avoid speed or reliability claims until it covers ten real handoffs across two repositories over five working days. Personal memory is optional. Report missing citations, stale results, unexpected access or failed writes privately during normal use.
@@ -27,7 +27,7 @@ The [everyday handoff comparison](ROADMAP.md#m0-private-field-trial) remains ope
 
 ## What the tests establish
 
-Remote tests use a local relay and disposable workspaces. They exercise session isolation, steering, question responses, model controls, browser grants across restarts and revocation. A separate Chromium trial received both **Input needed** and **Turn finished** through the browser push service. A phone user also confirmed delivery after setup. These checks do not measure carrier latency or cover every phone and host combination.
+Remote tests use a local relay and disposable workspaces. They exercise session isolation, steering, question responses, model controls, browser grants across restarts and revocation. A separate Chromium trial received both **Input needed** and **Turn finished** through the browser push service. A phone user confirmed delivery and reported regular use of Remote. These checks do not measure carrier latency or cover every phone and host combination.
 
 Three restores from two private HF Bucket generations reproduced all three synthetic traces byte for byte in separate workspaces on one Mac. Each workspace started paused. A wrong key and a missing completion manifest both prevented recovery. Resuming the partial sync transferred only the missing manifest.
 
