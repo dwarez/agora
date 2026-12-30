@@ -225,8 +225,10 @@ const mobile = matchMedia('(max-width: 899px)');
 const info = $('info-dialog');
 const settings = $('settings');
 function placeSettings() {
-  const parent = current?.steer && !$('composer').hidden ? $('quick') : $('navigation');
-  if (settings.parentElement !== parent) parent.append(settings);
+  const composer = $('composer');
+  if (current?.steer && !composer.hidden) {
+    if (settings.parentElement !== composer) composer.prepend(settings);
+  } else if (settings.parentElement !== $('navigation')) $('navigation').append(settings);
 }
 settings.onclick = () => {
   $('full-thread').textContent = $('thread').textContent;
@@ -479,11 +481,6 @@ function clearHistory(status) {
   }
 }
 
-function toggle(id, open) {
-  $(id).setAttribute('aria-expanded', String(open));
-}
-
-$('shortcuts').onclick = () => toggle('shortcuts', $('shortcuts').getAttribute('aria-expanded') !== 'true');
 
 function showChat(open) {
   $('conversation').classList.toggle('view-chat', open);
@@ -832,9 +829,7 @@ function controls() {
   }
   $('feedback').textContent = warning || draft.error;
   $('draft').readOnly = !!sending || !!answering || !!managing || !current.steer;
-  $('quick').hidden = $('draft').readOnly;
   placeSettings();
-  $('shortcuts').disabled = $('draft').readOnly;
   $('send').querySelector('span').textContent = sending ? 'Sending…' : 'Steer session';
   $('send').setAttribute('aria-label', sending ? 'Sending…' : 'Steer session');
   $('send').setAttribute('aria-busy', String(!!sending));
@@ -874,7 +869,6 @@ function render() {
     info.close();
     $('activity').replaceChildren();
     $('limited').open = false;
-    toggle('shortcuts', false);
   }
   selectHistory();
   if (view && question && !canAnswer(question)) hideQuestion();
@@ -1046,15 +1040,6 @@ $('draft').oninput = () => {
   controls();
 };
 
-$('quick').onclick = event => {
-  const prompt = event.target.dataset.prompt;
-  const draft = $('draft');
-  if (!prompt || draft.readOnly || $('composer').hidden) return;
-  draft.value += (draft.value && !draft.value.endsWith('\n') ? '\n' : '') + prompt;
-  draft.oninput();
-  toggle('shortcuts', false);
-  draft.focus();
-};
 
 $('composer').onsubmit = async event => {
   event.preventDefault();

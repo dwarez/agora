@@ -62,7 +62,10 @@
             <div id="thread" class="hint"></div>
             <h1 id="session"></h1>
           </div>
-          <button type="button" id="settings" aria-haspopup="dialog" aria-controls="info-dialog">Settings</button>
+          <button type="button" id="settings" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="info-dialog">
+            <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg>
+            <span>Settings</span>
+          </button>
         </div>
         <p id="missing" hidden>This session is no longer shared with this browser.</p>
         <section id="conversation" class="stack" hidden>
@@ -116,15 +119,9 @@
               </form>
             </div>
             <form id="composer" class="panel stack" autocomplete="off" hidden>
-              <button id="shortcuts" type="button" aria-controls="quick" aria-expanded="false" aria-label="Quick prompts and settings">+</button>
               <label><span>Instruction</span>
                 <textarea id="draft" required rows="2" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="Message the agent…" aria-label="Instruction"></textarea>
               </label>
-              <div id="quick" role="group" aria-label="Session shortcuts">
-                <button type="button" data-prompt="Continue.">Continue</button>
-                <button type="button" data-prompt="Give me a status update, including any blockers.">Status update</button>
-                <button type="button" data-prompt="Summarize progress and list the next steps.">Summarize progress</button>
-              </div>
               <p id="feedback" class="warning" role="status"></p>
               <div class="row">
                 <span class="hint">May use tools, files and paid services.</span>

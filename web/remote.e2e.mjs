@@ -419,8 +419,8 @@ async function browserFlow(agent, withHistory = false) {
         assert.deepEqual(request.action,expected);
         await agent.invoke('remote_history',{id:request.id,action:result});
       };
-      await phone.getByRole('button',{name:'Quick prompts and settings'}).click();
-      await phone.locator('#quick').getByRole('button',{name:'Settings'}).click();
+      await phone.locator('#draft').fill('Keep my draft');
+      await phone.locator('#composer').getByRole('button',{name:'Settings'}).click();
       assert.equal(await phone.locator('#active-model').innerText(),initialModel.model);
       await phone.locator('#choose-model').click();
       const model = 'other/beta';
@@ -446,8 +446,7 @@ async function browserFlow(agent, withHistory = false) {
       await agent.activity('idle',{history:true,metrics,actions:{model,serial:2,status:'compacted'}});
       await phone.locator('#action-status').filter({hasText:'compacted'}).waitFor();
       await phone.locator('#close-info').click();
-      await phone.getByRole('button',{name:'Continue',exact:true}).click();
-      assert.match(await phone.locator('#draft').inputValue(),/continue/i);
+      assert.equal(await phone.locator('#draft').inputValue(),'Keep my draft');
       assert.equal((await agent.invoke('inbox',{kind:'steer'})).messages.length,0);
       await phone.locator('#draft').fill('Still typing');
       const statusVisible = () => phone.evaluate(() => {
