@@ -9,7 +9,7 @@ use tokio::{
 // The outbound relay takes one frame at a time. Hold only its outstanding read,
 // never a transcript or a queue of requests for a future connection.
 pub(super) struct Read {
-    device: String,
+    pub(super) device: String,
     session: String,
     id: String,
     request: Option<Value>,

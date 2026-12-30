@@ -24,11 +24,15 @@ const call = (op, data, token = owner, status) => request(`api/${op}`, { nonce: 
 async function session(title, name) {
   const { id: thread } = await call('create_thread', { title });
   const { token } = await call('enroll', { thread, name, topics: [] });
-  const { connection, history } = await call('register', { thread, session: crypto.randomUUID(), harness: 'omp+steer' }, token);
-  assert.equal(history, true);
-  const invoke = (op, data, status) => call(op, { thread, connection, ...data }, token, status);
-  let seq = 0;
-  return { thread, connection, token, invoke, activity: (state, data = {}) => invoke('remote_activity', { state, seq: ++seq, ...data }) };
+  const launch = crypto.randomUUID();
+  const connect = async (session = launch) => {
+    const { connection, history } = await call('register', { thread, session, harness: 'omp+steer' }, token);
+    assert.equal(history, true);
+    const invoke = (op, data, status) => call(op, { thread, connection, ...data }, token, status);
+    let seq = 0;
+    return { thread, connection, token, invoke, connect, activity: (state, data = {}) => invoke('remote_activity', { state, seq: ++seq, ...data }) };
+  };
+  return connect();
 }
 
 async function client(raw) {
@@ -197,6 +201,73 @@ async function historyFlow(agent, other, basic) {
   await pending;
 }
 
+async function restart() {
+  console.log('restart');
+  process.stdin.resume();
+  const [ready] = await once(process.stdin,'data');
+  process.stdin.pause();
+  assert.equal(ready.toString(),'ready\n');
+}
+
+async function restartFlow() {
+  const agent = await session('Persistent project','Editor');
+  await agent.activity('idle',{history:true});
+  const kept = await pair(agent,true,true,168);
+  const limited = await pair(agent,false,true);
+  await control('history',{id:limited.id,session:agent.connection,history:false});
+  const revoked = await pair(agent,true,true);
+  await control('revoke',{id:revoked.id});
+  const before = await kept.phone({op:'view'});
+  const [first] = before.sessions;
+  const {code} = await control('invite');
+  const pending = await client(Buffer.from(code,'base64url'));
+  const file = await readFile(`${home}/remote.json`,'utf8');
+  for (const secret of [agent.connection,agent.thread,kept.id,first.link,code,'Persistent project','Phone']) {
+    assert(!file.includes(secret));
+  }
+  await restart();
+  await pending({op:'pair',name:'Late',key:randomBytes(32).toString('base64url')},403);
+  await revoked.phone({op:'view'},403);
+  const disconnected = await kept.phone({op:'view'});
+  assert.equal(disconnected.expires,before.expires);
+  assert.equal(disconnected.sessions[0].link,first.link);
+  assert.equal(disconnected.sessions[0].state,'disconnected');
+  assert.equal(disconnected.sessions[0].ticket,null);
+  const resumed = await agent.connect();
+  await resumed.activity('idle',{history:true});
+  const restored = await kept.phone({op:'view',since:disconnected.revision});
+  const [current] = restored.sessions;
+  assert.equal(current.link,first.link);
+  assert.equal(current.session,resumed.connection);
+  assert.notEqual(current.session,first.session);
+  assert.equal(current.history,true);
+  assert.notEqual(current.ticket,first.ticket);
+  const query = {op:'view',conversation:{session:current.session}};
+  const read = kept.phone(query);
+  const {request} = await resumed.invoke('remote_history',{wait:true});
+  const page = {messages:[entry('a','assistant','Back online')],revision:'a',more:false};
+  await resumed.invoke('remote_history',{id:request.id,page});
+  assert.equal((await read).conversation.messages[0].text,'Back online');
+  const readonly = await limited.phone(query);
+  assert.equal(readonly.sessions[0].history,false);
+  assert.equal(readonly.sessions[0].ticket,null);
+  assert.equal(readonly.conversation,undefined);
+  const send = {op:'steer',session:current.session,nonce:crypto.randomUUID(),body:'Continue here'};
+  assert((await kept.phone({...send,ticket:first.ticket})).error);
+  assert((await kept.phone({...send,ticket:current.ticket})).ok);
+  assert.equal((await resumed.invoke('inbox',{kind:'steer'})).messages[0].body,send.body);
+  await control('revoke',{id:limited.id});
+  await restart();
+  await limited.phone({op:'view'},403);
+  const replacement = await agent.connect(crypto.randomUUID());
+  await replacement.activity('idle',{history:true});
+  const stale = await kept.phone({op:'view',conversation:{session:replacement.connection}});
+  assert.equal(stale.sessions[0].state,'disconnected');
+  assert.equal(stale.sessions[0].ticket,null);
+  assert.equal(stale.conversation,undefined);
+  assert.deepEqual(stale.sessions[0].receipts,[]);
+}
+
 const markdown = [
   '## Release checks', '', '**Ready** for `v0.1`. <b>HTML stays text</b>', '',
   '- [x] Build the CLI', '- [ ] Check the [docs](https://example.org/docs)', '',
@@ -226,6 +297,8 @@ async function browserFlow(agent, withHistory = false) {
   const {chromium} = await import('playwright-core');
   const browser = await chromium.launch({executablePath:process.env.AGORA_TEST_CHROME});
   try {
+    const other = !withHistory && await session('Research notes','Writer');
+    if (other) await other.activity('idle',{history:true});
     const desktop = await browser.newPage();
     const phone = await browser.newPage({viewport:{width:375,height:720},isMobile:true,hasTouch:true});
     for (const page of [phone,desktop]) page.setDefaultTimeout(10500);
@@ -249,11 +322,33 @@ async function browserFlow(agent, withHistory = false) {
     await target.getByTestId(withHistory ? 'remote-history' : 'remote-view').check();
     assert(!await target.getByTestId('remote-steer').isChecked());
     await target.getByTestId('remote-steer').check();
+    if (other) await desktop.locator(`[data-session="${other.connection}"]`).getByTestId('remote-view').check();
     assert.equal(await local('duration').inputValue(),'24');
     const hours = withHistory ? 720 : 168;
     await local('duration').selectOption(String(hours));
     const start = Date.now();
     await local('approve').click();
+    const search = phone.getByRole('searchbox',{name:'Find a thread'});
+    await search.waitFor();
+    if (other) {
+      assert.equal(await phone.locator('.session').count(),2);
+      await search.fill('hidden');
+      await phone.getByText('No matching threads').waitFor();
+      assert.equal(await phone.locator('.session').count(),0);
+      await search.press('Escape');
+      assert.equal(await phone.locator('.session').count(),2);
+      await search.fill('  ReSEarch ');
+      assert.equal(await phone.locator('.session strong').innerText(),'Writer');
+      await search.press('Enter');
+      await phone.getByRole('heading',{name:'Writer'}).waitFor();
+      await phone.keyboard.press('Control+k');
+      await search.waitFor();
+      await phone.waitForFunction(() => document.activeElement === document.querySelector('#thread-search'));
+      assert.equal(await search.inputValue(),'');
+      await phone.keyboard.press('Meta+k');
+      await phone.keyboard.type('mobile');
+      assert.equal(await phone.locator('.session strong').innerText(),'Agent');
+    }
     await phone.locator('.session').click();
     const [device] = (await control('status')).devices;
     const approvedAt = device.expires - hours * 3600000;
@@ -462,6 +557,7 @@ try {
     await browserAgent.activity('idle',{history:true});
     await browserFlow(browserAgent,true);
   }
+  await restartFlow();
   await control('disable');
   assert.equal((await control('status')).enabled,false);
 } finally {

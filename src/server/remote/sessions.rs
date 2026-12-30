@@ -4,16 +4,19 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 
-#[derive(Clone, Serialize, sqlx::FromRow)]
+#[derive(Clone, Serialize, serde::Deserialize, sqlx::FromRow)]
 pub(super) struct Session {
     pub session: String,
     #[serde(skip)]
-    actor: String,
+    pub(super) actor: String,
+    #[serde(skip)]
+    pub(super) launch: String,
     name: String,
     thread: String,
     title: String,
     #[sqlx(skip)]
     #[serde(
+        default,
         rename = "historyAvailable",
         skip_serializing_if = "std::ops::Not::not"
     )]
@@ -21,7 +24,7 @@ pub(super) struct Session {
 }
 
 pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
-    Ok(sqlx::query_as("SELECT c.id AS session,c.actor,a.name,a.thread,t.title FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,a.name")
+    Ok(sqlx::query_as("SELECT c.id AS session,c.session AS launch,c.actor,a.name,a.thread,t.title FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,a.name")
         .bind(now()).bind(identity::STEERING).fetch_all(&app.pool).await?)
 }
 
@@ -67,7 +70,9 @@ struct Receipt {
 
 #[derive(Serialize)]
 pub(super) struct Grant {
-    link: String,
+    pub(super) link: String,
+    #[serde(skip)]
+    pub(super) restoring: bool,
     #[serde(flatten)]
     pub(super) session: Session,
     pub(super) steer: bool,
@@ -95,6 +100,7 @@ impl Grant {
             steer,
             history,
             link: id(),
+            restoring: false,
             question: None,
             turn: None,
             connected: true,
@@ -105,14 +111,26 @@ impl Grant {
         }
     }
 
-    pub(super) fn set_history(&mut self, history: bool) {
-        if self.history != history {
-            self.history = history;
-            self.question = None;
-            self.turn = None;
-            self.replies.clear();
-            self.gap = false;
+    fn resume(&mut self, live: &Session) -> bool {
+        if !self.restoring
+            || self.session.actor != live.actor
+            || self.session.thread != live.thread
+            || self.session.launch != live.launch
+            || !uuid::Uuid::try_parse(&live.launch).is_ok_and(|id| id.get_version_num() == 4)
+        {
+            return false;
         }
+        self.session = live.clone();
+        self.restoring = false;
+        self.connected = true;
+        true
+    }
+
+    pub(super) fn clear_shared_content(&mut self) {
+        self.question = None;
+        self.turn = None;
+        self.replies.clear();
+        self.gap = false;
     }
 
     fn answer(&mut self, body: &Value, seq: u64) -> Result<()> {
@@ -307,6 +325,20 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         .ok_or_else(|| Error::bad("Missing activity sequence"))?;
     let mut remote = app.remote.state.lock().await;
     let conn = connection(app, actor, body).await?;
+    if !remote.activity.contains_key(conn)
+        && remote.devices.values().any(|d| {
+            d.grants
+                .iter()
+                .any(|g| g.restoring && g.session.actor == actor.id)
+        })
+        && let Some(live) = live(app).await?.into_iter().find(|s| s.session == conn)
+    {
+        for device in remote.devices.values_mut() {
+            if device.grants.iter_mut().any(|grant| grant.resume(&live)) {
+                device.revision = id();
+            }
+        }
+    }
     let sharing = remote.sharing(conn);
     let prev = remote.activity.get(conn);
     if prev.is_some_and(|p| p.seq >= seq) {

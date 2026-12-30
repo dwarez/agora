@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-fn random<const N: usize>() -> [u8; N] {
+pub(super) fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -29,6 +29,7 @@ pub(super) struct Frame {
 
 pub(super) struct Key {
     pub id: String,
+    pub(super) raw: [u8; 32],
     cipher: LessSafeKey,
 }
 
@@ -42,10 +43,14 @@ impl Key {
         Some(Self::new(&B64.decode(code).ok()?.try_into().ok()?))
     }
 
-    fn new(raw: &[u8; 32]) -> Self {
+    pub(super) fn new(raw: &[u8; 32]) -> Self {
         let id = format!("{:x}", Sha256::digest(raw))[..32].to_owned();
         let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, raw).expect("32-byte AES key"));
-        Self { id, cipher }
+        Self {
+            id,
+            raw: *raw,
+            cipher,
+        }
     }
 
     pub fn open(&self, frame: &Frame) -> Option<Value> {

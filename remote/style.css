@@ -80,6 +80,14 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 .waiting, .receipt[data-status="uncertain"] strong { color: var(--amber); }
 .disconnected, .receipt[data-status="expired"] strong { color: var(--red); }
 #threads { color: var(--green); display: inline-flex; align-items: center; min-height: 44px; align-self: flex-start; text-decoration: none; }
+.thread-search { position: relative; max-width: 32rem; }
+.thread-search svg, .thread-search kbd { position: absolute; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.thread-search svg { left: 12px; }
+.thread-search input { padding-left: 38px; }
+.thread-search kbd { display: none; right: 12px; font: inherit; font-size: 12px; }
+@media (hover: hover) {
+  .thread-search input:placeholder-shown:not(:focus) + kbd { display: block; }
+}
 #sessions > section { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: 10px; }
 #sessions h2 { grid-column: 1 / -1; color: var(--body); }
 .session { display: grid; gap: 7px; padding: 14px; color: var(--text); text-decoration: none; border-left: 3px solid var(--control); }

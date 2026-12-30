@@ -3,6 +3,7 @@ mod history;
 mod markdown;
 mod pump;
 mod sessions;
+mod store;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +37,7 @@ const PAIR_MS: i64 = 5 * 60 * 1000;
 
 pub(super) struct Remote {
     path: PathBuf,
+    storage: store::Storage,
     state: Mutex<State>,
     changed: Notify,
     reading: Notify,
@@ -65,16 +67,14 @@ struct Device {
 }
 
 impl Remote {
-    pub fn new(home: &Path) -> Self {
+    pub fn new(home: &Path, owner_hash: &[u8; 32]) -> Self {
         let path = home.join("remote.json");
+        let storage = store::Storage::new(owner_hash);
         let mut state = State::default();
         match fs::read(&path) {
             Ok(bytes) => {
-                state.deployment = serde_json::from_slice::<Deployment>(&bytes)
-                    .ok()
-                    .filter(Deployment::valid);
-                if state.deployment.is_none() {
-                    state.issue = Some("Invalid remote.json. Remote access is off.");
+                if storage.load(&bytes, &mut state).is_err() {
+                    state.issue = Some("Cannot verify remote.json. Remote access is off.");
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
@@ -82,16 +82,21 @@ impl Remote {
         }
         Self {
             path,
+            storage,
             state: Mutex::new(state),
             changed: Notify::new(),
             reading: Notify::new(),
         }
     }
 
-    fn save(&self, deployment: &Deployment) -> Result<()> {
+    fn save<'a>(
+        &self,
+        deployment: &Deployment,
+        devices: impl Iterator<Item = &'a Device>,
+    ) -> Result<()> {
         let persist = || -> anyhow::Result<()> {
             let mut file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
-            serde_json::to_writer(&mut file, deployment)?;
+            self.storage.write(&mut file, deployment, devices)?;
             file.as_file().sync_all()?;
             file.persist(&self.path)?;
             Ok(())
@@ -208,13 +213,24 @@ impl State {
                 .ok_or_else(|| Error::conflict("Session changed. Review access again."))?;
             grants.push(Grant::new(live.swap_remove(index), p.steer, p.history));
         }
+        let device_id = text(body, "id", 32)?;
         let device = self
             .devices
-            .get_mut(text(body, "id", 32)?)
+            .get_mut(device_id)
             .filter(|d| d.grants.is_empty() && d.expires > now())
             .ok_or_else(|| Error::conflict("Approval is no longer pending"))?;
+        let pending_until = device.expires;
         device.grants = grants;
         device.expires = now() + hours * 3_600_000;
+        if let Err(error) = app
+            .remote
+            .save(self.deployment.as_ref().unwrap(), self.devices.values())
+        {
+            let device = self.devices.get_mut(device_id).unwrap();
+            device.grants.clear();
+            device.expires = pending_until;
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -270,7 +286,7 @@ pub(super) async fn control(
             if generation != state.generation {
                 return Err(Error::conflict("Remote settings changed"));
             }
-            remote.save(&deployment)?;
+            remote.save(&deployment, std::iter::empty())?;
             state.deployment = Some(deployment);
             state.issue = None;
             state.generation += 1;
@@ -278,16 +294,19 @@ pub(super) async fn control(
             remote.changed.notify_one();
         }
         "disable" => {
+            if let Some(deployment) = state.deployment.as_ref() {
+                let mut disabled = deployment.clone();
+                disabled.enabled = false;
+                remote.save(&disabled, std::iter::empty())?;
+                state.deployment = Some(disabled);
+            }
             state.generation += 1;
             state.devices.clear();
             state.invite = None;
             state.issue = None;
             state.connected = false;
             remote.changed.notify_one();
-            if let Some(deployment) = state.deployment.as_mut() {
-                deployment.enabled = false;
-                remote.save(deployment)?;
-            }
+            state.read = None;
         }
         "forget" => {
             if !state
@@ -328,14 +347,42 @@ pub(super) async fn control(
             let grant = browser
                 .grant(session)
                 .ok_or_else(|| Error::conflict("Session not shared with this browser"))?;
-            grant.set_history(history);
-            browser.revision = id();
+            if grant.history != history {
+                grant.history = history;
+                let saved = remote.save(state.deployment.as_ref().unwrap(), state.devices.values());
+                let browser = state.devices.get_mut(device).unwrap();
+                let grant = browser.grant(session).unwrap();
+                if let Err(error) = saved {
+                    grant.history = !history;
+                    return Err(error);
+                }
+                grant.clear_shared_content();
+                browser.revision = id();
+            }
             if !history {
                 state.cancel_read(device, session);
             }
         }
         "revoke" => {
-            state.devices.remove(text(&body, "id", 32)?);
+            let device = text(&body, "id", 32)?;
+            if state
+                .devices
+                .get(device)
+                .is_some_and(|d| !d.grants.is_empty())
+            {
+                remote.save(
+                    state.deployment.as_ref().unwrap(),
+                    state.devices.values().filter(|d| d.key.id != device),
+                )?;
+            }
+            state.devices.remove(device);
+            if state
+                .read
+                .as_ref()
+                .is_some_and(|read| read.device == device)
+            {
+                state.read = None;
+            }
         }
         _ if !state.connected || !state.enabled() => {
             return Err(Error::conflict("Wait for the private Space to connect"));

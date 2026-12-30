@@ -121,9 +121,35 @@ function connection(text, live = false) {
   $('retry').hidden = true;
 }
 
+const search = $('thread-search');
+$('search-shortcut').textContent = navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K';
+search.oninput = renderList;
+search.onkeydown = event => {
+  if (event.isComposing) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('sessions').querySelector('.session')?.click();
+  } else if (event.key === 'Escape' && search.value) {
+    event.preventDefault();
+    search.value = '';
+    renderList();
+  }
+};
+document.addEventListener('keydown', event => {
+  if (!view || event.isComposing || !(event.ctrlKey || event.metaKey) ||
+      event.key.toLowerCase() !== 'k' || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if ($('chooser').hidden) {
+    window.addEventListener('hashchange', () => search.select(), {once: true});
+    $('threads').click();
+  } else search.select();
+});
+
 function renderList() {
+  const filter = search.value.trim().toLowerCase();
   const groups = new Map();
   for (const s of view.sessions) {
+    if (filter && !s.title.toLowerCase().includes(filter)) continue;
     if (!groups.has(s.thread)) {
       const group = node('section', undefined, 'stack');
       group.append(node('h2', s.title || s.thread));
@@ -140,7 +166,11 @@ function renderList() {
     groups.get(s.thread).append(link);
   }
   $('sessions').replaceChildren(...groups.values());
-  if (!groups.size) $('sessions').append(node('p', 'No sessions shared yet. Choose a session on your computer.'));
+  if (!groups.size) {
+    const empty = node('p', filter ? 'No matching threads' : 'No sessions shared yet. Choose a session on your computer.', 'hint');
+    empty.setAttribute('role', 'status');
+    $('sessions').append(empty);
+  }
 }
 
 function metric(id, value) {
@@ -630,6 +660,7 @@ function render() {
   $('workspace').hidden = !view;
   $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
   $('chooser').hidden = detail;
+  if (detail || !view) search.value = '';
   $('detail').hidden = !detail;
   $('missing').hidden = !!current;
   $('conversation').hidden = !current;
@@ -696,7 +727,7 @@ function disconnected(error) {
   connection(error === signIn ? 'Sign-in required' : 'Reconnecting…');
   $('problem').textContent = (uncertain ? 'Delivery uncertain. Nothing will be resent. ' : '') +
     (error === signIn ? 'Sign in to Hugging Face and reopen the private Space. Your pairing is still saved.' :
-      'Check that your computer is awake and connected. If Agora restarted, open Remote on your computer and pair again.');
+      'Check that your computer is awake and connected. After a service restart, this browser reconnects automatically.');
   $('repair').hidden = error === signIn;
   $('retry').hidden = false;
   pollTimer = setTimeout(poll, retryDelay);
@@ -845,7 +876,7 @@ function resume() {
   connection('Connecting…');
   connectTimer = setTimeout(() => {
     connection('Waiting for computer');
-    $('problem').textContent = 'Open Remote on your computer. If Agora restarted, you’ll need a new pairing code.';
+    $('problem').textContent = 'Waiting for Agora to reconnect. Check Remote on your computer if this continues.';
     $('repair').hidden = false;
   }, 3000);
   poll();

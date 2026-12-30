@@ -45,6 +45,11 @@
     <section id="workspace" class="stack" hidden>
       <div id="chooser" class="stack">
         <h1>Work threads</h1>
+        <div class="thread-search">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+          <input type="search" id="thread-search" aria-label="Find a thread" placeholder="Find a thread" autocomplete="off" spellcheck="false" aria-controls="sessions">
+          <kbd aria-hidden="true" id="search-shortcut"></kbd>
+        </div>
         <div id="sessions" class="stack"></div>
       </div>
       <div id="detail" class="stack" hidden>

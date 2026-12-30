@@ -95,7 +95,7 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         pool,
         owner_hash,
         omp_presence: Mutex::default(),
-        remote: remote::Remote::new(home),
+        remote: remote::Remote::new(home, &owner_hash),
         updates: Updates::new(),
         pending: tokio::sync::Notify::new(),
     });

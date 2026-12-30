@@ -107,7 +107,7 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
           <option value={720}>30 days</option>
         </select>
       </label>
-      <span className="hint">Starts on approval. Restarting the service ends access sooner.</span>
+      <span className="hint">Starts on approval and survives service restarts for the same running omp sessions.</span>
     </div>
     <p>Shared sessions include cost, time and token usage. Choose Conversation and Allow steering to answer the agent’s questions from this browser.</p>
     <p className="notice warning">Steering can start turns, use the agent’s tools and file permissions, and incur provider costs outside Agora’s budget. Tool approvals and plan reviews stay local.</p>
@@ -214,7 +214,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       <h2>Paired browsers</h2>
       {!paired.length && <p>No paired browsers.</p>}
       {paired.map(device => <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} />)}
-      <p>Access ends at the selected expiry or when the local service restarts. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
+      <p>Pairings are encrypted on this computer until expiry. Restarting Agora restores access only to the same running omp sessions. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
       <div className="row between">
         <span className="hint">Turn off access for all browsers without stopping local work.</span>
         <button className="danger" disabled={busy} data-testid="remote-disable" onClick={() => command.mutate({ action: 'disable' })}>Disable Remote</button>
