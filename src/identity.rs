@@ -44,7 +44,7 @@ fn topics(body: &Value) -> Result<Vec<&str>> {
         let pat = v
             .as_str()
             .ok_or_else(|| Error::bad("Invalid topic pattern"))?;
-        validate_topic(pat, true)?;
+        validate_topic(pat, true).map_err(|e| e.frame("messaging::validate_topic"))?;
         if !result.contains(&pat) {
             result.push(pat)
         }
@@ -140,7 +140,7 @@ pub(crate) async fn handle(
             {
                 return Err(Error::bad("Reserved actor name"));
             }
-            let topics = topics(b)?;
+            let topics = topics(b).map_err(|e| e.frame("identity::topics"))?;
             let agent = id();
             let token = format!("ag_{}{}", id(), id());
             let hash = Sha256::digest(token.as_bytes());
@@ -200,7 +200,7 @@ pub(crate) async fn handle(
             Ok(json!({"connection":conn, "steering":harness == STEERING}))
         }
         "subscribe" => {
-            let topics = topics(b)?;
+            let topics = topics(b).map_err(|e| e.frame("identity::topics"))?;
             sqlx::query("UPDATE actors SET topics=? WHERE id=?")
                 .bind(serde_json::to_string(&topics)?)
                 .bind(&actor.id)

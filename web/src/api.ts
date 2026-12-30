@@ -220,13 +220,16 @@ type Writes = {
   rule: [Scope & Rule, unknown];
 };
 
+export type Diagnostic = { code: string; message: string; source?: string; line?: number; stack?: string[] };
+export type Incident = { code: string; diagnostic?: Diagnostic };
+
 type ReportPreview = {
   destination: string;
-  report: { code: string; version: string; os: string; arch: string };
+  report: { code: string; version: string; os: string; arch: string; error?: Diagnostic; user_description?: string };
 };
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string) {
+  constructor(message: string, readonly status: number, readonly code: string, readonly diagnostic?: Diagnostic) {
     super(message);
   }
 }
@@ -246,8 +249,8 @@ export class Client {
     });
   }
 
-  async previewReport(code: string, signal: AbortSignal): Promise<ReportPreview> {
-    const response = await this.request('/report/preview', { code }, signal);
+  async previewReport(incident: Incident, signal: AbortSignal): Promise<ReportPreview> {
+    const response = await this.request('/report/preview', incident, signal);
     if (!response.ok) throw new Error('Report preview unavailable');
     return response.json();
   }
@@ -264,7 +267,7 @@ export class Client {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
-      throw new ApiError(error?.error ?? `Request failed (${response.status})`, response.status, `dashboard.${op}.${response.status}`);
+      throw new ApiError(error?.error ?? `Request failed (${response.status})`, response.status, `dashboard.${op}.${response.status}`, error?.diagnostic);
     }
     return response.json();
   }
@@ -287,7 +290,7 @@ export class Client {
         throw error;
       }
       throw new ApiError('No confirmation from Agora. Check the workspace or retry with unchanged fields to reuse the same operation ID.',
-        0, error instanceof ApiError ? error.code : `dashboard.${op}.response`);
+        0, error instanceof ApiError ? error.code : `dashboard.${op}.response`, error instanceof ApiError ? error.diagnostic : undefined);
     }
   }
 }

@@ -91,24 +91,50 @@ async fn report(category: &str) -> Result<()> {
         std::env::var_os("AGORA_TOKEN").is_none(),
         "Use an owner shell to send a report."
     );
-    let preview = agora::report::preview(category)?;
+    let mut preview = agora::report::preview(category, &serde_json::Value::Null)?;
     println!(
         "Report to the Agora maintainer via {}",
         preview["destination"]
     );
-    println!("{}", serde_json::to_string_pretty(&preview["report"])?);
     println!(
-        "Only these four fields go to a private Bucket. No logs, personal IDs or workspace content."
+        "Only the preview goes to a private Bucket. No logs or workspace content are collected."
     );
     println!("Hugging Face sees your source IP. This is separate from install telemetry.");
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        println!("{}", serde_json::to_string_pretty(&preview["report"])?);
         println!("Preview only. Use an interactive terminal to send.");
         return Ok(());
     }
-    print!("Send this report once? [y/N] ");
-    io::stdout().flush()?;
     let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
+    loop {
+        print!(
+            "What went wrong? Optional, 500 characters. Omit secrets and personal data. Enter to skip: "
+        );
+        io::stdout().flush()?;
+        answer.clear();
+        io::stdin().read_line(&mut answer)?;
+        let text = answer.trim();
+        if text.is_empty() {
+            preview["report"]
+                .as_object_mut()
+                .unwrap()
+                .remove("user_description");
+        } else {
+            anyhow::ensure!(
+                agora::report::valid_description(text),
+                "Invalid description. No report sent."
+            );
+            preview["report"]["user_description"] = text.into();
+        }
+        println!("{}", serde_json::to_string_pretty(&preview["report"])?);
+        print!("Send this report once? [y/N/e to edit] ");
+        io::stdout().flush()?;
+        answer.clear();
+        io::stdin().read_line(&mut answer)?;
+        if !answer.trim().eq_ignore_ascii_case("e") {
+            break;
+        }
+    }
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
         println!("No report sent.");
         return Ok(());

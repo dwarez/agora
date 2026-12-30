@@ -1,5 +1,26 @@
 {
   "categories": ["install", "startup", "connection", "dashboard", "omp", "mcp", "memory", "messaging", "backup", "restore", "trace", "hub"],
+  "messages": {
+    "EMPTY_TOPIC_SEGMENT": "Topic contains an empty segment",
+    "INVALID_TOPIC_PATTERN": "Topics use dot-separated letters, digits, _ or -. Patterns also accept * and # segments.",
+    "TOPIC_LIMIT": "Supply up to 64 topic patterns",
+    "RESERVED_NAME": "Reserved actor name",
+    "INVALID_LABEL": "Control characters not allowed",
+    "DUPLICATE": "Already exists",
+    "STALE_SESSION": "Connection lost or expired. Register again.",
+    "INVALID_RECIPIENT": "Choose a different recipient",
+    "CLOSED_REQUEST": "Request is not open",
+    "NO_DELIVERY": "No pending delivery",
+    "STORAGE": "Storage failure",
+    "INVALID_INPUT": "Request validation failed",
+    "ACCESS_DENIED": "Permission denied",
+    "NOT_FOUND": "Record not found",
+    "CONFLICT": "The operation conflicts with current state",
+    "NETWORK": "The dashboard could not reach the service",
+    "INVALID_RESPONSE": "The service did not return a usable response"
+  },
+  "sources": ["access","budget","budget/routing","budget/workspace","identity","knowledge","knowledge/sts","lib","memory","memory/journal","memory/lookup","memory/search","memory/sessions","messaging","messaging/decision","messaging/trail","queue","review","server","server/presence","views","worker"],
+  "frames": ["messaging::validate_topic","identity::topics","identity::handle","messaging::handle","knowledge::handle","memory::handle","budget::handle","dispatch","server::command"],
   "operations": [
     "memory_search", "memory_history", "memory_sessions", "memory_get", "memory_save", "memory_log", "memory_delete",
     "snapshot", "history", "message", "trail", "inbox", "queue", "journal", "search", "revisions", "traces", "get_trace", "rules",

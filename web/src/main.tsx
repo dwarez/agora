@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
-import { ApiError, Client, serviceUrl, type Snapshot } from './api';
+import { ApiError, Client, serviceUrl, type Incident, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, Dialog, Failure, ReportContext, submit } from './ui';
 import { Report } from './Report';
@@ -97,7 +97,7 @@ function NewThread({ api, select }: { api: Client; select: (id: string) => void 
 
 function Dashboard({ token, disconnect }: SessionProps) {
   const api = useMemo(() => new Client(token), [token]);
-  const [report, setReport] = useState<string>();
+  const [report, setReport] = useState<Incident>();
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | undefined>(() => history.state?.thread);
   const [page, setPage] = useState<Page>(() => {
@@ -141,7 +141,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
 
   return <div className={`shell dashboard${current && workspace ? ' with-threads' : ''}`}>
     <ReportContext.Provider value={setReport}>
-    {report && <Report api={api} code={report} close={() => setReport(undefined)} />}
+    {report && <Report api={api} incident={report} close={() => setReport(undefined)} />}
     <Brand />
     {current && workspace && <Threads threads={workspace.threads} current={current} hide={sidebar.hide}
       select={select} create={() => setCreating(true)} />}

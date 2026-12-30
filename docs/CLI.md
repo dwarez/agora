@@ -26,7 +26,9 @@ For unattended installation use `bash install.sh --non-interactive`. It preserve
 
 Choose **Report an error** beside a dashboard error. If the service is down, use `agora report connection` from a terminal. `agora report --help` lists the other categories. The CLI works without a running workspace. Both show a local preview first. Cancel or press Enter at the CLI prompt to send nothing. Piped commands only preview.
 
-**Send report once** sends four fields to the Agora maintainer: an error code, Agora version, OS family and architecture. A dashboard code such as `dashboard.enroll.400` identifies the operation and failure, without the input or error text. CLI reports use the category you selected. No logs, paths, account or device IDs, credentials, messages or traces are included.
+**Send report once** sends the operation or CLI category, Agora version, OS family and architecture. Dashboard failures can include a predefined explanation, a relative Agora source file and line, and the known call path. You can remove the location and frames or the whole diagnostic. No raw exceptions, logs, request bodies or workspace data are collected.
+
+Both interfaces accept an optional description (500 characters). This text is included as written, so leave out personal details and secrets. Clear it to omit it. In the CLI, press `e` at confirmation to replace or remove the description. The CLI does not infer a stack from a past failure.
 
 The HTTPS receiver runs on a Hugging Face Space and writes to a private Bucket. Hugging Face sees the source IP. The receiver does not store it in reports. This requires neither a Hub login nor access to your backups. Reporting is separate from Hub transfers and install telemetry. Nothing is sent automatically or retried. `HF_HUB_OFFLINE=1` on the sending process blocks delivery. For vulnerabilities, use the [security contact](../SECURITY.md) instead.
 

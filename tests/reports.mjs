@@ -49,12 +49,23 @@ try {
   for (const extra of [{ logs: 'private' }, { code: 'dashboard.private.500' }, { version: 'user-name' }, { os: 'hostname' }, { arch: ['x86_64'] }]) {
     assert.equal(await send({ ...report, ...extra }), 400);
   }
-  assert.equal(await send({ message: 'x'.repeat(300) }), 413);
+  assert.equal(await send({ message: 'x'.repeat(4097) }), 413);
+  const diagnostic = { code: 'EMPTY_TOPIC_SEGMENT', message: 'Topic contains an empty segment' };
+  for (const extra of [{message:'private'}, {stack:['/private/path']}, {source:'src/secret.rs',line:9}, {logs:'private'}]) {
+    const error = {...diagnostic,...extra};
+    assert.equal(await send({...report,error}),400);
+    assert.equal((await local(owner,'preview',{code,diagnostic:error})).status,400);
+  }
+  assert.equal(await send({...report,user_description:'x'.repeat(501)}),400);
   assert.deepEqual(await readdir(dir), []);
   assert.equal(await send(report), 204);
   const [file] = await readdir(dir);
   assert.deepEqual(JSON.parse(await readFile(join(dir, file))), report);
   assert.equal((await fetch(`${url}/${file}`)).status, 404);
+  const detailed = {...report,error:diagnostic,user_description:'x'.repeat(500)};
+  assert.equal(await send(detailed),204);
+  const second = (await readdir(dir)).find(name => name !== file);
+  assert.deepEqual(JSON.parse(await readFile(join(dir,second))),detailed);
   await rm(dir, { recursive: true });
   assert.equal(await send(report), 503);
   console.log('passed: reviewed reports, scoped access, terminal consent, private write-only storage and failed delivery');

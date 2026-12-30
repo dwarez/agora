@@ -33,22 +33,36 @@ pub type Db = sqlx::SqliteConnection;
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug)]
-pub struct Error(StatusCode, String);
+pub struct Error(StatusCode, String, Box<report::Origin>);
 impl Error {
+    #[track_caller]
+    fn new(status: StatusCode, message: String) -> Self {
+        Self(status, message, Box::new(report::Origin::capture()))
+    }
+
+    fn frame(mut self, name: &'static str) -> Self {
+        self.2.stack.push(name);
+        self
+    }
+
+    #[track_caller]
     pub fn bad(msg: impl Into<String>) -> Self {
-        Self(StatusCode::BAD_REQUEST, msg.into())
+        Self::new(StatusCode::BAD_REQUEST, msg.into())
     }
+    #[track_caller]
     pub fn forbidden(msg: impl Into<String>) -> Self {
-        Self(StatusCode::FORBIDDEN, msg.into())
+        Self::new(StatusCode::FORBIDDEN, msg.into())
     }
+    #[track_caller]
     pub fn missing(msg: impl Into<String>) -> Self {
-        Self(StatusCode::NOT_FOUND, msg.into())
+        Self::new(StatusCode::NOT_FOUND, msg.into())
     }
+    #[track_caller]
     pub fn conflict(msg: impl Into<String>) -> Self {
-        Self(StatusCode::CONFLICT, msg.into())
+        Self::new(StatusCode::CONFLICT, msg.into())
     }
     fn unauthorized() -> Self {
-        Self(
+        Self::new(
             StatusCode::UNAUTHORIZED,
             "Invalid or revoked credential".into(),
         )
@@ -61,6 +75,7 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 impl From<sqlx::Error> for Error {
+    #[track_caller]
     fn from(err: sqlx::Error) -> Self {
         if matches!(err, sqlx::Error::RowNotFound) {
             return Self::missing("Record not found");
@@ -72,7 +87,7 @@ impl From<sqlx::Error> for Error {
             return Self::conflict("Already exists");
         }
         tracing::error!(%err,"Storage failure");
-        Self(StatusCode::INTERNAL_SERVER_ERROR, "Storage failure".into())
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Storage failure".into())
     }
 }
 impl From<serde_json::Error> for Error {
@@ -82,7 +97,12 @@ impl From<serde_json::Error> for Error {
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.1}))).into_response()
+        let diagnostic = self.2.diagnostic(self.0.as_u16(), &self.1);
+        (
+            self.0,
+            Json(json!({"error":self.1,"diagnostic":diagnostic})),
+        )
+            .into_response()
     }
 }
 
@@ -335,21 +355,31 @@ pub async fn dispatch(
                 access::change(&mut tx, actor, home, body).await?
             }
         }
-        _ if op.starts_with("memory_") => memory::handle(&mut tx, actor, thread, op, body).await?,
+        _ if op.starts_with("memory_") => memory::handle(&mut tx, actor, thread, op, body)
+            .await
+            .map_err(|e| e.frame("memory::handle"))?,
         "snapshot" => views::snapshot(&mut tx, actor, thread).await?,
         "review" => review::summary(&mut tx, actor, thread).await?,
         "reviewed" => review::mark(&mut tx, actor, t, body).await?,
         "worker" => worker::configure(&mut tx, actor, t, body).await?,
         "journal" => json!({"events":views::events(&mut tx,thread,body).await?}),
         "create_thread" | "enroll" | "revoke" | "register" | "heartbeat" | "disconnect"
-        | "subscribe" => identity::handle(&mut tx, actor, t, op, body).await?,
+        | "subscribe" => identity::handle(&mut tx, actor, t, op, body)
+            .await
+            .map_err(|e| e.frame("identity::handle"))?,
         "queue" => queue::page(&mut tx, t, body).await?,
         "send" | "inbox" | "message" | "trail" | "history" | "claim" | "ack" | "finish"
-        | "resolve" | "withdraw" => messaging::handle(&mut tx, actor, t, op, body).await?,
+        | "resolve" | "withdraw" => messaging::handle(&mut tx, actor, t, op, body)
+            .await
+            .map_err(|e| e.frame("messaging::handle"))?,
         "remember" | "context" | "revisions" | "search" | "trace" | "get_trace" | "traces"
-        | "delete_trace" => knowledge::handle(&mut tx, actor, t, op, body).await?,
+        | "delete_trace" => knowledge::handle(&mut tx, actor, t, op, body)
+            .await
+            .map_err(|e| e.frame("knowledge::handle"))?,
         "budget" | "reserve" | "settle" | "pause" | "resume" | "rule" | "rules" => {
-            budget::handle(&mut tx, actor, t, op, body).await?
+            budget::handle(&mut tx, actor, t, op, body)
+                .await
+                .map_err(|e| e.frame("budget::handle"))?
         }
         _ => return Err(Error::missing("Unknown operation")),
     };

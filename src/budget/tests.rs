@@ -250,7 +250,8 @@ async fn cross_thread_last_dollar_is_not_duplicated_or_released_by_restart() -> 
     );
     assert!(matches!(
         (&a, &b),
-        (Ok(_), Err(Error(StatusCode::CONFLICT, _))) | (Err(Error(StatusCode::CONFLICT, _)), Ok(_))
+        (Ok(_), Err(Error(StatusCode::CONFLICT, ..)))
+            | (Err(Error(StatusCode::CONFLICT, ..)), Ok(_))
     ));
     w.restart().await?;
     let state = w.owner("workspace", json!({})).await?;
@@ -362,8 +363,8 @@ async fn stale_limits_and_resume_cannot_undo_a_newer_pause() -> anyhow::Result<(
         let (one, two) = tokio::join!(w.owner(set, lowered.clone()), w.owner(set, lowered));
         assert!(matches!(
             (one, two),
-            (Ok(_), Err(Error(StatusCode::CONFLICT, _)))
-                | (Err(Error(StatusCode::CONFLICT, _)), Ok(_))
+            (Ok(_), Err(Error(StatusCode::CONFLICT, ..)))
+                | (Err(Error(StatusCode::CONFLICT, ..)), Ok(_))
         ));
         let old = w.owner(pause, json!({})).await?;
         let new = w.owner(pause, json!({})).await?;

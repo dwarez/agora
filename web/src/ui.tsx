@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ApiError } from './api';
+import { ApiError, type Incident } from './api';
 import { AlertTriangle, Check, ChevronDown, Copy, X, type LucideIcon } from 'lucide-react';
 
 export function submit(run: () => void) {
@@ -25,7 +25,7 @@ export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title
   </div>;
 }
 
-export const ReportContext = createContext<((code: string) => void) | null>(null);
+export const ReportContext = createContext<((incident: Incident) => void) | null>(null);
 
 export function Failure({ error, retry }: { error: Error | null; retry?: () => void }) {
   const report = useContext(ReportContext);
@@ -33,7 +33,8 @@ export function Failure({ error, retry }: { error: Error | null; retry?: () => v
   return <div role="alert" className="notice error row">
     <AlertTriangle aria-hidden="true" /><span className="grow">{error.message}</span>
     {retry && <button type="button" onClick={retry}>Retry</button>}
-    {report && <button type="button" onClick={() => report(error instanceof ApiError ? error.code : 'dashboard')}>Report an error</button>}
+    {report && <button type="button" onClick={() => report(error instanceof ApiError
+      ? { code: error.code, diagnostic: error.diagnostic } : { code: 'dashboard' })}>Report an error</button>}
   </div>;
 }
 

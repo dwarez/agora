@@ -17,6 +17,9 @@ pub fn validate_topic(topic: &str, pattern: bool) -> Result<()> {
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')))
         })
     {
+        if topic.split('.').any(str::is_empty) {
+            return Err(Error::bad("Topic contains an empty segment"));
+        }
         return Err(Error::bad(
             "Topics use dot-separated letters, digits, _ or -. Patterns also accept * and # segments.",
         ));

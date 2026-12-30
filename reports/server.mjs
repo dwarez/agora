@@ -14,11 +14,26 @@ for (const operation of codes.operations) {
 function parse(body) {
   let value;
   try { value = JSON.parse(body); } catch { return; }
-  if (!value || Object.keys(value).length !== 4) return;
+  if (!value || Object.keys(value).some(k => !['code','version','arch','os','error','user_description'].includes(k))) return;
   const { code, version, os, arch } = value;
   if (!allowed.has(code) || typeof version !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-dev)?$/.test(version)) return;
   if (!['macos', 'linux', 'windows', 'other'].includes(os) || !['aarch64', 'x86_64', 'other'].includes(arch)) return;
-  return JSON.stringify({ code, version, os, arch });
+  const { error, user_description } = value;
+  if (error !== undefined) {
+    if (!error || typeof error.code !== 'string' || !Object.hasOwn(codes.messages, error.code) ||
+        error.message !== codes.messages[error.code] ||
+        Object.keys(error).some(k => !['code','message','source','line','stack'].includes(k))) return;
+    if ('source' in error || 'line' in error) {
+      if (!codes.sources.some(s => error.source === `src/${s}.rs`) ||
+          !Number.isInteger(error.line) || error.line < 1 || error.line > 99999) return;
+    }
+    if ('stack' in error && (!Array.isArray(error.stack) || error.stack.length > 10 ||
+        !error.stack.every(frame => codes.frames.includes(frame)))) return;
+  }
+  if (user_description !== undefined && (typeof user_description !== 'string' ||
+      !user_description.trim() || [...user_description].length > 500 ||
+      /[\x00-\x09\x0b-\x1f\x7f-\x9f]/.test(user_description))) return;
+  return JSON.stringify({ code, version, os, arch, error, user_description });
 }
 
 export function receiver(directory) {
@@ -30,7 +45,7 @@ export function receiver(directory) {
     if (req.method !== 'POST' || req.url !== '/v1/reports') return finish(404);
     if (req.headers['content-type'] !== 'application/json') return finish(415);
     const length = Number(req.headers['content-length']);
-    if (!length || length > 256) return finish(413);
+    if (!length || length > 4096) return finish(413);
     let body = '';
     req.setEncoding('utf8');
     req.on('data', chunk => { body += chunk; });

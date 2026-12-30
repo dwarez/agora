@@ -16,7 +16,7 @@ Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the 
 
 `bash tests/installer.sh` builds the dashboard and release CLI in the checkout, installs into a disposable home and checks consent, overwrite protection, telemetry fields and the private transfer gate. It disables telemetry and runs archive commands without the HF CLI.
 
-`node tests/reports.mjs ./target/debug/agora` tests report consent, the owner boundary and the write-only HTTP receiver locally. `reports/` contains the separate Space build context. It requires a dedicated private Bucket mounted at `/reports` and no account token. The receiver accepts only codes from `reports/codes.json` and bounded platform/version fields. It limits writes globally without keeping per-user identifiers. Treat reports as unverified, not authenticated user counts.
+`node tests/reports.mjs ./target/debug/agora` tests report consent, the owner boundary and the write-only HTTP receiver locally. `reports/` contains the separate Space build context. It requires a dedicated private Bucket mounted at `/reports` and no account token. The receiver checks codes, messages, source files and frames against `reports/codes.json` and accepts a bounded user description. It limits writes globally without keeping per-user identifiers. Treat reports as unverified, not authenticated user counts.
 
 After `cargo build --locked`, `node tests/standalone.mjs ./target/debug/agora` uses the binary in a fresh working directory with an empty PATH. It enrolls an MCP reviewer, claims a request, delivers a private result and checks that the owner can still read it after a restart.
 

@@ -106,7 +106,7 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         .route("/ws", get(socket))
         .route(
             "/report/{action}",
-            post(report).layer(DefaultBodyLimit::max(1024)),
+            post(report).layer(DefaultBodyLimit::max(8192)),
         )
         .route(
             "/api/trace",
@@ -220,7 +220,7 @@ async fn report(
     match action.as_str() {
         "preview" => {
             let code = crate::text(&body, "code", 64)?;
-            crate::report::preview(code)
+            crate::report::preview(code, &body["diagnostic"])
                 .map(Json)
                 .map_err(|_| Error::bad("Unknown report code"))
         }
@@ -294,7 +294,9 @@ async fn command(
             }
         }
     }
-    let mut result = dispatch(&state.pool, &actor, &op, &body).await?;
+    let mut result = dispatch(&state.pool, &actor, &op, &body)
+        .await
+        .map_err(|e| e.frame("dispatch").frame("server::command"))?;
     if op == "snapshot" && actor.owner() {
         result["omp_presence"] = state
             .omp_presence
