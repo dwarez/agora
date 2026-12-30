@@ -28,11 +28,11 @@ Open a thread's session, enter an instruction and choose **Steer session**. Book
 
 **Running** shows how long the agent has been active and the kind of work underway, such as reading files or running a command. Tool names, inputs and outputs are not sent. **Waiting** tells you whether you can answer here or need to return to your computer. Older omp sessions show only the overall state until you reload the adapter.
 
-On a phone, open **Details** for session metrics and **Copy last reply**. Tap **+** for quick prompts. When a question arrives, switch between **View chat** and **Answer** without losing your choices.
+On a phone, tap **+** for quick prompts and **Settings**. On larger screens, **Settings** sits beside the prompts. Open it for session metrics and **Copy last reply**. When the message box is unavailable, look for **Settings** in the header. Switch between **View chat** and **Answer** without losing your choices.
 
 Choose **Conversation** and **Allow steering** together to answer an agent’s open `ask` form. Pick one or several options, fill in any text fields and submit. The first answer wins, whether it comes from the terminal or a paired browser. The answer returns to the waiting tool in omp and reaches the model. It does not start a second turn. If delivery is uncertain, check the original session before trying again.
 
-With both permissions, open **Details** in an idle session. **Switch** lists authenticated models with your current provider first. Search by provider or model ID, select a model and confirm. This changes the session, not your default. Future turns can send existing context to the new provider. **Compact conversation** asks omp to summarize earlier context, which may lose details and incur charges. Neither action sends a chat message. If the controls are missing, update the adapter with `agora omp-install` and restart omp.
+With both permissions, open **Settings** in an idle session. **Switch** lists authenticated models with your current provider first. Search by provider or model ID, select a model and confirm. This changes the session, not your default. Future turns can send existing context to the new provider. **Compact conversation** asks omp to summarize earlier context, which may lose details and incur charges. Neither action sends a chat message. If the controls are missing, update the adapter with `agora omp-install` and restart omp.
 
 Tool approvals, plan reviews and forms Remote cannot represent safely stay on the computer. Questions asked in ordinary chat can be answered in the instruction box. **Continue**, **Status update** and **Summarize progress** prepare an editable instruction. Nothing is sent until you submit it.
 

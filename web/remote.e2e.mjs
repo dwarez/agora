@@ -419,7 +419,8 @@ async function browserFlow(agent, withHistory = false) {
         assert.deepEqual(request.action,expected);
         await agent.invoke('remote_history',{id:request.id,action:result});
       };
-      await phone.locator('#details').click();
+      await phone.getByRole('button',{name:'Quick prompts and settings'}).click();
+      await phone.locator('#quick').getByRole('button',{name:'Settings'}).click();
       assert.equal(await phone.locator('#active-model').innerText(),initialModel.model);
       await phone.locator('#choose-model').click();
       const model = 'other/beta';
@@ -445,7 +446,6 @@ async function browserFlow(agent, withHistory = false) {
       await agent.activity('idle',{history:true,metrics,actions:{model,serial:2,status:'compacted'}});
       await phone.locator('#action-status').filter({hasText:'compacted'}).waitFor();
       await phone.locator('#close-info').click();
-      await phone.getByRole('button',{name:'Quick prompts'}).click();
       await phone.getByRole('button',{name:'Continue',exact:true}).click();
       assert.match(await phone.locator('#draft').inputValue(),/continue/i);
       assert.equal((await agent.invoke('inbox',{kind:'steer'})).messages.length,0);
@@ -489,7 +489,7 @@ async function browserFlow(agent, withHistory = false) {
       await phone.clock.fastForward(2100);
       await respond({unchanged:true},undefined,question);
       await phone.locator('#question').waitFor();
-      await phone.getByRole('button',{name:'Details',exact:true}).click();
+      await phone.locator('#navigation').getByRole('button',{name:'Settings',exact:true}).click();
       assert.match(await phone.locator('#cost').innerText(),/1\.25/);
       assert.equal((await phone.locator('#context').innerText()).replaceAll(',',''),'1024 / 4096 tokens (25%)');
       await phone.locator('#close-info').click();

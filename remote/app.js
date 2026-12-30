@@ -223,7 +223,12 @@ const blocks = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', '
 
 const mobile = matchMedia('(max-width: 899px)');
 const info = $('info-dialog');
-$('details').onclick = () => {
+const settings = $('settings');
+function placeSettings() {
+  const parent = current?.steer && !$('composer').hidden ? $('quick') : $('navigation');
+  if (settings.parentElement !== parent) parent.append(settings);
+}
+settings.onclick = () => {
   $('full-thread').textContent = $('thread').textContent;
   $('full-session').textContent = $('session').textContent;
   $('info-expiry').textContent = $('expires').textContent;
@@ -342,7 +347,7 @@ $('cancel-action').onclick = () => { resetActions(); renderActions(); };
 $('apply-action').onclick = () => act(selection);
 
 function positionLatest() {
-  if (mobile.matches) $('details').before($('latest'));
+  if (mobile.matches) $('identity').after($('latest'));
   else $('history-title').after($('latest'));
   if (current && !current.history) (mobile.matches ? $('session-info') : $('activity-heading')).append(copyReply);
   info.close();
@@ -828,6 +833,7 @@ function controls() {
   $('feedback').textContent = warning || draft.error;
   $('draft').readOnly = !!sending || !!answering || !!managing || !current.steer;
   $('quick').hidden = $('draft').readOnly;
+  placeSettings();
   $('shortcuts').disabled = $('draft').readOnly;
   $('send').querySelector('span').textContent = sending ? 'Sending…' : 'Steer session';
   $('send').setAttribute('aria-label', sending ? 'Sending…' : 'Steer session');
@@ -879,6 +885,7 @@ function render() {
   if (detail || !view) search.value = '';
   $('detail').hidden = !detail;
   $('missing').hidden = !!current;
+  settings.hidden = !current;
   $('conversation').hidden = !current;
   if (view && !detail) renderList();
   else $('sessions').replaceChildren();
