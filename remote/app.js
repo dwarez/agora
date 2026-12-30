@@ -18,6 +18,7 @@ let invited = takeInvite();
 
 const utf8 = new TextEncoder();
 const forbidden = new Error('Access denied');
+const signIn = new Error('Sign in to Hugging Face');
 const random = size => crypto.getRandomValues(new Uint8Array(size));
 const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
@@ -42,7 +43,10 @@ async function exchange({id, key}, message, controller) {
       body: JSON.stringify({id, iv, data: encode(new Uint8Array(ciphertext))}),
       cache: 'no-store', redirect: 'error', signal: controller.signal,
     });
-    if (response.status === 403) throw forbidden;
+    if (response.status === 401 || response.status === 403) {
+      if (response.status === 403 && (await response.json().catch(() => null))?.denied === true) throw forbidden;
+      throw signIn;
+    }
     if (!response.ok) throw new Error('Disconnected');
     const frame = await response.json();
     if (!/^[\w-]{16}$/.test(frame.iv)) throw new Error('Invalid response');
@@ -78,7 +82,7 @@ function storage(operation) {
 }
 
 let device, stopped = false;
-let view, current, chat, fullAt, pollTimer, expiryTimer, request, sending;
+let view, current, chat, fullAt, pollTimer, expiryTimer, connectTimer, request, sending;
 let retryDelay = 2000;
 const drafts = new Map();
 let channel;
@@ -106,6 +110,8 @@ function node(tag, text, className) {
 }
 
 function connection(text, live = false) {
+  clearTimeout(connectTimer);
+  $('repair').hidden = true;
   $('network').hidden = !text;
   if ($('connection').textContent !== text) $('connection').textContent = text;
   $('connection').classList.toggle('live', live);
@@ -354,19 +360,32 @@ function clearView() {
   render();
 }
 
-function denied() {
+function pairAgain() {
   stopped = true;
   clearView();
-  connection('Access ended');
-  $('problem').textContent = 'Pairing expired, was revoked or is no longer recognized. Forget this browser to pair again.';
+  connection('');
+  $('resume').hidden = false;
+  $('problem').textContent = 'Open Remote on your computer and choose Pair a browser. A new pairing replaces this browser’s saved key.';
+  $('setup').hidden = false;
 }
 
-function disconnected() {
+$('repair').onclick = pairAgain;
+
+function denied() {
+  pairAgain();
+  connection('Access ended');
+  $('resume').hidden = true;
+  $('problem').textContent = 'This pairing ended. Open Remote on your computer and choose Pair a browser to get a new code.';
+}
+
+function disconnected(error) {
   clearView();
   const uncertain = [...drafts.values()].some(draft => [...draft.local.values()].some(r => r.status === 'uncertain'));
-  connection('Reconnecting…');
+  connection(error === signIn ? 'Sign-in required' : 'Reconnecting…');
   $('problem').textContent = (uncertain ? 'Delivery uncertain. Nothing will be resent. ' : '') +
-    'Keep your computer awake and connected. The Space may be waking up. Check your Hugging Face sign-in if this continues.';
+    (error === signIn ? 'Sign in to Hugging Face and reopen the private Space. Your pairing is still saved.' :
+      'Check that your computer is awake and connected. If Agora restarted, open Remote on your computer and pair again.');
+  $('repair').hidden = error === signIn;
   $('retry').hidden = false;
   pollTimer = setTimeout(poll, retryDelay);
   retryDelay = Math.min(30000, retryDelay * 2);
@@ -434,7 +453,7 @@ async function poll() {
   } catch (error) {
     if (controller !== request) return;
     if (error === forbidden) denied();
-    else disconnected();
+    else disconnected(error);
   }
 }
 
@@ -483,13 +502,18 @@ $('composer').onsubmit = async event => {
   } catch (error) {
     if (controller !== request) return;
     if (error === forbidden) denied();
-    else disconnected();
+    else disconnected(error);
   }
 };
 
 function resume() {
   if (!device || stopped || document.hidden || request) return;
   connection('Connecting…');
+  connectTimer = setTimeout(() => {
+    connection('Waiting for computer');
+    $('problem').textContent = 'Open Remote on your computer. If Agora restarted, you’ll need a new pairing code.';
+    $('repair').hidden = false;
+  }, 3000);
   poll();
 }
 
@@ -504,9 +528,8 @@ function start() {
   $('setup').hidden = !!device;
   stopped = !!device && invited;
   $('resume').hidden = !stopped;
-  if (stopped) {
-    $('problem').textContent = 'Already paired. Forget this browser before using a new code, or keep the current pairing.';
-  } else if (device) resume();
+  if (stopped) pairAgain();
+  else if (device) resume();
 }
 
 $('resume').onclick = () => {
@@ -518,7 +541,7 @@ $('resume').onclick = () => {
 
 $('setup').onsubmit = async event => {
   event.preventDefault();
-  if (device || $('pair').disabled) return;
+  if ((device && !stopped) || $('pair').disabled) return;
   const name = $('name').value.trim();
   const input = $('code').value.trim();
   const code = input.includes('#') ? new URLSearchParams(input.slice(input.indexOf('#') + 1)).get('pair') : input;
@@ -531,7 +554,8 @@ $('setup').onsubmit = async event => {
     return;
   }
   $('problem').textContent = '';
-  $('pair').disabled = $('code').disabled = $('name').disabled = true;
+  const controls = ['pair','code','name','resume','forget'].map($);
+  for (const control of controls) control.disabled = true;
   $('pair').textContent = 'Pairing…';
   try {
     const raw = random(32);
@@ -540,13 +564,20 @@ $('setup').onsubmit = async event => {
     if (result.ok !== true || typeof result.check !== 'string' || !/^\d{6}$/.test(result.check)) throw forbidden;
     next.check = result.check;
     try {
-      await storage(store => store.add(next, 'device'));
+      await storage(store => device ? store.put(next, 'device') : store.add(next, 'device'));
       $('storage').hidden = true;
     } catch {
       $('storage').hidden = false;
     }
+    if (device) {
+      channel?.postMessage(device.id);
+      drafts.clear();
+      history.replaceState(null, '', location.pathname + location.search);
+      syncLink();
+    }
     device = next;
-    invited = false;
+    stopped = invited = false;
+    $('resume').hidden = true;
     $('setup').reset();
     $('setup').hidden = true;
     $('forget').hidden = false;
@@ -554,9 +585,10 @@ $('setup').onsubmit = async event => {
     poll();
   } catch (error) {
     $('problem').textContent = error === forbidden ? 'Invalid, used or expired code. Get a new one on your computer.' :
+      error === signIn ? 'Sign in to Hugging Face and reopen the private Space.' :
       'Could not confirm pairing. Check your connection and computer, then request a new code if needed.';
   } finally {
-    $('pair').disabled = $('code').disabled = $('name').disabled = false;
+    for (const control of controls) control.disabled = false;
     $('pair').textContent = 'Pair browser';
   }
 };

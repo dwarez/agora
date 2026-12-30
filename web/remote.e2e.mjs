@@ -195,9 +195,41 @@ async function browserFlow(agent, withHistory = false) {
     await phone.context().setOffline(false);
     await phone.locator('#draft').waitFor();
     assert.equal(await phone.locator('#draft').inputValue(),'Unsaved');
+    await phone.route('**/v1/exchange', route => route.fulfill({status:403,body:'Sign in'}));
+    await phone.reload();
+    await phone.getByText('Sign-in required').waitFor();
+    assert(!await phone.locator('#setup').isVisible());
+    await phone.unroute('**/v1/exchange');
+    await phone.route('**/v1/exchange', () => {});
+    await phone.reload();
+    await phone.getByText('Waiting for computer').waitFor();
+    await phone.locator('#repair').click();
+    await phone.locator('#code').waitFor();
+    await phone.unroute('**/v1/exchange');
+    await phone.locator('#resume').click();
+    await phone.getByText('All <b>clear</b>', {exact:true}).waitFor();
     await local('revoke').click();
     await phone.getByText('Access ended').waitFor();
     assert.equal(await phone.locator('.reply').count(),0);
+    await phone.locator('#code').waitFor();
+    await local('invite').click();
+    const nextCode = await local('code').inputValue();
+    await phone.goto(`${space}/#pair=${nextCode}`);
+    await phone.locator('#resume').waitFor();
+    assert.equal(await phone.locator('#code').inputValue(), nextCode);
+    await phone.locator('#name').fill('Repaired phone');
+    await phone.locator('#pair').click();
+    await phone.locator('#check').waitFor();
+    assert.equal(await phone.locator('#check').innerText(),await local('check').innerText());
+    await local('confirm').check();
+    await target.getByTestId('remote-view').check();
+    await local('approve').click();
+    await phone.locator('.session').waitFor();
+    await phone.reload();
+    await phone.locator('.session').click();
+    await phone.getByText('No shared replies or instructions yet.').waitFor();
+    await local('revoke').click();
+    await phone.getByText('Access ended').waitFor();
   } finally { await browser.close(); }
 }
 

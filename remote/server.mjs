@@ -95,7 +95,7 @@ export function relay(directory = new URL('./', import.meta.url)) {
       if (!item?.delivered) return finish(404);
       if (frame.denied !== true && !sealed(frame)) return finish(400);
       pending.delete(frame.ticket);
-      if (frame.denied === true) item.finish(403);
+      if (frame.denied === true) item.finish(403, {denied:true});
       else item.finish(200, {iv:frame.iv, data:frame.data});
       finish(204);
     }
