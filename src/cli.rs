@@ -63,6 +63,9 @@ enum Command {
     },
     #[command(hide = true)]
     OmpBridge,
+    /// Control optional Hugging Face transfers for this OS user (off by default)
+    #[command(subcommand)]
+    Hf(agora::archive::HubAccess),
     /// Manage workspace backups (for messages, use history --archived)
     #[command(subcommand)]
     Archive(agora::archive::Archive),
@@ -95,6 +98,7 @@ pub async fn run() -> Result<()> {
     };
     match command {
         Command::Serve { port } => agora::serve(workspace()?, port).await?,
+        Command::Hf(access) => access.run()?,
         Command::Archive(archive) => archive.run(workspace()?).await?,
         Command::Notes(notes) => notes.run(&url, home.as_deref(), thread).await?,
         Command::Memory(command) => command.run(&url, workspace()?, thread, nonce).await?,

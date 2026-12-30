@@ -37,7 +37,7 @@ function DownloadReview({ draft, back }: { draft: Draft; back: () => void }) {
     {approved && <details>
       <summary>Optional: prepare a private Hugging Face dataset command</summary>
       <div className="stack">
-        <p>There is no upload from this page. Running the command sends plaintext to an existing private dataset. Dataset history may retain it. Run from the download directory with the hf CLI signed in.</p>
+        <p>There is no upload from this page. Running the command sends plaintext to an existing private dataset. Dataset history may retain it. Enable transfers with <code>agora hf enable</code>, sign in with <code>hf auth login</code> and run from the download directory.</p>
         <label>Dataset ID<input autoComplete="off" spellCheck={false} value={destination} placeholder="namespace/dataset" onChange={event => setDestination(event.target.value)} /></label>
         {destination && (valid ? <>
           <pre>{command}</pre><CopyButton label="upload command" key={command} value={command} show />

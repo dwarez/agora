@@ -47,7 +47,7 @@ Keep the previous binary and a verified pre-upgrade snapshot. Stop both versions
 
 ## Optional encrypted Hugging Face Bucket
 
-Use a current `hf` CLI with `hf cp` and JSON `info`, and install [age](https://age-encryption.org/). Authenticate with `hf auth login`. Keep the identity file **separate from the backup** and store a recovery copy securely. Use an existing private Bucket or create one explicitly:
+[Enable Hub access](CLI.md#source-installer) with `agora hf enable` on each machine that backs up or recovers data. Use a current `hf` CLI with `hf cp` and JSON `info`, and install [age](https://age-encryption.org/). Authenticate with `hf auth login`. Keep the identity file **separate from the backup** and store a recovery copy securely. Use an existing private Bucket or create one explicitly:
 
 ```sh
 hf buckets create me/agora-backups --private
@@ -70,7 +70,7 @@ Use the same switch-over procedure as local restore. Test recovery before relyin
 
 For a **text-only derivative**, open **Traces > Inspect > Prepare text export**. Nothing is selected initially. Pick the user and assistant messages to include and edit out private content. **Preview export** shows the exact [STS JSONL](https://huggingface.co/docs/hub/session-traces-format) and its SHA-256. The new session uses a fresh ID and `agora` as its harness. It excludes original identifiers, metadata, model names, timestamps, reasoning, system messages, tool calls and results. Selected text itself may still contain private data. Check it before downloading.
 
-The browser never publishes a session. After review, you can optionally enter an existing private dataset ID to get a command pinned to the downloaded bytes. Run it from the download directory only if you want to publish. The original trace is unchanged.
+The browser never uploads a session. After review, you can optionally enter an existing private dataset ID to get a command pinned to the downloaded bytes. If you want to upload it, enable private transfers with `agora hf enable`, sign in with `hf auth login` and run the command from the download directory. The original trace is unchanged.
 
 For an **exact copy** instead, supply both IDs to the CLI. This includes all raw fields. The output file must be new.
 

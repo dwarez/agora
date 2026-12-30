@@ -5,6 +5,8 @@ mod snapshot;
 mod tests;
 mod trace;
 
+pub use hub::HubAccess;
+
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use std::{

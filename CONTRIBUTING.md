@@ -14,6 +14,8 @@ cargo test --lib archive::tests::age_roundtrip -- --ignored
 
 Rebuild `web/dist` after browser changes, then rebuild the binary. Exercise the embedded UI against a new `AGORA_HOME` rather than your own workspace. No production service or Hub credentials are required for local tests.
 
+`node tests/installer.mjs` builds the dashboard and release CLI in the checkout, installs into a disposable home and checks consent, overwrite protection, telemetry fields and the private transfer gate. It disables telemetry and runs archive commands without the HF CLI.
+
 After `cargo build --locked`, `node tests/standalone.mjs ./target/debug/agora` uses the binary in a fresh working directory with an empty PATH. It enrolls an MCP reviewer, claims a request, delivers a private result and checks that the owner can still read it after a restart.
 
 For the end-to-end handoff check, run `cargo build --locked` followed by `node tests/endurance.mjs ./target/debug/agora`. The default runs three rounds including a forced restart. Append a duration in minutes (for example `120`) to exercise the service over time. The driver creates and removes its own workspace, starts only loopback services and uses simulated ledger entries. It never uses an installed workspace or paid providers.

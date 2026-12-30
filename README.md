@@ -10,7 +10,19 @@ A thread can connect an interactive [omp session](adapters/omp/README.md), a [Mo
 
 **Private developer preview.** If you have the archive, follow the [installation and first handoff guide](docs/START.md). The binary includes the dashboard, CLI, MCP server and omp adapter. No model key, cloud account or external connection is required to try it.
 
-On Apple Silicon with macOS 14 or newer, Homebrew can build the CLI, dashboard and menu app locally. During the private preview you need GitHub SSH access to this repository. Run these commands once:
+**Install from source on macOS or Linux.** Install stable Rust, a C compiler and Node.js 22.12+ with npm. During the private preview you need GitHub SSH access to this repository.
+
+```sh
+git clone git@github.com:dwarez/agora.git
+cd agora
+node scripts/install.mjs
+```
+
+The installer builds the dashboard and release CLI from the checkout and installs `~/.local/bin/agora`. It asks separately about [private Hugging Face transfers and a one-time install report](docs/CLI.md#source-installer). Both default to no on first install. It does not edit your shell profile or start a service.
+
+Add `~/.local/bin` to your `PATH` if needed. Run `agora serve`, then `agora open` in another terminal. Keep the browser login link private. The service listens on `127.0.0.1:4747` and stores your workspace in `~/.agora`. Stop it with Ctrl+C.
+
+**Homebrew alternative.** On Apple Silicon with macOS 14 or newer, Homebrew can build the CLI, dashboard and menu app locally:
 
 ```sh
 brew tap dwarez/tap git@github.com:dwarez/agora.git
@@ -20,18 +32,7 @@ brew install dwarez/tap/agora
 
 Run `agora serve`, then `agora open` in another terminal. For [menu bar startup](docs/START.md#macos-menu-bar) instead, stop the foreground service and run `agora-menu`. No Apple Developer membership or full Xcode installation is needed.
 
-To build from source, install stable Rust and Node.js 22.12+ with npm. From the checkout:
-
-```sh
-npm --prefix web ci
-npm --prefix web run build
-cargo build --locked --bin agora
-./target/debug/agora serve
-```
-
-In another terminal, run `./target/debug/agora open`. This opens the dashboard with a private login link. The service listens on `127.0.0.1:4747` and stores your workspace in `~/.agora`. Stop it with Ctrl+C. To install on your PATH, run `cargo install --locked --path . --bin agora` after building the dashboard.
-
-On macOS, you can [run Agora at login with a menu bar app](docs/START.md#macos-menu-bar) instead of keeping a terminal open.
+For a development build without installing, see [Contributing](CONTRIBUTING.md).
 
 ## Try it without a model
 

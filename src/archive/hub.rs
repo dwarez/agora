@@ -7,15 +7,72 @@ use super::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
-    fs,
-    io::Write,
-    path::Path,
+    env, fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
+#[derive(clap::Subcommand)]
+pub enum HubAccess {
+    /// Show whether this OS user permits explicit private Hub transfers
+    Status,
+    /// Allow encrypted Bucket backups, recovery and reviewed private dataset uploads
+    Enable,
+    /// Block Hub transfers without deleting remote data or changing hf login
+    Disable,
+}
+
+fn preference() -> Result<PathBuf> {
+    let dir = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::home_dir().map(|p| p.join(".config")))
+        .context("Cannot locate the user configuration directory")?;
+    Ok(dir.join("agora/hf-enabled"))
+}
+
+fn enabled(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && meta.len() == 0,
+                "Invalid Hub preference: {}",
+                path.display()
+            );
+            Ok(true)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+impl HubAccess {
+    pub fn run(self) -> Result<()> {
+        ensure!(
+            env::var_os("AGORA_TOKEN").is_none(),
+            "Use an owner shell with AGORA_TOKEN unset"
+        );
+        let path = preference()?;
+        match (self, enabled(&path)?) {
+            (Self::Enable, false) => {
+                fs::create_dir_all(path.parent().unwrap())?;
+                private_file(&path)?;
+            }
+            (Self::Disable, true) => fs::remove_file(&path)?,
+            _ => {}
+        }
+        println!("{}", serde_json::json!({"enabled": enabled(&path)?}));
+        Ok(())
+    }
+}
+
 fn hf() -> Command {
     let mut command = Command::new("hf");
-    command.env_remove("AGORA_TOKEN").stdin(Stdio::null());
+    command
+        .env_remove("AGORA_TOKEN")
+        .env("HF_HUB_DISABLE_TELEMETRY", "1")
+        .stdin(Stdio::null());
     command
 }
 
@@ -48,6 +105,10 @@ fn check_info(id: &str, data: &[u8]) -> Result<()> {
 }
 
 fn require_private(kind: &str, id: &str) -> Result<()> {
+    ensure!(
+        enabled(&preference()?)?,
+        "Hub access is off. To allow explicit private transfers, run `agora hf enable`."
+    );
     ensure!(valid_id(id), "Expected namespace/name");
     let mut command = hf();
     command.args([kind, "info", id, "--json"]);

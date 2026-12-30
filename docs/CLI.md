@@ -11,6 +11,17 @@ agora --thread THREAD_ID omp reviewer --topic 'review.#'
 
 Use the returned thread `id` for `THREAD_ID`. `open` launches the browser with a credential in the URL fragment; do not share that URL.
 
+## Source installer
+
+Run `node scripts/install.mjs` in a trusted checkout on Linux or macOS. The build downloads locked npm and Cargo dependencies. By default it installs `agora` in `~/.local/bin`. Use `--bin-dir DIR` for a different directory. To upgrade, [verify a backup first](ARCHIVE.md#upgrading-the-service), stop the old service and pass `--replace`. The installer refuses to replace symlinks.
+
+Two independent choices are optional:
+
+- **Hugging Face transfers** are off on first use. Check `agora hf status`, allow transfers with `agora hf enable`, or block them with `agora hf disable`. The setting applies to all workspaces for this OS user. It stores only an empty `agora/hf-enabled` file under `$XDG_CONFIG_HOME` (default `~/.config`) while enabled. Enabling does not sign you in, create resources or upload anything. [Backups, recovery and reviewed trace uploads](ARCHIVE.md#optional-encrypted-hugging-face-bucket) always require explicit commands and private destinations. Disabling does not delete remote data or sign you out.
+- **Install telemetry** helps prioritize platform support. Only if you opt in for this install, the installer sends one HTTPS `HEAD` request to `https://huggingface.co/api/telemetry/agora/install` with the Agora version, OS family and CPU architecture in the user agent. No account, token, personal identifiers, files, paths, prompts, traces or activity history are included. Hugging Face sees the source IP. Agora stores no tracking identifier or telemetry preference. There is no background reporting. `DO_NOT_TRACK=1`, `HF_HUB_DISABLE_TELEMETRY=1` or `HF_HUB_OFFLINE=1` suppresses the request even with `--telemetry`.
+
+For unattended installation use `node scripts/install.mjs --non-interactive`. It preserves existing Hub access and sends no telemetry. Override with `--hf` or `--no-hf` and independently `--telemetry` or `--no-telemetry`. `--no-hf` controls archive transfers only.
+
 ## Launch omp
 
 `agora omp` without a thread uses [automatic project links](../adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.
