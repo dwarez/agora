@@ -20,10 +20,14 @@ Personal memory is optional. During normal use, report missing citations, stale 
 | Knowledge | Private and thread memory, reviewed import, revisions, citations, journals, local search, byte audits and export | No two-way synchronization. Direct messages require a new, reviewed summary before sharing through the dashboard. |
 | Automation | A bounded local assistant answers brief and lookup requests. One opt-in routing rule can convert events to requests. | These operations are deterministic and local. The assistant does not perform coding tasks. |
 | Spending | Thread and optional workspace ceilings, action limits, expiration, parallel slots, pauses, manual reservations and reconciliation | Agora can block its own admissions. An ordinary terminal with independent credentials can still spend. A pause cannot cancel an external job. |
-| Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Encrypted local recovery was exercised. The live Hub round trip has not been validated. Backup is separate from sharing and is not multi-writer sync. |
+| Portability | Plain or age-encrypted snapshots, verification and restore. Explicit HF Bucket backup/recovery and reviewed STS trace export to a private dataset | Both private Hub transfers were verified with synthetic data. Backup is separate from trace sharing. It does not merge changes between machines. |
 | Distribution | One binary with the dashboard and omp adapter embedded. Private CI offers Linux x86-64 and macOS arm64 previews. The Mac archive includes an optional menu app and login installer. | Apache-2.0. No public release. CI artifacts are temporary. |
 
 ## What the tests establish
+
+Three restores from two private HF Bucket generations reproduced all three synthetic traces byte for byte in separate workspaces on one Mac. Each workspace started paused. A wrong key and a missing completion manifest both prevented recovery. Resuming the partial sync transferred only the missing manifest.
+
+Two reviewed STS files matched their downloads from a private dataset and a separate private Bucket. The third trace stayed out of both. Anonymous file requests returned HTTP 401. Private Data Studio was unavailable on the test account, so this verifies storage and access control, not Hub rendering.
 
 The Ubuntu 24.04 x86-64 preview passed the CLI and MCP handoff with only loopback networking, crash recovery and desktop/mobile browser checks. A separate agent on Apple Silicon verified the private package, completed a handoff, archived the result and reopened it after restart in 55 seconds. A human first-run trial is still outstanding.
 
@@ -50,5 +54,5 @@ For repeatable checks, see [Contributing](../CONTRIBUTING.md). The normal CI run
 1. **Someone assumes the budget covers their terminal.** This is the highest-consequence mistake. An independently authenticated client, tool or cloud job is outside Agora's control. Keep automatic paid execution disabled. [Budget boundary](BUDGET.md).
 2. **Someone mistakes thread permissions for an OS sandbox.** The workspace owner can inspect direct messages. Processes under the same OS identity may read local credentials and plaintext data. Do not run mutually untrusted agents together.
 3. **A handoff is technically delivered but effectively lost.** The archived Inbox addresses one example. We still need to measure discovery, manual copying, stale evidence and interrupted sessions during ordinary work.
-4. **Backups work locally but fail during a real remote incident.** Rehearse a partial Bucket upload and recovery on a fresh machine with disposable data before relying on it. Separately verify exactly what reaches a trace dataset. [Archive procedures](ARCHIVE.md).
+4. **A backup exists but the recovery key is unavailable.** Keep the identity and trusted generation hash separate from the Bucket. Test recovery on a second machine before relying on it. [Archive procedures](ARCHIVE.md).
 5. **The service outgrows its tested workload.** The current single-authority SQLite design is appropriate for the trial. Large histories, many concurrent agents, tail latency, memory growth and long retention have no established operating envelope yet.

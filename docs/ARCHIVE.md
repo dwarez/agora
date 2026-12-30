@@ -84,4 +84,6 @@ Read and redact the file, including tool inputs and outputs, reasoning, credenti
 agora archive upload-trace ./review.jsonl me/reviewed-sessions --reviewed-sha256 REVIEWED_DIGEST
 ```
 
-The digest must match the bytes uploaded. Each invocation writes one new `sessions/*.jsonl` file; no other sessions are included. Dataset history can retain previously uploaded content even after deletion. Both Hub workflows check the exact destination and private visibility before transfer. Use a destination you control and do not change its visibility during or after upload. Backing up never enables trace sharing.
+The digest must match the bytes uploaded. Each invocation writes one new `sessions/*.jsonl` file; no other sessions are included. Dataset history can retain previously uploaded content even after deletion. Both Hub workflows check the exact destination and private visibility before transfer. Agora never changes visibility. Making a destination public on the Hub can expose every file there. Keep backups private and separate from any examples you choose to publish.
+
+[Data Studio](https://huggingface.co/docs/hub/agent-traces) requires a PRO account or an Enterprise Hub organization to view private datasets. If the viewer is unavailable, keep the dataset private. Download the file, compare its SHA-256 with the reviewed digest and open it locally under **Traces > Import trace**.
