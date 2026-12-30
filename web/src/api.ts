@@ -252,7 +252,7 @@ type RemoteStatus = {
 export type RemoteInvite = { code: string; expires: number };
 export type RemoteCommand =
   | { action: 'invite' | 'cancel' | 'disable' }
-  | { action: 'approve'; id: string; grants: RemoteGrant[] }
+  | { action: 'approve'; id: string; hours: number; grants: RemoteGrant[] }
   | { action: 'history'; id: string; session: string; history: boolean }
   | { action: 'revoke'; id: string };
 

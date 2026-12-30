@@ -76,7 +76,7 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 
 #connection::before, .state::before { content: ""; display: inline-block; vertical-align: .12em; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: currentColor; }
 #connection.live, .idle, .connected, .receipt[data-status="acked"] strong { color: var(--green); }
-.working, .reply strong { color: var(--blue); }
+.working, .reply > .row strong { color: var(--blue); }
 .waiting, .receipt[data-status="uncertain"] strong { color: var(--amber); }
 .disconnected, .receipt[data-status="expired"] strong { color: var(--red); }
 #threads { color: var(--green); display: inline-flex; align-items: center; min-height: 44px; align-self: flex-start; text-decoration: none; }
@@ -134,10 +134,31 @@ body.reading { display: flex; flex-direction: column; min-height: 100dvh; paddin
 #earlier { display: block; margin: 0 auto 16px; }
 #history-status { text-align: center; padding: 16px 0; }
 .message { gap: 6px; padding: 12px; border-radius: 12px 12px 12px 2px; background: var(--panel); }
-.message strong { color: var(--blue); }
+.message > .row strong { color: var(--blue); }
 .message[data-role="user"] { align-self: flex-end; max-width: 94%; background: var(--raised); border-radius: 12px 12px 2px; }
-.message[data-role="user"] strong { color: var(--green); }
-.message p { font: 16px/1.55 system-ui, sans-serif; }
+.message[data-role="user"] > .row strong { color: var(--green); }
+.message p, .markdown { font: 16px/1.55 system-ui, sans-serif; }
+.message, .reply { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.markdown { min-width: 0; unicode-bidi: plaintext; }
+.markdown :is(p, li, blockquote, th, td) { white-space: normal; }
+.markdown :is(h1,h2,h3,h4,h5,h6) { margin: 0; font-size: 1.05em; line-height: 1.35; }
+.markdown h1 { font-size: 1.3em; }
+.markdown h2 { font-size: 1.15em; }
+.markdown :is(ul,ol,blockquote,pre,table,hr) { margin: 0; }
+.markdown > :not(:first-child), .markdown li > :is(ul,ol,p,pre):not(:first-child) { margin-top: .65em; }
+.markdown :is(ul,ol) { padding-left: 1.5em; }
+.markdown li + li { margin-top: .25em; }
+.markdown input { width: 1em; height: 1em; min-height: 0; margin: 0 .45em 0 0; accent-color: var(--green); }
+.markdown li:has(> input) { list-style: none; }
+.markdown blockquote { padding-left: .85em; border-left: 3px solid var(--line); color: var(--body); }
+.markdown hr { border: 0; border-top: 1px solid var(--line); }
+.markdown a { color: var(--blue); text-underline-offset: .15em; }
+.markdown pre, .markdown code { background: var(--page); font: 14px/1.5 "Berkeley Mono", ui-monospace, Menlo, monospace; border-radius: 4px; }
+.markdown code { padding: .08em .25em; }
+.markdown pre { white-space: pre; overflow-x: auto; padding: 10px 12px; }
+.markdown table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 14px; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; }
+.markdown th { background: var(--raised); }
 @media (min-width: 900px) {
   #conversation:has(#controls:not([hidden])) {
     display: grid;

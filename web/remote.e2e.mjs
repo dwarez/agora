@@ -49,7 +49,7 @@ async function client(raw) {
   };
 }
 
-async function pair(agent, steer, history) {
+async function pair(agent, steer, history, hours) {
   const {code} = await control('invite');
   const invite = await client(Buffer.from(code, 'base64url'));
   const key = randomBytes(32);
@@ -60,11 +60,21 @@ async function pair(agent, steer, history) {
   assert.deepEqual(await phone({op:'view'}), {pending:true,check});
   const device = (await control('status')).devices.find(d => d.pending);
   assert.equal(device.check, check);
-  const grant = {id:device.id, grants:[{session:agent.connection,steer,history}]};
+  const grant = {id:device.id, hours, grants:[{session:agent.connection,steer,history}]};
+  if (hours === 1) {
+    for (const invalid of [0,-1,1.5,721,'24',null]) {
+      await control('approve',{...grant,hours:invalid},400);
+    }
+    await request('remote/approve',grant,agent.token,403);
+  }
   if (!history) {
     await control('approve', {id: device.id, grants:[{session:agent.connection,steer,history:true}]}, 409);
   }
+  const start = Date.now();
   await control('approve', grant);
+  const {expires} = await phone({op:'view'});
+  const approvedAt = expires - (hours ?? 24) * 3600000;
+  assert(approvedAt >= start && approvedAt <= Date.now());
   await control('approve', grant, 409);
   return {phone,id:device.id};
 }
@@ -187,6 +197,31 @@ async function historyFlow(agent, other, basic) {
   await pending;
 }
 
+const markdown = [
+  '## Release checks', '', '**Ready** for `v0.1`. <b>HTML stays text</b>', '',
+  '- [x] Build the CLI', '- [ ] Check the [docs](https://example.org/docs)', '',
+  '> Review the results before publishing.', '',
+  '| Platform | Result |', '| --- | --- |', '| Linux | Passed |', '',
+  '```sh', 'agora remote status', '```', '',
+  '[Blocked](javascript:alert(1)) ![Diagram](https://example.org/image.png)',
+].join('\n');
+
+async function checkMarkdown(phone, container) {
+  const body = phone.locator(`${container} .markdown`);
+  await body.locator('h2').waitFor();
+  assert.equal(await body.locator('strong').innerText(),'Ready');
+  assert.equal(await body.locator('code').innerText(),'v0.1');
+  assert.equal(await body.locator('pre').textContent(),'agora remote status\n');
+  assert((await body.innerText()).includes('<b>HTML stays text</b>'));
+  assert.equal(await body.locator('b,img,script,iframe').count(),0);
+  assert.equal(await body.locator('li input:checked:disabled').count(),1);
+  assert.equal(await body.locator('table th').count(),2);
+  assert.equal(await body.locator('table td').last().innerText(),'Passed');
+  assert.equal(await body.locator('a').getAttribute('href'),'https://example.org/docs');
+  assert.equal(await body.locator('a').getAttribute('rel'),'noopener noreferrer');
+  assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
 async function browserFlow(agent, withHistory = false) {
   const {chromium} = await import('playwright-core');
   const browser = await chromium.launch({executablePath:process.env.AGORA_TEST_CHROME});
@@ -194,6 +229,7 @@ async function browserFlow(agent, withHistory = false) {
     const desktop = await browser.newPage();
     const phone = await browser.newPage({viewport:{width:375,height:720},isMobile:true,hasTouch:true});
     for (const page of [phone,desktop]) page.setDefaultTimeout(10500);
+    if (withHistory) await phone.clock.install();
     const local = key => desktop.getByTestId(`remote-${key}`);
     await desktop.goto(`${url}/#token=${owner}`);
     await local('open').click();
@@ -213,8 +249,15 @@ async function browserFlow(agent, withHistory = false) {
     await target.getByTestId(withHistory ? 'remote-history' : 'remote-view').check();
     assert(!await target.getByTestId('remote-steer').isChecked());
     await target.getByTestId('remote-steer').check();
+    assert.equal(await local('duration').inputValue(),'24');
+    const hours = withHistory ? 720 : 168;
+    await local('duration').selectOption(String(hours));
+    const start = Date.now();
     await local('approve').click();
     await phone.locator('.session').click();
+    const [device] = (await control('status')).devices;
+    const approvedAt = device.expires - hours * 3600000;
+    assert(approvedAt >= start && approvedAt <= Date.now());
     if (withHistory) {
       const first = entry('1','user','Why is the queue paused?');
       const repeated = entry('2','user',first.text);
@@ -278,6 +321,12 @@ async function browserFlow(agent, withHistory = false) {
       await agent.activity('working',{history:true,metrics});
       await respond({unchanged:true});
       await phone.locator('#question').waitFor({state:'hidden'});
+      const rich = entry('5','assistant',markdown);
+      await respond({messages:[answer,rich],revision:'rich',more:true});
+      await checkMarkdown(phone,'#messages [data-id="5"]');
+      const revised = entry('5','assistant','**Updated**');
+      await respond({messages:[answer,revised],revision:'updated',more:true});
+      await phone.locator('#messages [data-id="5"] .markdown strong').filter({hasText:'Updated'}).waitFor();
       await local('change-history').click();
       await phone.getByText('New answers only',{exact:true}).waitFor();
       assert.equal(await rows.count(),0);
@@ -285,8 +334,12 @@ async function browserFlow(agent, withHistory = false) {
       await local('change-history').click();
       await respond({messages:[],revision:'5',more:false});
       await phone.getByText('No messages yet.',{exact:true}).waitFor();
-      await local('revoke').click();
+      await phone.clock.fastForward(25 * 86400000);
+      await respond({unchanged:true});
+      assert(await phone.locator('#draft').isVisible());
+      await phone.clock.fastForward(6 * 86400000);
       await phone.getByText('Access ended').waitFor();
+      await local('revoke').click();
       return;
     }
     await phone.locator('#draft').fill('Inspect the queue');
@@ -296,10 +349,10 @@ async function browserFlow(agent, withHistory = false) {
     assert.deepEqual(messages.map(m => m.body), ['Inspect the queue']);
     await agent.invoke('ack', {id:messages[0].id});
     const {turn} = await agent.activity('working', {turnStart:true});
-    await agent.activity('finished', {turn, reply:'All <b>clear</b>'});
+    await agent.activity('finished', {turn, reply:markdown});
     await phone.locator('.receipt[data-status="acked"]').waitFor();
     await phone.reload();
-    await phone.getByText('All <b>clear</b>', {exact:true}).waitFor();
+    await checkMarkdown(phone,'.reply');
     assert.equal(await phone.locator('.reply').count(),1);
     assert(!((await phone.locator('body').innerText()).includes('Hidden')));
     assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -321,7 +374,7 @@ async function browserFlow(agent, withHistory = false) {
     await phone.locator('#code').waitFor();
     await phone.unroute('**/v1/exchange');
     await phone.locator('#resume').click();
-    await phone.getByText('All <b>clear</b>', {exact:true}).waitFor();
+    await checkMarkdown(phone,'.reply');
     await local('revoke').click();
     await phone.getByText('Access ended').waitFor();
     assert.equal(await phone.locator('.reply').count(),0);
@@ -366,7 +419,7 @@ try {
   await hidden.activity('idle');
   const initial = await visible.activity('working',{turnStart:true});
   assert.equal(initial.sharing,false);
-  const {phone,id} = await pair(visible,false);
+  const {phone,id} = await pair(visible,false,undefined,1);
   const view = await phone({op:'view'});
   assert.equal(view.sessions.length,1);
   assert.equal(view.sessions[0].ticket,null);

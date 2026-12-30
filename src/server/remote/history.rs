@@ -175,6 +175,7 @@ impl Remote {
             grant.question = page["question"]["id"].as_str().map(str::to_owned);
             result["conversation"] = page;
         }
+        super::markdown::render(&mut result);
         device.key.respond(frame, &result)
     }
 }

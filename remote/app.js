@@ -175,6 +175,51 @@ function draftFor(s) {
   return drafts.get(id);
 }
 
+const sourceText = new WeakMap();
+const blocks = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ol', 'ul',
+  'li', 'table', 'tr', 'th', 'td', 'strong', 'em', 'del', 'span']);
+
+function messageBody(article, message) {
+  sourceText.set(article, message.text);
+  if (!message.markdown) return node('p', message.text);
+  const body = node('div', undefined, 'markdown');
+  let parent = body;
+  for (const token of message.markdown) {
+    if (typeof token === 'string') {
+      parent.append(token);
+    } else if (token === null) {
+      parent = parent.parentElement;
+    } else {
+      const [tag, value] = token;
+      if (tag === 'code' || tag === 'br' || tag === 'hr') {
+        parent.append(node(tag, value));
+        continue;
+      }
+      if (tag === 'task') {
+        const check = node('input');
+        check.type = 'checkbox';
+        check.disabled = true;
+        check.checked = value;
+        parent.append(check);
+        continue;
+      }
+      let child;
+      if (tag === 'a' && /^https?:\/\//i.test(value) && URL.canParse(value)) {
+        child = node('a');
+        child.href = value;
+        child.target = '_blank';
+        child.rel = 'noopener noreferrer';
+      } else {
+        child = node(blocks.has(tag) ? tag : 'span');
+        if (tag === 'ol') child.start = value;
+      }
+      parent.append(child);
+      parent = child;
+    }
+  }
+  return body;
+}
+
 function renderActivity(draft) {
   const entries = [...current.replies, ...current.receipts];
   for (const local of draft.local.values()) {
@@ -188,7 +233,7 @@ function renderActivity(draft) {
     const heading = node('div', undefined, 'row');
     heading.append(node('strong', receipt ? `Instruction: ${statuses[item.status]}` : 'Assistant reply'), node('time', time.format(item.at)));
     article.append(heading);
-    if (!current.history) article.append(node('p', receipt ? item.body : item.text));
+    if (!current.history) article.append(receipt ? node('p', item.body) : messageBody(article, item));
     return article;
   }));
   $('updates').hidden = current.history && !entries.length;
@@ -202,9 +247,9 @@ const copyReply = $('copy-reply');
 let copyTimer;
 
 function lastReply() {
-  if (!current.history) return $('activity').querySelector('.reply p');
+  if (!current.history) return $('activity').querySelector('.reply');
   for (let item = messages.lastElementChild; item; item = item.previousElementSibling) {
-    if (item.dataset.role === 'assistant') return item.querySelector('p');
+    if (item.dataset.role === 'assistant') return item;
   }
 }
 
@@ -213,7 +258,7 @@ copyReply.onclick = async () => {
   if (!reply) return;
   let status;
   try {
-    await navigator.clipboard.writeText(reply.textContent);
+    await navigator.clipboard.writeText(sourceText.get(reply));
     status = 'Copied';
   } catch {
     status = 'Select text to copy';
@@ -258,7 +303,7 @@ function messageNode(message) {
   article.dataset.role = message.role;
   const heading = node('div', undefined, 'row');
   heading.append(node('strong', message.role === 'user' ? 'You' : 'Assistant'), node('time', time.format(message.at)));
-  article.append(heading, node('p', message.text));
+  article.append(heading, messageBody(article, message));
   if (message.clipped) article.append(node('span', 'Message clipped', 'warning'));
   return article;
 }
@@ -307,7 +352,7 @@ function mergeLatest(page) {
   for (let i = end; i >= 0; i--) {
     const m = page.messages[i];
     const previous = cursor.previousElementSibling;
-    if (cursor.querySelector('p').textContent !== m.text || !!cursor.querySelector('.warning') !== m.clipped ||
+    if (sourceText.get(cursor) !== m.text || !!cursor.querySelector('.warning') !== m.clipped ||
         cursor.dataset.role !== m.role || cursor.querySelector('time').textContent !== time.format(m.at)) {
       cursor.replaceWith(messageNode(m));
     }
@@ -664,6 +709,15 @@ function pending() {
   $('pending').hidden = false;
 }
 
+function scheduleExpiry(remaining) {
+  // A 30-day grant outlives the signed 32-bit timeout limit.
+  expiryTimer = setTimeout(() => {
+    const left = view.expires - Date.now();
+    if (left > 0) scheduleExpiry(left);
+    else denied();
+  }, Math.min(remaining, 2147483647));
+}
+
 function applyView(result, started, target, before) {
   if (result.pending === true) {
     if (result.check !== device.check) return denied();
@@ -684,10 +738,13 @@ function applyView(result, started, target, before) {
           draft.local.delete(receipt.nonce);
         }
       }
-      clearTimeout(expiryTimer);
-      expiryTimer = setTimeout(denied, Math.min(view.expires - Date.now(), 2147483647));
     } else if (!view || !fullAt) throw new Error('Missing view');
-    if (view.expires <= Date.now()) return denied();
+    const remaining = view.expires - Date.now();
+    if (remaining <= 0) return denied();
+    if (result.unchanged !== true) {
+      clearTimeout(expiryTimer);
+      scheduleExpiry(remaining);
+    }
     $('pending').hidden = true;
     $('check').textContent = '';
     connection('Connected', true);

@@ -1,5 +1,6 @@
 mod channel;
 mod history;
+mod markdown;
 mod pump;
 mod sessions;
 #[cfg(test)]
@@ -181,6 +182,13 @@ impl State {
             #[serde(default)]
             history: bool,
         }
+        let hours = match body.get("hours") {
+            None => 24,
+            Some(value) => value
+                .as_i64()
+                .filter(|hours| matches!(hours, 1 | 24 | 168 | 720))
+                .ok_or_else(|| Error::bad("Choose 1 hour, 24 hours, 7 days or 30 days"))?,
+        };
         let permissions: Vec<Permission> = serde_json::from_value(body["grants"].clone())?;
         if !(1..=4).contains(&permissions.len()) {
             return Err(Error::bad("Choose one to four live sessions"));
@@ -206,7 +214,7 @@ impl State {
             .filter(|d| d.grants.is_empty() && d.expires > now())
             .ok_or_else(|| Error::conflict("Approval is no longer pending"))?;
         device.grants = grants;
-        device.expires = now() + 86400000;
+        device.expires = now() + hours * 3_600_000;
         Ok(())
     }
 }

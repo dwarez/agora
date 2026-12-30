@@ -36,6 +36,7 @@ type Controls = { device: RemoteDevice; busy: boolean; run: (command: RemoteComm
 
 function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: RemoteSession[]; ready: boolean }) {
   const [verified, setVerified] = useState(false);
+  const [hours, setHours] = useState(24);
   const [selection, setSelection] = useState(() => new Map<string, { steer: boolean; history: boolean }>());
   const threads = useMemo(() => {
     const groups = new Map<string, RemoteSession[]>();
@@ -96,12 +97,24 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     {changed && <div role="alert" className="notice row">A selected session is no longer live.
       <button onClick={() => setSelection(new Map())}>Reset selection</button>
     </div>}
+    <div className="row">
+      <label className="row">Browser access
+        <select className="compact" data-testid="remote-duration" disabled={busy} value={hours}
+          onChange={event => setHours(Number(event.target.value))}>
+          <option value={1}>1 hour</option>
+          <option value={24}>24 hours</option>
+          <option value={168}>7 days</option>
+          <option value={720}>30 days</option>
+        </select>
+      </label>
+      <span className="hint">Starts on approval. Restarting the service ends access sooner.</span>
+    </div>
     <p>Shared sessions include cost, time and token usage. Choose Conversation and Allow steering to answer the agent’s questions from this browser.</p>
     <p className="notice warning">Steering can start turns, use the agent’s tools and file permissions, and incur provider costs outside Agora’s budget. Tool approvals and plan reviews stay local.</p>
     <div className="row actions">
       <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>
       <button className="primary" data-testid="remote-approve" disabled={!canApprove} onClick={() => run({
-        action: 'approve', id: device.id, grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
+        action: 'approve', id: device.id, hours, grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
       })}>Approve browser</button>
     </div>
   </section>;
@@ -201,7 +214,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       <h2>Paired browsers</h2>
       {!paired.length && <p>No paired browsers.</p>}
       {paired.map(device => <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} />)}
-      <p>Access lasts up to 24 hours or until the local service restarts. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
+      <p>Access ends at the selected expiry or when the local service restarts. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
       <div className="row between">
         <span className="hint">Turn off access for all browsers without stopping local work.</span>
         <button className="danger" disabled={busy} data-testid="remote-disable" onClick={() => command.mutate({ action: 'disable' })}>Disable Remote</button>
