@@ -50,6 +50,7 @@ pub(super) struct Activity {
     phase: Option<String>,
     since: i64,
     metrics: Option<Metrics>,
+    pub(super) actions: Option<super::actions::Snapshot>,
     pub(super) updated: i64,
 }
 
@@ -187,19 +188,25 @@ impl Grant {
         Ok(changed)
     }
 
-    async fn send(&mut self, app: &App, device: &str, request: &Value) -> Result<()> {
-        let body = text(request, "body", 4096)?;
-        let nonce = text(request, "nonce", 36)?;
-        if !self.steer
-            || uuid::Uuid::try_parse(nonce).is_err()
-            || !self
+    pub(super) fn take_ticket(&mut self, request: &Value) -> bool {
+        if self.steer
+            && self
                 .ticket
                 .as_ref()
                 .is_some_and(|(key, expiry)| request["ticket"] == *key && *expiry > now())
         {
+            self.ticket = None;
+            return true;
+        }
+        false
+    }
+
+    async fn send(&mut self, app: &App, device: &str, request: &Value) -> Result<()> {
+        let body = text(request, "body", 4096)?;
+        let nonce = text(request, "nonce", 36)?;
+        if uuid::Uuid::try_parse(nonce).is_err() || !self.take_ticket(request) {
             return Err(Error::forbidden("No valid steering grant"));
         }
-        self.ticket = None;
         let session = &self.session;
         let owner = Actor {
             id: "owner".into(),
@@ -244,7 +251,9 @@ impl Device {
         if request["op"] == "steer" {
             let device = self.key.id.clone();
             let session = text(request, "session", 64)?;
-            if activity.get(session).is_none_or(|a| a.state == "waiting") {
+            if activity.get(session).is_none_or(|a| {
+                a.state == "waiting" || a.actions.as_ref().is_some_and(|s| s.busy())
+            }) {
                 return Err(Error::conflict("Session unavailable"));
             }
             let grant = self.grant(session).ok_or_else(Error::unauthorized)?;
@@ -281,6 +290,12 @@ impl Device {
                 view["updated"] = status.map_or(self.last_seen, |s| s.updated).into();
                 if let Some(status) = status {
                     view["since"] = status.since.into();
+                    if grant.history
+                        && grant.steer
+                        && let Some(actions) = &status.actions
+                    {
+                        view["actions"] = json!(actions);
+                    }
                     if let Some(phase) = &status.phase {
                         view["phase"] = json!(phase);
                     }
@@ -378,6 +393,11 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     if prev.is_some_and(|p| p.seq >= seq) {
         return Ok(json!({"ok":true,"sharing":sharing}));
     }
+    let actions: Option<super::actions::Snapshot> =
+        serde_json::from_value(body["actions"].clone())?;
+    if let Some(snapshot) = &actions {
+        snapshot.validate()?;
+    }
     let metrics: Option<Metrics> = serde_json::from_value(body["metrics"].clone())?;
     if metrics.as_ref().is_some_and(|m| {
         m.cost.is_some_and(|cost| cost < 0.0)
@@ -389,7 +409,11 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         .filter(|p| p.state == state && body["turnStart"] != true)
         .map_or_else(now, |p| p.since);
     let changed = prev.is_none_or(|p| {
-        p.state != state || p.phase.as_deref() != phase || p.since != since || p.metrics != metrics
+        p.state != state
+            || p.phase.as_deref() != phase
+            || p.since != since
+            || p.metrics != metrics
+            || p.actions != actions
     }) || !body["reply"].is_null();
     let turn = (sharing && body["turnStart"] == true).then(id);
     if sharing || changed {
@@ -416,6 +440,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
             seq,
             history: body["history"] == true,
             metrics,
+            actions,
             state: state.to_owned(),
             phase: phase.map(str::to_owned),
             since,

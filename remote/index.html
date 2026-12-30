@@ -154,6 +154,21 @@
       <div class="row"><h2 id="info-title">Session details</h2><button id="close-info" autofocus>Close</button></div>
       <div><strong id="full-thread"></strong><p id="full-session"></p></div>
       <div id="info-content"></div>
+      <section id="actions" class="stack" hidden>
+        <div class="row"><div><p class="hint">Current model</p><strong id="active-model"></strong></div><button id="choose-model">Switch</button></div>
+        <button id="compact">Compact conversation</button>
+        <div id="picker" class="stack" hidden>
+          <input type="search" id="model-filter" aria-label="Find a model" placeholder="Find a model or provider" autocomplete="off">
+          <div id="models"></div>
+          <button id="more-models" hidden>Load more models</button>
+        </div>
+        <div id="review-action" class="stack" hidden>
+          <strong id="action-title"></strong>
+          <p id="action-warning" class="hint"></p>
+          <div class="row"><button id="cancel-action">Cancel</button><button class="primary" id="apply-action"></button></div>
+        </div>
+        <p id="action-status" class="hint" role="status"></p>
+      </section>
       <p class="hint" id="info-expiry"></p>
     </div>
   </dialog>

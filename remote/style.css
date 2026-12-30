@@ -103,6 +103,16 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 .session:has(.waiting) { border-left-color: var(--amber); }
 .heading { display: grid; gap: 7px; }
 #details, #shortcuts, #send svg, #switch-question { display: none; }
+.in-session #details { display: block; }
+#actions { border-top: 1px solid var(--line); padding-top: 12px; }
+#actions, #picker, #review-action { gap: 10px; }
+#active-model, #action-title { overflow-wrap: anywhere; }
+#choose-model, #action-status { color: var(--blue); }
+#models { max-height: min(30dvh, 18rem); overflow: auto; overscroll-behavior: contain; }
+#models button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; overflow-wrap: anywhere; }
+#models button:is(:hover, :focus-visible) { background: var(--raised); color: var(--blue); outline-offset: -2px; }
+#actions:has(:is(#picker, #review-action):not([hidden])) :is(#choose-model, #compact) { display: none; }
+#info-dialog:has(:is(#picker, #review-action):not([hidden])) :is(#info-content, #full-thread, #full-session, #info-expiry) { display: none; }
 .heading .meta { background: var(--panel); border-left: 3px solid var(--line); padding: 8px 12px; border-radius: 4px; }
 .heading .meta:has(.working) { border-color: var(--blue); }
 .heading .meta:has(.waiting) { border-color: var(--amber); }

@@ -1,3 +1,4 @@
+mod actions;
 mod channel;
 mod history;
 mod markdown;

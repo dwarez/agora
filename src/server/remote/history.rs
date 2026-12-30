@@ -1,4 +1,4 @@
-use super::{App, Frame, Remote, State, sessions};
+use super::{App, Frame, Remote, State, actions, sessions};
 use crate::{Actor, Error, Result, id, now, text};
 use serde_json::{Value, json};
 use tokio::{
@@ -14,6 +14,7 @@ pub(super) struct Read {
     id: String,
     request: Option<Value>,
     answering: bool,
+    expected: Option<Value>,
     reply: Option<oneshot::Sender<Value>>,
 }
 
@@ -60,12 +61,14 @@ impl Remote {
         device.last_seen = now();
         let mut conversation = None;
         let answering = request["op"] == "answer";
-        let query = if answering {
+        let managing = request["op"] == "action";
+        let query = if answering || managing {
             &request
         } else {
             &request["conversation"]
         };
-        if (answering || (request["op"] == "view" && !query.is_null())) && !device.grants.is_empty()
+        if (answering || managing || (request["op"] == "view" && !query.is_null()))
+            && !device.grants.is_empty()
         {
             let session = text(query, "session", 64).ok()?;
             let grant = device.grant(session);
@@ -86,6 +89,23 @@ impl Remote {
                     .key
                     .respond(frame, &json!({"error":"Question no longer available."}));
             }
+            let action = if managing {
+                let ready = state
+                    .activity
+                    .get(session)
+                    .is_some_and(|a| actions::ready(a, &query["expected"]));
+                let device = state.devices.get_mut(&frame.id)?;
+                let action = device
+                    .grant(session)
+                    .filter(|_| ready)
+                    .and_then(|g| actions::authorize(g, query));
+                if action.is_none() {
+                    return device.key.respond(frame, &json!({"result":"busy"}));
+                }
+                action
+            } else {
+                None
+            };
             let mut page = json!({"unavailable":true});
             if state.allowed(&frame.id, session)
                 && sessions::live(app)
@@ -99,7 +119,9 @@ impl Remote {
                 if can_ask {
                     args["questions"] = true.into();
                 }
-                if answering {
+                if let Some(action) = action {
+                    args["action"] = action;
+                } else if answering {
                     state.devices.get_mut(&frame.id)?.grant(session)?.question = None;
                     args["answer"] = json!({"id":query["id"], "data":query["data"]});
                 } else {
@@ -116,6 +138,7 @@ impl Remote {
                     id,
                     request: Some(args),
                     answering,
+                    expected: managing.then(|| query["expected"].clone()),
                     reply: Some(reply),
                 });
                 drop(state);
@@ -132,6 +155,13 @@ impl Remote {
                 {
                     page = response;
                 }
+            }
+            if managing {
+                let device = state.devices.get_mut(&frame.id)?;
+                if !device.grant(session).is_some_and(|g| g.history && g.steer) {
+                    return None;
+                }
+                return device.key.respond(frame, &page);
             }
             if answering {
                 let result = if page == true {
@@ -204,12 +234,26 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
                 {
                     return Err(Error::conflict("Question closed"));
                 }
+                if let Some(expected) = &read.expected
+                    && (!state
+                        .activity
+                        .get(conn)
+                        .is_some_and(|a| actions::ready(a, expected))
+                        || !state.devices[&read.device]
+                            .grants
+                            .iter()
+                            .any(|g| g.session.session == conn && g.steer && g.connected))
+                {
+                    return Err(Error::conflict("Session no longer idle"));
+                }
                 sessions::connection(app, actor, body).await?;
                 if let Some(request) = state.read.as_mut().and_then(|r| r.request.take()) {
                     return Ok(json!({"ok":true,"request":request}));
                 }
             } else if read.request.is_none() && body["id"] == read.id {
-                let response = if read.answering {
+                let response = if read.expected.is_some() {
+                    actions::response(&body["action"])?
+                } else if read.answering {
                     body["answered"]
                         .as_bool()
                         .ok_or_else(|| Error::bad("Expected answer confirmation"))?

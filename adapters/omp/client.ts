@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import type { Settings } from "./automatic";
 import type { Assistance } from "./assist";
 import type { RemoteQuestions } from "./questions";
+import { SessionActions, type SessionAction } from "./actions";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { briefing, eligible, leaseStatus, notifications, promptContext, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
 
@@ -10,6 +11,7 @@ type QueueState = typeof queueStates[number];
 type HistoryRequest = {
   id: string; before?: string; since?: string; questions?: boolean;
   answer?: { id: string; data: unknown };
+  action?: SessionAction;
 };
 
 export function sessionMetrics(ctx: Pick<ExtensionContext, "sessionManager" | "getContextUsage">) {
@@ -444,6 +446,7 @@ export class Agora {
   private registerNonce = crypto.randomUUID();
   private connection?: string;
   private activity?: RemoteActivity;
+  private readonly actions: SessionActions;
   private history?: RemoteHistory;
   private historyPoll?: AbortController;
   private steering?: string;
@@ -460,6 +463,7 @@ export class Agora {
               private readonly disable: (client: Agora) => Promise<void>,
               private readonly questions: RemoteQuestions,
               private readonly manual = false) {
+    this.actions = new SessionActions(ctx, pi, () => { void this.activity?.report(); });
     const z = pi.zod;
     const kind = z.enum(["direct", "event", "request", "steer"]);
     const id = z.string().min(1);
@@ -491,6 +495,7 @@ export class Agora {
       remote_history: z.object({ ok: z.literal(true), request: z.object({
         id, before: id.optional(), since: id.optional(), questions: z.boolean().optional(),
         answer: z.object({ id, data: z.unknown() }).optional(),
+        action: z.object({ kind:z.enum(["models","switch","compact"]), expected:id, model:id.optional(), offset:z.number().int().nonnegative().optional() }).optional(),
       }).optional() }),
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
@@ -594,7 +599,7 @@ export class Agora {
         ? true : undefined;
       this.history = history ? this.history ?? new RemoteHistory(source) : undefined;
       this.activity = new RemoteActivity(data => this.live(this.ctx) === connection
-        ? this.request("remote_activity", { connection, history, metrics: sessionMetrics(this.ctx), ...data }, 1_000) : undefined, !this.ctx.isIdle());
+        ? this.request("remote_activity", { connection, history, metrics: sessionMetrics(this.ctx), actions:history ? this.actions.snapshot() : undefined, ...data }, 1_000) : undefined, !this.ctx.isIdle());
       this.steering = registration.steering ? registration.connection : undefined;
       this.registerNonce = crypto.randomUUID();
     }
@@ -624,6 +629,11 @@ export class Agora {
       while (current()) {
         const { request } = await this.request("remote_history", { connection, wait: true }, 25_000, poll.signal);
         if (!request || !current()) continue;
+        if (request.action) {
+          const action = this.assist && !this.assist.focused ? {result:"busy"} : this.actions.run(request.action);
+          await this.request("remote_history", {connection, id:request.id, action}, 2_000, poll.signal);
+          continue;
+        }
         const { answer } = request;
         const response = answer
           ? { answered: request.questions === true && this.questions.answer(connection, answer.id, answer.data) }

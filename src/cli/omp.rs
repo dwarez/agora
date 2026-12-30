@@ -180,6 +180,7 @@ const ADAPTER: &[(&str, &str)] = &[
     ),
     ("index.ts", include_str!("../../adapters/omp/index.ts")),
     ("client.ts", include_str!("../../adapters/omp/client.ts")),
+    ("actions.ts", include_str!("../../adapters/omp/actions.ts")),
     (
         "questions.ts",
         include_str!("../../adapters/omp/questions.ts"),

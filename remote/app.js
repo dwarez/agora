@@ -228,13 +228,118 @@ $('details').onclick = () => {
   $('full-session').textContent = $('session').textContent;
   $('info-expiry').textContent = $('expires').textContent;
   $('info-content').append($('session-info'));
+  renderActions();
   info.showModal();
 };
 $('close-info').onclick = () => info.close();
 info.onclose = () => {
+  resetActions();
   document.querySelector('.heading').append($('session-info'));
   for (const id of ['full-thread', 'full-session', 'info-expiry']) $(id).textContent = '';
 };
+
+let selection, managing, catalog = [];
+const actionLabels = {switching:'Switching model…', compacting:'Compacting conversation…', switched:'Model switched.', compacted:'Conversation compacted.', failed:'No change confirmed. Check omp on your computer.'};
+const actionBusy = () => ['switching','compacting'].includes(current?.actions?.status);
+
+function resetActions() {
+  selection = undefined;
+  catalog = [];
+  $('models').replaceChildren();
+  $('model-filter').value = $('active-model').textContent = $('action-title').textContent = $('action-status').textContent = '';
+  $('review-action').hidden = $('picker').hidden = $('more-models').hidden = true;
+}
+
+function renderActions() {
+  const snapshot = current?.actions;
+  $('actions').hidden = !snapshot;
+  if (!snapshot) return resetActions();
+  const idle = ['idle','finished'].includes(current.state);
+  if (!idle || actionBusy() || $('active-model').textContent !== snapshot.model) resetActions();
+  $('active-model').textContent = snapshot.model;
+  const disabled = !idle || actionBusy() || !!managing || !!sending || !!answering || !canSteer();
+  $('choose-model').disabled = $('compact').disabled = $('apply-action').disabled = $('more-models').disabled = disabled;
+  $('action-status').textContent = managing ? 'Contacting omp…' : !idle ? 'Available when the session is idle.' :
+    selection || !$('picker').hidden ? '' : actionLabels[snapshot.status] || '';
+}
+
+function reviewAction(model) {
+  selection = {kind:model ? 'switch' : 'compact', model, expected:current.actions.model};
+  $('picker').hidden = true;
+  $('action-title').textContent = model ? `Switch to ${model}?` : 'Compact this conversation?';
+  $('action-warning').textContent = model ? 'Future turns can send this conversation to the selected provider. Pricing may change.' :
+    'omp will summarize earlier context. Some details may be lost and your provider may charge for the summary.';
+  $('apply-action').textContent = model ? 'Switch model' : 'Compact';
+  $('review-action').hidden = false;
+  $('action-status').textContent = '';
+  $('cancel-action').focus();
+}
+
+function filterModels() {
+  const query = $('model-filter').value.trim().toLowerCase();
+  const buttons = [];
+  for (const model of catalog) {
+    if (!model.toLowerCase().includes(query)) continue;
+    const button = document.createElement('button');
+    button.textContent = model;
+    button.disabled = model === current.actions.model;
+    button.onclick = () => reviewAction(model);
+    buttons.push(button);
+  }
+  const searching = query && !$('more-models').hidden;
+  $('models').replaceChildren(...(buttons.length ? buttons : [searching ? 'Searching…' : 'No matching models.']));
+  if (searching && !managing) loadModels();
+}
+
+async function act(action) {
+  if (managing || sending || answering || document.hidden || !canSteer() || action.expected !== current.actions?.model) return;
+  cancelRequest();
+  const controller = request = managing = new AbortController();
+  const listing = action.kind === 'models';
+  const list = catalog;
+  const {session, ticket} = current;
+  if (!listing) {
+    current.ticket = null;
+    fullAt = 0;
+    resetActions();
+  }
+  renderActions();
+  controls();
+  try {
+    const reply = await exchange(device, {op:'action', session, ticket, ...action}, controller);
+    if (request !== controller) return;
+    request = managing = null;
+    if (current) controls();
+    if (info.open && current?.session === session) {
+      renderActions();
+      if (listing && reply.result === 'models') {
+        if (selection || list !== catalog) return poll();
+        $('action-status').textContent = '';
+        catalog.push(...reply.models);
+        $('picker').hidden = false;
+        $('more-models').hidden = !reply.more;
+        filterModels();
+      } else {
+        $('action-status').textContent = reply.result === 'started' ? actionLabels[action.kind === 'switch' ? 'switching' : 'compacting'] :
+          reply.result === 'busy' ? 'Session changed or busy. Check omp and try again.' :
+          reply.result === 'unavailable' ? 'Model unavailable. Choose another model.' : 'Not confirmed. Check omp before trying again.';
+      }
+    }
+    poll();
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected(error);
+  }
+}
+$('compact').onclick = () => reviewAction();
+function loadModels() {
+  return act({kind:'models', expected:current.actions.model, offset:catalog.length});
+}
+$('choose-model').onclick = $('more-models').onclick = loadModels;
+$('model-filter').oninput = filterModels;
+$('cancel-action').onclick = () => { resetActions(); renderActions(); };
+$('apply-action').onclick = () => act(selection);
 
 function positionLatest() {
   if (mobile.matches) $('details').before($('latest'));
@@ -707,7 +812,7 @@ $('question').addEventListener('submit', async event => {
 });
 
 function canSteer() {
-  return current.steer === true && typeof current.ticket === 'string' && current.ticket.length > 0 &&
+  return !actionBusy() && current.steer === true && typeof current.ticket === 'string' && current.ticket.length > 0 &&
     ['idle', 'working', 'finished', 'connected'].includes(current.state);
 }
 
@@ -721,7 +826,7 @@ function controls() {
     warning = 'Delivery uncertain. Check the terminal before writing another instruction. Nothing will be resent.';
   }
   $('feedback').textContent = warning || draft.error;
-  $('draft').readOnly = !!sending || !!answering || !current.steer;
+  $('draft').readOnly = !!sending || !!answering || !!managing || !current.steer;
   $('quick').hidden = $('draft').readOnly;
   $('shortcuts').disabled = $('draft').readOnly;
   $('send').querySelector('span').textContent = sending ? 'Sending…' : 'Steer session';
@@ -734,11 +839,12 @@ function renderMode() {
   const asking = !$('ask').hidden;
   const waiting = current.state === 'waiting';
   if (chat?.notice && (!current.steer || chat.answerState !== current.state)) chat.notice = '';
-  const label = asking ? 'Waiting for your answer' : states[current.state];
+  const label = asking ? 'Waiting for your answer' : actionBusy() ? actionLabels[current.actions.status] : states[current.state];
+  if (info.open) renderActions();
   const phase = asking ? '' : phases[current.phase] || (waiting ? 'Input needed on computer' : '');
   if ($('state').textContent !== label) $('state').textContent = label;
   if ($('phase').textContent !== phase) $('phase').textContent = phase;
-  $('state').className = `state ${asking ? 'waiting' : current.state}`;
+  $('state').className = `state ${asking ? 'waiting' : actionBusy() ? 'working' : current.state}`;
   $('switch-question').hidden = !asking;
   $('readonly').hidden = current.steer;
   updateDuration();
@@ -799,7 +905,7 @@ function cancelRequest() {
   request = null;
   if (sending) sending.status = 'uncertain';
   if (answering) answering.error = 'Delivery uncertain. Check the conversation before answering again.';
-  sending = answering = null;
+  sending = answering = managing = null;
 }
 
 function clearView(keepDraft = false) {
@@ -899,7 +1005,7 @@ function applyView(result, started, target, before) {
   $('problem').textContent = '';
   retryDelay = 2000;
   // Fetch a newly granted session, a queued older page, or the tail after paging.
-  const immediate = chat && (chat !== target || chat.before || before);
+  const immediate = !info.open && chat && (chat !== target || chat.before || before);
   pollTimer = setTimeout(poll, immediate ? 0 : retryDelay);
 }
 
@@ -912,7 +1018,7 @@ async function poll() {
   // Refresh even an unchanged session before its 30-second steering ticket ages out.
   const since = fullAt && started - fullAt < 20000 ? view.revision : undefined;
   try {
-    const target = chat;
+    const target = info.open ? undefined : chat;
     const before = target?.before;
     const conversation = target && {session: target.session, before, since: before ? undefined : target.revision};
     const result = await exchange(device, {op: 'view', since, conversation}, controller);

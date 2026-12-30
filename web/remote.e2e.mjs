@@ -94,6 +94,35 @@ const question = {
   ],
 };
 
+const initialModel = {model:'local/alpha', serial:0};
+async function actionFlow(agent, other) {
+  const session = agent.connection;
+  await agent.activity('idle',{history:true,actions:initialModel});
+  const read = await pair(agent,false,true);
+  const write = await pair(agent,true,true);
+  const action = {op:'action',session,kind:'compact',expected:initialModel.model};
+  assert.equal((await read.phone({op:'view'})).sessions[0].actions,undefined);
+  assert.equal((await read.phone({...action,kind:'models',offset:0})).result,'busy');
+  const {ticket} = (await write.phone({op:'view'})).sessions[0];
+  for (const extra of [{kind:'unknown'},{expected:'local/stale'},{session:other.connection},{ticket:'expired'}]) {
+    assert.equal((await write.phone({...action,ticket,...extra})).result,'busy');
+  }
+  await agent.activity('working',{history:true,actions:initialModel});
+  assert.equal((await write.phone({...action,ticket})).result,'busy');
+  await agent.activity('finished',{history:true,actions:initialModel});
+  const pending = write.phone({...action,ticket});
+  const {request} = await agent.invoke('remote_history',{wait:true});
+  assert.deepEqual(request.action,{kind:'compact',expected:initialModel.model});
+  await other.invoke('remote_history',{id:request.id,action:{result:'started'}},409);
+  await agent.invoke('remote_history',{id:request.id,action:{result:'started',secret:'private'}});
+  assert.deepEqual(await pending,{result:'started'});
+  assert.equal((await write.phone({...action,ticket})).result,'busy');
+  await control('history',{id:write.id,session,history:false});
+  assert.equal((await write.phone({...action,kind:'models',offset:0})).result,'busy');
+  await control('revoke',{id:write.id});
+  await control('revoke',{id:read.id});
+}
+
 async function questionsFlow(agent, other) {
   const session = agent.connection;
   await agent.activity('waiting',{history:true,metrics});
@@ -385,6 +414,37 @@ async function browserFlow(agent, withHistory = false) {
       await phone.getByText(answer.text,{exact:true}).waitFor();
       assert.deepEqual(await rows.allTextContents(),[repeated.text,answer.text]);
       assert(await phone.locator('#timeline').evaluate(el=>el.clientHeight > innerHeight * .62));
+      const actionReply = async (expected, result) => {
+        const {request} = await agent.invoke('remote_history',{wait:true});
+        assert.deepEqual(request.action,expected);
+        await agent.invoke('remote_history',{id:request.id,action:result});
+      };
+      await phone.locator('#details').click();
+      assert.equal(await phone.locator('#active-model').innerText(),initialModel.model);
+      await phone.locator('#choose-model').click();
+      const model = 'other/beta';
+      const models = Array.from({length:128},(_,i)=>`local/model-${i}`);
+      await actionReply({kind:'models',expected:initialModel.model,offset:0},{result:'models',models,more:true});
+      await phone.locator('#model-filter').fill('BETA');
+      await actionReply({kind:'models',expected:initialModel.model,offset:128},{result:'models',models:[model],more:false});
+      await phone.locator('#models button').waitFor();
+      assert.equal(await phone.locator('#models button').count(),1);
+      await phone.locator('#models button').click();
+      await phone.locator('#apply-action').click();
+      await actionReply({kind:'switch',expected:initialModel.model,model},{result:'started'});
+      await agent.activity('idle',{history:true,metrics,actions:{model,serial:1,status:'switched'}});
+      await phone.locator('#active-model').filter({hasText:model}).waitFor();
+      await phone.locator('#compact').click();
+      await phone.locator('#cancel-action').click();
+      await phone.locator('#compact').click();
+      await phone.locator('#apply-action').click();
+      await actionReply({kind:'compact',expected:model},{result:'started'});
+      await agent.activity('idle',{history:true,metrics,actions:{model,serial:2,status:'compacting'}});
+      await phone.locator('#state').filter({hasText:'Compacting'}).waitFor();
+      assert(await phone.locator('#compact').isDisabled());
+      await agent.activity('idle',{history:true,metrics,actions:{model,serial:2,status:'compacted'}});
+      await phone.locator('#action-status').filter({hasText:'compacted'}).waitFor();
+      await phone.locator('#close-info').click();
       await phone.getByRole('button',{name:'Quick prompts'}).click();
       await phone.getByRole('button',{name:'Continue',exact:true}).click();
       assert.match(await phone.locator('#draft').inputValue(),/continue/i);
@@ -599,12 +659,13 @@ try {
   await control('revoke',{id:second.id});
   const interactive = await session('Questions','Planner');
   await questionsFlow(interactive,hidden);
+  await actionFlow(interactive,hidden);
   if (process.env.AGORA_TEST_CHROME) {
     const browserAgent = await session('Mobile','Agent');
     await browserAgent.activity('idle',{history:true});
     await browserFlow(browserAgent);
     await browserAgent.invoke('heartbeat',{});
-    await browserAgent.activity('idle',{history:true});
+    await browserAgent.activity('idle',{history:true,metrics,actions:initialModel});
     await browserFlow(browserAgent,true);
   }
   await restartFlow();
