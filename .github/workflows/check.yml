@@ -28,6 +28,8 @@ jobs:
   security:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    outputs:
+      brew_sources: ${{ steps.brew.outputs.sources }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,6 +39,16 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Select Homebrew revisions
+        id: brew
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == push ]] && git diff --quiet "$BEFORE" "$GITHUB_SHA" -- Formula/; then
+            echo 'sources=["candidate"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sources=["candidate","pinned"]' >> "$GITHUB_OUTPUT"
+          fi
       - name: Verify the public repository accepts confidential reports
         if: github.event.repository.private == false && github.event.repository.fork == false && github.event_name != 'pull_request'
         run: |
@@ -72,10 +84,11 @@ jobs:
           node web/alerts.e2e.mjs "$(command -v google-chrome)"
 
   homebrew:
+    needs: security
     strategy:
       fail-fast: false
       matrix:
-        source: [candidate, pinned]
+        source: ${{ fromJSON(needs.security.outputs.brew_sources) }}
     runs-on: macos-15
     timeout-minutes: 30
     env:

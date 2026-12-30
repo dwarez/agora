@@ -48,7 +48,7 @@ For the optional [offline reader](docs/CLI.md#ask-a-question-locally), run `node
 
 ## Private previews
 
-Every branch push and pull request runs the Linux checks, an encrypted schema 8 upgrade and rollback, client and documentation checks, and native Apple Silicon menu and Homebrew installs. Homebrew tests the pinned formula and the candidate revision separately. Security checks cover workflow and shell syntax, secrets in history, Rust vulnerabilities and high or critical npm advisories. The `ready` job fails if any prerequisite fails or is skipped. Use it as the required feature check when enabling branch protection.
+Every branch push and pull request runs the Linux checks, an encrypted schema 8 upgrade and rollback, client and documentation checks, and native Apple Silicon menu and Homebrew installs. Homebrew always builds the candidate revision. It also builds the pinned revision on formula changes, new branches, pull requests, scheduled and manual runs. Security checks cover workflow and shell syntax, secrets in history, Rust vulnerabilities and high or critical npm advisories. The `ready` job fails if any prerequisite fails or is skipped. Use it as the required feature check when enabling branch protection.
 
 On private `main`, every push and the weekly run rehearse packaging after `ready` passes. Ubuntu 24.04 x86-64 and macOS 15 arm64 runners build in parallel. Each verifies the source revision, checksum and notices, tests its extracted executable and compares the archive byte for byte with a second build. Require both platforms to pass before release.
 

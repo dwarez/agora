@@ -49,6 +49,9 @@ try {
   for (const extra of [{ logs: 'private' }, { code: 'dashboard.private.500' }, { version: 'user-name' }, { os: 'hostname' }, { arch: ['x86_64'] }]) {
     assert.equal(await send({ ...report, ...extra }), 400);
   }
+  for (const version of ['0.1.0-rc', '0.1.0-rc.0', '0.1.0-rc.1234', '0.1.0-rc.1+private', '0.1.0-rc.name']) {
+    assert.equal(await send({ ...report, version }), 400);
+  }
   assert.equal(await send({ message: 'x'.repeat(4097) }), 413);
   const diagnostic = { code: 'EMPTY_TOPIC_SEGMENT', message: 'Topic contains an empty segment' };
   for (const extra of [{message:'private'}, {stack:['/private/path']}, {source:'src/secret.rs',line:9}, {logs:'private'}]) {
@@ -66,6 +69,9 @@ try {
   assert.equal(await send(detailed),204);
   const second = (await readdir(dir)).find(name => name !== file);
   assert.deepEqual(JSON.parse(await readFile(join(dir,second))),detailed);
+  for (const version of ['0.1.0-dev', '0.1.0-rc.1', '0.1.0-rc.12', '0.1.0']) {
+    assert.equal(await send({ ...report, version }), 204);
+  }
   await rm(dir, { recursive: true });
   assert.equal(await send(report), 503);
   console.log('passed: reviewed reports, scoped access, terminal consent, private write-only storage and failed delivery');

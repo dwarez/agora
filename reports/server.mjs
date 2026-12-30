@@ -16,7 +16,7 @@ function parse(body) {
   try { value = JSON.parse(body); } catch { return; }
   if (!value || Object.keys(value).some(k => !['code','version','arch','os','error','user_description'].includes(k))) return;
   const { code, version, os, arch } = value;
-  if (!allowed.has(code) || typeof version !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-dev)?$/.test(version)) return;
+  if (!allowed.has(code) || typeof version !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-dev|-rc\.[1-9]\d{0,2})?$/.test(version)) return;
   if (!['macos', 'linux', 'windows', 'other'].includes(os) || !['aarch64', 'x86_64', 'other'].includes(arch)) return;
   const { error, user_description } = value;
   if (error !== undefined) {
