@@ -85,15 +85,6 @@ dialog::backdrop { background: rgb(0 0 0 / 72%); }
 #threads svg { flex: none; }
 #latest { display: inline-flex; gap: 8px; align-items: center; }
 #readonly { white-space: nowrap; margin-left: auto; }
-#preview-dialog { width: fit-content; max-width: 98vw; max-height: 96dvh; padding: 10px; }
-#preview-title { font-size: 14px; }
-#full-image { overflow: auto; max-height: 78dvh; margin-top: 10px; }
-#full-image img { display: block; max-width: 100%; margin: auto; }
-.artifact { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-block: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; line-height: 1.4; color: var(--body); }
-.artifact button { max-width: 100%; min-width: 0; border: 0; padding: 0; cursor: zoom-in; }
-.artifact button .hint { display: block; margin-top: 6px; color: var(--blue); }
-.artifact img { display: block; max-width: 100%; max-height: 48dvh; object-fit: contain; margin: auto; height: auto; border-radius: 4px; }
-.artifact:has(img) { text-align: center; }
 #limited summary { cursor: pointer; font-weight: 600; color: var(--body); }
 #limited p { margin-top: 8px; }
 .thread-search { position: relative; max-width: 32rem; }
@@ -243,6 +234,12 @@ body.reading { display: flex; flex-direction: column; min-height: 100dvh; paddin
   .in-session #thread { font-size: 16px; color: var(--text); font-weight: 600; }
   .in-session #session { color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
   .in-session .heading { order: -3; }
+  body.keyboard { position: fixed; inset-inline: 0; }
+  .in-session #conversation:has(#draft:focus) .heading { order: 1; }
+  .in-session #conversation:has(#draft:focus) #controls { order: 2; }
+  .in-session #conversation:has(#draft:focus) .meta { border-bottom: 0; border-top: 1px solid var(--line); padding-block: 6px 0; }
+  .in-session #draft:focus { max-height: min(20dvh, 108px); }
+  .in-session #question:focus-within #question-body { scroll-padding-block: 12px; }
   .in-session .meta { flex-wrap: nowrap; gap: 8px; min-height: 28px; padding: 0 2px 8px; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
   #progress { gap: 2px 8px; }
   #duration { flex: none; }

@@ -223,8 +223,6 @@ const blocks = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', '
 
 const mobile = matchMedia('(max-width: 899px)');
 const info = $('info-dialog');
-const preview = $('preview-dialog');
-let previewSource;
 $('details').onclick = () => {
   $('full-thread').textContent = $('thread').textContent;
   $('full-session').textContent = $('session').textContent;
@@ -237,12 +235,6 @@ info.onclose = () => {
   document.querySelector('.heading').append($('session-info'));
   for (const id of ['full-thread', 'full-session', 'info-expiry']) $(id).textContent = '';
 };
-$('close-preview').onclick = () => preview.close();
-preview.onclose = () => {
-  previewSource = undefined;
-  $('preview-title').textContent = '';
-  $('full-image').replaceChildren();
-};
 
 function positionLatest() {
   if (mobile.matches) $('details').before($('latest'));
@@ -253,77 +245,24 @@ function positionLatest() {
 mobile.onchange = positionLatest;
 positionLatest();
 
-let imageQueue = Promise.resolve();
-const imageObserver = new IntersectionObserver(entries => {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    imageObserver.unobserve(entry.target);
-    imageQueue = imageQueue.then(() => loadImage(entry.target));
-  }
-});
-
-async function loadImage(card) {
-  const {session, image} = card.dataset;
-  if (!card.isConnected || current?.session !== session) return;
-  const controller = new AbortController();
-  const caption = card.querySelector('.hint');
-  caption.textContent = 'Loading preview…';
-  try {
-    const result = await exchange(device, {op:'image', session, image}, controller);
-    if (!card.isConnected || current?.session !== session) return;
-    if (typeof result.image !== 'string' || !/^data:image\/(?:png|jpeg);base64,/.test(result.image)) {
-      caption.textContent = 'Preview unavailable';
-      return;
-    }
-    const img = node('img');
-    img.src = result.image;
-    img.alt = card.querySelector('span').textContent;
-    img.width = Number(card.dataset.width) || 640;
-    await img.decode();
-    if (!card.isConnected || current?.session !== session) return;
-    const button = node('button');
-    button.type = 'button';
-    button.setAttribute('aria-label', `Enlarge ${img.alt}`);
-    button.append(img);
-    button.onclick = event => {
-      event.preventDefault();
-      previewSource = card;
-      $('preview-title').textContent = img.alt;
-      const full = img.cloneNode();
-      full.removeAttribute('width');
-      $('full-image').replaceChildren(full);
-      preview.showModal();
-    };
-    card.prepend(button);
-    caption.textContent = 'Enlarge';
-    caption.setAttribute('aria-hidden', 'true');
-    button.append(caption);
-  } catch {
-    caption.textContent = 'Preview unavailable';
+function fitKeyboard() {
+  const viewport = window.visualViewport;
+  const typing = document.body.classList.contains('in-session') && mobile.matches &&
+    document.activeElement?.matches('#draft, #question input, #question textarea');
+  if (typing && viewport?.scale === 1 && viewport.height < innerHeight - 60) {
+    document.body.style.height = `${viewport.height}px`;
+    document.body.style.top = `${viewport.offsetTop}px`;
+    document.body.classList.add('keyboard');
+  } else {
+    document.body.classList.remove('keyboard');
+    document.body.style.removeProperty('height');
+    document.body.style.removeProperty('top');
   }
 }
-
-function imageCard([, image, alt, width]) {
-  const card = node('span', undefined, 'artifact');
-  card.append(node('span', alt || 'Image'), node('span', image ? 'Image preview' : 'Image not shared', 'hint'));
-  if (image && current?.imageAccess) {
-    card.dataset.session = current.session;
-    card.dataset.image = image;
-    if (width) card.dataset.width = width;
-    imageObserver.observe(card);
-  }
-  return card;
-}
-
-new MutationObserver(records => {
-  for (const record of records) {
-    for (const child of record.removedNodes) {
-      if (child.nodeType !== Node.ELEMENT_NODE || child.isConnected) continue;
-      for (const card of child.querySelectorAll('.artifact')) imageObserver.unobserve(card);
-    }
-  }
-  if (previewSource && !previewSource.isConnected) preview.close();
-}).observe($('conversation'), {childList:true, subtree:true});
+window.visualViewport?.addEventListener('resize', fitKeyboard);
+window.visualViewport?.addEventListener('scroll', fitKeyboard);
+document.addEventListener('focusin', fitKeyboard);
+document.addEventListener('focusout', fitKeyboard);
 
 function messageBody(article, message) {
   sourceText.set(article, message.text);
@@ -337,10 +276,6 @@ function messageBody(article, message) {
       parent = parent.parentElement;
     } else {
       const [tag, value] = token;
-      if (tag === 'image') {
-        parent.append(imageCard(token));
-        continue;
-      }
       if (tag === 'code' || tag === 'br' || tag === 'hr') {
         parent.append(node(tag, value));
         continue;
@@ -457,8 +392,8 @@ function selectHistory() {
   $('activity-heading').hidden = enabled;
   const heading = enabled || mobile.matches ? $('session-info') : $('activity-heading');
   if (copyReply.parentElement !== heading) heading.append(copyReply);
-  if (session !== chat?.session || (session && current.imageAccess !== chat?.imageAccess)) {
-    chat = session ? {session, imageAccess:current.imageAccess} : undefined;
+  if (session !== chat?.session) {
+    chat = session ? {session} : undefined;
     clearHistory(session ? 'Waiting for the conversation…' : '');
   }
   if (enabled && !session) $('history-status').textContent = 'Session disconnected. Waiting for a live conversation…';
@@ -823,9 +758,8 @@ function render() {
   const previous = current;
   current = view?.sessions.find(s => s.link === target.get('session'));
   if (previous?.session !== current?.session || previous?.link !== current?.link ||
-      previous?.imageAccess !== current?.imageAccess || previous?.history !== current?.history) {
+      previous?.history !== current?.history) {
     info.close();
-    preview.close();
     $('activity').replaceChildren();
     $('limited').open = false;
     toggle('shortcuts', false);

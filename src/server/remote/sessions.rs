@@ -80,8 +80,6 @@ pub(super) struct Grant {
     pub(super) steer: bool,
     pub(super) history: bool,
     #[serde(skip)]
-    pub(super) images: super::images::Images,
-    #[serde(skip)]
     pub(super) question: Option<String>,
     #[serde(skip)]
     turn: Option<String>,
@@ -106,7 +104,6 @@ impl Grant {
             link: id(),
             restoring: false,
             question: None,
-            images: Default::default(),
             turn: None,
             connected: true,
             ticket: None,
@@ -132,7 +129,6 @@ impl Grant {
     }
 
     pub(super) fn clear_shared_content(&mut self) {
-        self.images.clear();
         self.question = None;
         self.turn = None;
         self.replies.clear();
@@ -162,7 +158,6 @@ impl Grant {
         let mut changed = false;
         if !connected {
             self.question = None;
-            self.images.clear();
             changed = self.ticket.take().is_some();
         } else if self.steer
             && self
@@ -282,11 +277,6 @@ impl Device {
             .zip(states)
             .map(|(grant, status)| {
                 let mut view = json!(grant);
-                if status.is_some()
-                    && let Some(folder) = &grant.images.folder
-                {
-                    view["imageAccess"] = json!(folder.access);
-                }
                 view["state"] = status.map_or("disconnected", |s| s.state.as_str()).into();
                 view["updated"] = status.map_or(self.last_seen, |s| s.updated).into();
                 if let Some(status) = status {

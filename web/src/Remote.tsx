@@ -34,34 +34,10 @@ function Pairing({ url, invite }: { url: string; invite: RemoteInvite }) {
 
 type Controls = { device: RemoteDevice; busy: boolean; run: (command: RemoteCommand) => void };
 
-function ImageFolder({ busy, value, change }: { busy: boolean; value: string; change: (path: string) => void }) {
-  return <label>Image folder on this computer
-    <input type="text" data-testid="remote-image-folder" disabled={busy} value={value}
-      placeholder="/path/to/project/screenshots" autoComplete="off" spellCheck={false}
-      onChange={event => change(event.target.value)} />
-    <span className="hint">Only use a folder meant for sharing. Assistant replies can expose any PNG, JPEG or WebP directly inside it, including future files. Leave blank for text only.</span>
-  </label>;
-}
-
-function SharedImages({ session, folder, busy, run, device }: Controls & { session: string; folder?: string }) {
-  const [path, setPath] = useState('');
-  if (folder) return <div className="row between">
-    <span className="hint">Image previews from <bdi>{folder}</bdi></span>
-    <button disabled={busy} onClick={() => run({action:'images', id:device.id, session, imageFolder:null})}>Stop sharing images</button>
-  </div>;
-  return <details>
-    <summary>Share image previews</summary>
-    <div className="stack">
-      <ImageFolder busy={busy} value={path} change={setPath} />
-      <button disabled={busy || !path.trim()} onClick={() => run({action:'images', id:device.id, session, imageFolder:path.trim()})}>Share images</button>
-    </div>
-  </details>;
-}
-
 function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: RemoteSession[]; ready: boolean }) {
   const [verified, setVerified] = useState(false);
   const [hours, setHours] = useState(24);
-  const [selection, setSelection] = useState(() => new Map<string, { steer: boolean; history: boolean; imageFolder?: string }>());
+  const [selection, setSelection] = useState(() => new Map<string, { steer: boolean; history: boolean }>());
   const threads = useMemo(() => {
     const groups = new Map<string, RemoteSession[]>();
     for (const item of sessions) {
@@ -71,10 +47,10 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     }
     return Array.from(groups);
   }, [sessions]);
-  function select(session: string, history?: boolean, steer = selection.get(session)?.steer ?? false, imageFolder = selection.get(session)?.imageFolder) {
+  function select(session: string, history?: boolean, steer = selection.get(session)?.steer ?? false) {
     const next = new Map(selection);
     if (history === undefined) next.delete(session);
-    else next.set(session, { history, steer, imageFolder });
+    else next.set(session, { history, steer });
     setSelection(next);
   }
   const changed = Array.from(selection).some(([id, access]) => !sessions.some(item =>
@@ -115,10 +91,6 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
               onChange={() => select(session)} />Don’t share</label>
           </div>
           {!historyAvailable && <span className="hint">Run agora omp-install and /reload in omp to share the conversation.</span>}
-          {access && <details>
-            <summary>{access.imageFolder?.trim() ? 'Image previews enabled' : 'Share image previews (optional)'}</summary>
-            <ImageFolder busy={busy} value={access.imageFolder ?? ''} change={path => select(session, access.history, access.steer, path)} />
-          </details>}
         </div>;
       })}
     </section>)}
@@ -142,8 +114,7 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     <div className="row actions">
       <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>
       <button className="primary" data-testid="remote-approve" disabled={!canApprove} onClick={() => run({
-        action: 'approve', id: device.id, hours, grants: Array.from(selection, ([session, access]) =>
-          ({ session, ...access, imageFolder: access.imageFolder?.trim() || undefined })),
+        action: 'approve', id: device.id, hours, grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
       })}>Approve browser</button>
     </div>
   </section>;
@@ -170,14 +141,12 @@ function Browser({ device, busy, run, sessions }: Controls & { sessions: RemoteS
         {session?.historyAvailable || grant.history ? <div className="row between">
           <span className="hint">{grant.history ? 'Stopping history keeps new answers and steering permissions unchanged.' :
             'Sharing includes your earlier prompts and answers, which may contain secrets.'}
-            {grant.steer && ' With conversation access this browser can also answer questions.'}
-            {grant.imageFolder && ' Changing this setting also stops image sharing.'}</span>
+            {grant.steer && ' With conversation access this browser can also answer questions.'}</span>
           <button data-testid="remote-change-history" disabled={busy}
             onClick={() => run({ action: 'history', id: device.id, session: grant.session, history: !grant.history })}>
             {grant.history ? 'Stop sharing history' : 'Share conversation'}
           </button>
         </div> : <span className="hint">{session ? 'Update and reload omp for history.' : 'Session disconnected.'}</span>}
-        <SharedImages key={grant.imageFolder} session={grant.session} folder={grant.imageFolder} busy={busy} run={run} device={device} />
       </div>;
     })}
   </article>;

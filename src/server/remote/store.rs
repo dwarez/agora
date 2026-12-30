@@ -34,7 +34,6 @@ struct Permission {
     launch: String,
     history: bool,
     steer: bool,
-    folder: Option<super::images::Folder>,
 }
 
 impl From<&Device> for Approval {
@@ -54,7 +53,6 @@ impl From<&Device> for Approval {
                     launch: g.session.launch.clone(),
                     history: g.history,
                     steer: g.steer,
-                    folder: g.images.folder.clone(),
                 })
                 .collect(),
         }
@@ -78,7 +76,6 @@ impl From<Approval> for Device {
                     p.session.launch = p.launch;
                     let mut grant = Grant::new(p.session, p.steer, p.history);
                     grant.link = p.link;
-                    grant.images.folder = p.folder;
                     grant.connected = false;
                     grant.restoring = true;
                     grant
