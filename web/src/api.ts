@@ -228,7 +228,7 @@ type ReportPreview = {
   report: { code: string; version: string; os: string; arch: string; error?: Diagnostic; user_description?: string };
 };
 
-type RemoteGrant = { session: string; steer: boolean; history: boolean };
+type RemoteGrant = { session: string; steer: boolean; history: boolean; imageFolder?: string };
 export type RemoteDevice = {
   id: string;
   name: string;
@@ -254,6 +254,7 @@ export type RemoteCommand =
   | { action: 'invite' | 'cancel' | 'disable' }
   | { action: 'approve'; id: string; hours: number; grants: RemoteGrant[] }
   | { action: 'history'; id: string; session: string; history: boolean }
+  | { action: 'images'; id: string; session: string; imageFolder: string | null }
   | { action: 'revoke'; id: string };
 
 export class ApiError extends Error {

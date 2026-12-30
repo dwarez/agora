@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { relay } from '../remote/server.mjs';
 
@@ -84,6 +84,11 @@ async function pair(agent, steer, history, hours) {
 }
 
 const entry = (id,role,text) => ({id, role, text, at:Date.now(), clipped:false});
+const imageFolder = `${home}/target`;
+const alt = 'Updated mobile conversation with live agent activity';
+const artifact = `<img src="target/ios-working.png" alt="${alt}" width="300">`;
+await mkdir(imageFolder);
+await writeFile(`${imageFolder}/ios-working.png`,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'));
 
 const metrics = {startedAt: Date.now()-120000, cost:1.25, context:1024, window:4096, tokens:7500};
 const question = {
@@ -187,10 +192,52 @@ async function historyFlow(agent, other, basic) {
   assert.equal(old.before,'p');
   await submit(old.id,{reset:true});
   assert.deepEqual((await earlier).conversation,{session,before:'p',reset:true});
+  const images = async () => {
+    const response = phone(query);
+    const {request} = await read();
+    await submit(request.id,{revision:'images',more:false,messages:[
+      entry('u','user',artifact), entry('a','assistant',artifact),
+      entry('b','assistant','![Same preview](target/ios-working.png)'),
+      entry('c','assistant','`'+artifact+'`'),
+      entry('d','assistant','<img src="target/ios-working.png" onload="bad()">'),
+    ]});
+    const result = await response;
+    assert(!JSON.stringify(result).includes(imageFolder));
+    return result.conversation.messages.map(m=>m.markdown?.find(t=>t?.[0]==='image'));
+  };
+  assert.equal((await images())[1][1],null);
+  const change = {id,session,imageFolder};
+  await request('remote/images',change,agent.token,403);
+  await control('images',{...change,imageFolder:'./target'},400);
+  await control('images',change);
+  const [quoted,image,same,code,script] = await images();
+  assert.equal(quoted[1],null);
+  assert.equal(image[2],alt);
+  assert.equal(image[3],300);
+  assert.equal(same[1],image[1]);
+  assert.equal(code,undefined);
+  assert.equal(script,undefined);
+  const get = {op:'image',session,image:image[1]};
+  const reset = phone(query);
+  await submit((await read()).request.id,{revision:'new-page',messages:[prior],more:false});
+  await reset;
+  assert((await phone(get)).unavailable);
+  get.image = (await images())[1][1];
+  assert.match((await phone(get)).image,/^data:image\/png;base64,/);
+  assert((await basic(get)).unavailable);
+  assert((await phone({...get,session:other.connection})).unavailable);
+  assert((await phone({...get,image:'target/ios-working.png'})).unavailable);
+  await control('images',{...change,imageFolder:null});
+  assert((await phone(get)).unavailable);
+  await control('images',change);
+  const again = (await images())[1][1];
+  assert.notEqual(again,get.image);
   const inFlight = phone(query);
   const stopped = (await read()).request;
   await control('history',permission);
   const limited = await inFlight;
+  assert((await phone({...get,image:again})).unavailable);
+  assert(!limited.sessions[0].imageAccess);
   assert.equal(limited.sessions[0].history,false);
   assert.equal(limited.conversation,undefined);
   await submit(stopped.id,page,409);
@@ -324,6 +371,10 @@ async function browserFlow(agent, withHistory = false) {
     await target.getByTestId(withHistory ? 'remote-history' : 'remote-view').check();
     assert(!await target.getByTestId('remote-steer').isChecked());
     await target.getByTestId('remote-steer').check();
+    if (withHistory) {
+      await target.locator('summary').click();
+      await target.getByTestId('remote-image-folder').fill(imageFolder);
+    }
     if (other) await desktop.locator(`[data-session="${other.connection}"]`).getByTestId('remote-view').check();
     assert.equal(await local('duration').inputValue(),'24');
     const hours = withHistory ? 720 : 168;
@@ -400,7 +451,24 @@ async function browserFlow(agent, withHistory = false) {
       await respond({unchanged:true});
       await phone.getByText('Editing files',{exact:true}).waitFor();
       assert.match(await phone.locator('#duration').innerText(),/\d+s/);
+      assert(await phone.locator('#latest').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('#timeline').getBoundingClientRect().top));
       await phone.locator('#latest').click();
+      await phone.screenshot({path:`${imageFolder}/ios-working.png`});
+      await phone.clock.fastForward(2100);
+      const picture = entry('pic','assistant',`Here is the mobile preview:\n\n${artifact}`);
+      await respond({messages:[picture],revision:'picture',more:false});
+      const inline = phone.locator('.artifact img');
+      await inline.waitFor();
+      assert.equal(await inline.getAttribute('alt'),alt);
+      assert.equal(await inline.evaluate(img=>img.naturalWidth),375);
+      assert(!(await phone.locator('#messages').innerText()).includes('<img'));
+      for (const [width,height] of [[320,568],[740,360],[375,720]]) {
+        await phone.setViewportSize({width,height});
+        assert(await inline.evaluate(img=>img.clientWidth<=300 && document.documentElement.scrollWidth<=innerWidth));
+      }
+      await inline.click();
+      await phone.locator('#preview-dialog[open] img').waitFor();
+      await phone.locator('#close-preview').click();
       await agent.activity('waiting',{history:true,metrics,phase:'approval'});
       await phone.clock.fastForward(2100);
       await respond({unchanged:true});
@@ -412,7 +480,7 @@ async function browserFlow(agent, withHistory = false) {
       await phone.getByRole('button',{name:'Details',exact:true}).click();
       assert.match(await phone.locator('#cost').innerText(),/1\.25/);
       assert.equal((await phone.locator('#context').innerText()).replaceAll(',',''),'1024 / 4096 tokens (25%)');
-      await phone.locator('#details').click();
+      await phone.locator('#close-info').click();
       await phone.locator('#question [name=channel][value=preview]').check();
       await phone.locator('#question [name=platform][value=linux]').check();
       await phone.locator('#question [name=platform][value=mac]').check();
@@ -450,6 +518,11 @@ async function browserFlow(agent, withHistory = false) {
       const revised = entry('5','assistant','**Updated**');
       await respond({messages:[answer,revised],revision:'updated',more:true});
       await phone.locator('#messages [data-id="5"] .markdown strong').filter({hasText:'Updated'}).waitFor();
+      await desktop.getByRole('button',{name:'Stop sharing images'}).click();
+      await respond({unchanged:true});
+      await respond({messages:[picture],revision:'picture',more:false});
+      await phone.getByText('Image not shared',{exact:true}).waitFor();
+      assert.equal(await phone.locator('#messages img').count(),0);
       await local('change-history').click();
       await phone.getByText('New answers only',{exact:true}).waitFor();
       assert.equal(await rows.count(),0);
@@ -517,8 +590,9 @@ async function browserFlow(agent, withHistory = false) {
     await phone.locator('.session').waitFor();
     await phone.reload();
     await phone.locator('.session').click();
-    await phone.getByText('New answers only',{exact:true}).waitFor();
+    await phone.getByText('New answers only',{exact:true}).click();
     await phone.getByText('Share conversation',{exact:true}).waitFor();
+    assert(await phone.getByText('View only',{exact:true}).isVisible());
     assert(!await phone.locator('#draft').isVisible());
     await agent.activity('finished',{history:true});
     await local('change-history').click();

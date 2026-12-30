@@ -54,17 +54,23 @@
       </div>
       <div id="detail" class="stack" hidden>
         <div class="row" id="navigation">
-          <a id="threads" href="#">← Work threads</a>
-          <button type="button" id="details" aria-expanded="false" aria-controls="session-info">Details</button>
+          <a id="threads" href="#" aria-label="Work threads">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+            <span>Work threads</span>
+          </a>
+          <div id="identity">
+            <div id="thread" class="hint"></div>
+            <h1 id="session"></h1>
+          </div>
+          <button type="button" id="details" aria-haspopup="dialog" aria-controls="info-dialog">Details</button>
         </div>
         <p id="missing" hidden>This session is no longer shared with this browser.</p>
         <section id="conversation" class="stack" hidden>
           <div class="heading">
-            <div id="thread" class="hint"></div>
-            <h1 id="session"></h1>
             <div class="row meta">
               <div id="progress" role="status"><span id="state"></span><span id="phase"></span></div>
               <span id="duration"></span>
+              <span id="readonly" class="hint" hidden>View only</span>
               <button type="button" id="switch-question" aria-controls="ask history" hidden>View chat</button>
             </div>
             <p class="hint" id="notice" role="status"></p>
@@ -79,14 +85,17 @@
               <span id="updated" class="hint"></span>
             </div>
           </div>
-          <section id="limited" class="panel stack" hidden>
-            <h2>New answers only</h2>
-            <p>This browser can’t see earlier messages or your terminal prompts. On your computer, open <strong>Remote</strong>, find this session under <strong>Paired browsers</strong> and choose <strong>Share conversation</strong>.</p>
-          </section>
+          <details id="limited" class="panel" hidden>
+            <summary>New answers only</summary>
+            <p>To see earlier messages and terminal prompts, open <strong>Remote</strong> on your computer. Find this session under <strong>Paired browsers</strong> and choose <strong>Share conversation</strong>.</p>
+          </details>
           <section id="history" class="stack" aria-labelledby="history-title" hidden>
             <div class="row">
               <h2 id="history-title">Conversation</h2>
-              <button id="latest" hidden>Jump to latest ↓</button>
+              <button id="latest" aria-label="Jump to latest" hidden>
+                <span>Jump to latest</span>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6M5 22h14"/></svg>
+              </button>
             </div>
             <div id="timeline" tabindex="0" role="region" aria-labelledby="history-title">
               <p id="history-status" class="hint" role="status"></p>
@@ -118,7 +127,7 @@
               </div>
               <p id="feedback" class="warning" role="status"></p>
               <div class="row">
-                <span class="hint">May use tools, access files and incur provider costs.</span>
+                <span class="hint">May use tools, files and paid services.</span>
                 <button id="send" class="primary" aria-label="Steer session" disabled>
                   <span>Steer session</span>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
@@ -140,6 +149,18 @@
       <footer id="expires" class="hint"></footer>
     </section>
   </main>
+  <dialog id="info-dialog" aria-labelledby="info-title">
+    <div class="stack">
+      <div class="row"><h2 id="info-title">Session details</h2><button id="close-info" autofocus>Close</button></div>
+      <div><strong id="full-thread"></strong><p id="full-session"></p></div>
+      <div id="info-content"></div>
+      <p class="hint" id="info-expiry"></p>
+    </div>
+  </dialog>
+  <dialog id="preview-dialog" aria-labelledby="preview-title">
+    <div class="row"><h2 id="preview-title"></h2><button id="close-preview" autofocus>Close</button></div>
+    <div id="full-image"></div>
+  </dialog>
   <dialog id="forget-dialog" aria-labelledby="forget-title">
     <div class="stack">
       <h2 id="forget-title">Forget this browser?</h2>

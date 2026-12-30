@@ -1,5 +1,6 @@
 mod channel;
 mod history;
+mod images;
 mod markdown;
 mod pump;
 mod sessions;
@@ -173,7 +174,16 @@ impl State {
         } else {
             Vec::new()
         };
-        let devices:Vec<_>=self.devices.values().map(|d|json!({"id":d.key.id,"name":d.name,"pending":d.grants.is_empty(),"check":d.check,"expires":d.expires,"lastSeen":d.last_seen,"grants":d.grants})).collect();
+        let devices:Vec<_>=self.devices.values().map(|d| {
+            let grants: Vec<_> = d.grants.iter().map(|g| {
+                let mut value = json!(g);
+                if let Some(folder) = &g.images.folder {
+                    value["imageFolder"] = json!(folder.path);
+                }
+                value
+            }).collect();
+            json!({"id":d.key.id,"name":d.name,"pending":d.grants.is_empty(),"check":d.check,"expires":d.expires,"lastSeen":d.last_seen,"grants":grants})
+        }).collect();
         Ok(
             json!({"enabled":self.enabled(),"connected":self.connected,"space":deployment.map(|d|&d.space),"sha":deployment.map(|d|&d.sha),"url":deployment.map(|d|format!("https://huggingface.co/spaces/{}",d.space)),"issue":self.issue,"devices":devices,"sessions":sessions,"inviteExpires":self.invite.as_ref().map(|i|i.1)}),
         )
@@ -186,6 +196,8 @@ impl State {
             steer: bool,
             #[serde(default)]
             history: bool,
+            #[serde(rename = "imageFolder")]
+            folder: Option<String>,
         }
         let hours = match body.get("hours") {
             None => 24,
@@ -211,7 +223,13 @@ impl State {
                             .is_some_and(|a| !p.history || a.history)
                 })
                 .ok_or_else(|| Error::conflict("Session changed. Review access again."))?;
-            grants.push(Grant::new(live.swap_remove(index), p.steer, p.history));
+            let mut grant = Grant::new(live.swap_remove(index), p.steer, p.history);
+            grant.images.folder = p
+                .folder
+                .as_deref()
+                .map(images::Folder::approve)
+                .transpose()?;
+            grants.push(grant);
         }
         let device_id = text(body, "id", 32)?;
         let device = self
@@ -322,6 +340,31 @@ pub(super) async fn control(
             state.generation += 1;
         }
         "cancel" => state.invite = None,
+        "images" => {
+            let device = text(&body, "id", 32)?;
+            let session = text(&body, "session", 64)?;
+            let folder = if body["imageFolder"].is_null() {
+                None
+            } else {
+                Some(images::Folder::approve(text(&body, "imageFolder", 2048)?)?)
+            };
+            let grant = state
+                .devices
+                .get_mut(device)
+                .and_then(|d| d.grant(session))
+                .ok_or_else(|| Error::conflict("Session not shared with this browser"))?;
+            let old = std::mem::replace(&mut grant.images.folder, folder);
+            let saved = remote.save(state.deployment.as_ref().unwrap(), state.devices.values());
+            let browser = state.devices.get_mut(device).unwrap();
+            let grant = browser.grant(session).unwrap();
+            if let Err(error) = saved {
+                grant.images.folder = old;
+                return Err(error);
+            }
+            grant.images.clear();
+            browser.revision = id();
+            state.cancel_read(device, session);
+        }
         "history" => {
             let device = text(&body, "id", 32)?;
             let session = text(&body, "session", 64)?;
@@ -349,11 +392,13 @@ pub(super) async fn control(
                 .ok_or_else(|| Error::conflict("Session not shared with this browser"))?;
             if grant.history != history {
                 grant.history = history;
+                let folder = grant.images.folder.take();
                 let saved = remote.save(state.deployment.as_ref().unwrap(), state.devices.values());
                 let browser = state.devices.get_mut(device).unwrap();
                 let grant = browser.grant(session).unwrap();
                 if let Err(error) = saved {
                     grant.history = !history;
+                    grant.images.folder = folder;
                     return Err(error);
                 }
                 grant.clear_shared_content();

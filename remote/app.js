@@ -221,6 +221,110 @@ const sourceText = new WeakMap();
 const blocks = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'ol', 'ul',
   'li', 'table', 'tr', 'th', 'td', 'strong', 'em', 'del', 'span']);
 
+const mobile = matchMedia('(max-width: 899px)');
+const info = $('info-dialog');
+const preview = $('preview-dialog');
+let previewSource;
+$('details').onclick = () => {
+  $('full-thread').textContent = $('thread').textContent;
+  $('full-session').textContent = $('session').textContent;
+  $('info-expiry').textContent = $('expires').textContent;
+  $('info-content').append($('session-info'));
+  info.showModal();
+};
+$('close-info').onclick = () => info.close();
+info.onclose = () => {
+  document.querySelector('.heading').append($('session-info'));
+  for (const id of ['full-thread', 'full-session', 'info-expiry']) $(id).textContent = '';
+};
+$('close-preview').onclick = () => preview.close();
+preview.onclose = () => {
+  previewSource = undefined;
+  $('preview-title').textContent = '';
+  $('full-image').replaceChildren();
+};
+
+function positionLatest() {
+  if (mobile.matches) $('details').before($('latest'));
+  else $('history-title').after($('latest'));
+  if (current && !current.history) (mobile.matches ? $('session-info') : $('activity-heading')).append(copyReply);
+  info.close();
+}
+mobile.onchange = positionLatest;
+positionLatest();
+
+let imageQueue = Promise.resolve();
+const imageObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    imageObserver.unobserve(entry.target);
+    imageQueue = imageQueue.then(() => loadImage(entry.target));
+  }
+});
+
+async function loadImage(card) {
+  const {session, image} = card.dataset;
+  if (!card.isConnected || current?.session !== session) return;
+  const controller = new AbortController();
+  const caption = card.querySelector('.hint');
+  caption.textContent = 'Loading preview…';
+  try {
+    const result = await exchange(device, {op:'image', session, image}, controller);
+    if (!card.isConnected || current?.session !== session) return;
+    if (typeof result.image !== 'string' || !/^data:image\/(?:png|jpeg);base64,/.test(result.image)) {
+      caption.textContent = 'Preview unavailable';
+      return;
+    }
+    const img = node('img');
+    img.src = result.image;
+    img.alt = card.querySelector('span').textContent;
+    img.width = Number(card.dataset.width) || 640;
+    await img.decode();
+    if (!card.isConnected || current?.session !== session) return;
+    const button = node('button');
+    button.type = 'button';
+    button.setAttribute('aria-label', `Enlarge ${img.alt}`);
+    button.append(img);
+    button.onclick = event => {
+      event.preventDefault();
+      previewSource = card;
+      $('preview-title').textContent = img.alt;
+      const full = img.cloneNode();
+      full.removeAttribute('width');
+      $('full-image').replaceChildren(full);
+      preview.showModal();
+    };
+    card.prepend(button);
+    caption.textContent = 'Enlarge';
+    caption.setAttribute('aria-hidden', 'true');
+    button.append(caption);
+  } catch {
+    caption.textContent = 'Preview unavailable';
+  }
+}
+
+function imageCard([, image, alt, width]) {
+  const card = node('span', undefined, 'artifact');
+  card.append(node('span', alt || 'Image'), node('span', image ? 'Image preview' : 'Image not shared', 'hint'));
+  if (image && current?.imageAccess) {
+    card.dataset.session = current.session;
+    card.dataset.image = image;
+    if (width) card.dataset.width = width;
+    imageObserver.observe(card);
+  }
+  return card;
+}
+
+new MutationObserver(records => {
+  for (const record of records) {
+    for (const child of record.removedNodes) {
+      if (child.nodeType !== Node.ELEMENT_NODE || child.isConnected) continue;
+      for (const card of child.querySelectorAll('.artifact')) imageObserver.unobserve(card);
+    }
+  }
+  if (previewSource && !previewSource.isConnected) preview.close();
+}).observe($('conversation'), {childList:true, subtree:true});
+
 function messageBody(article, message) {
   sourceText.set(article, message.text);
   if (!message.markdown) return node('p', message.text);
@@ -233,6 +337,10 @@ function messageBody(article, message) {
       parent = parent.parentElement;
     } else {
       const [tag, value] = token;
+      if (tag === 'image') {
+        parent.append(imageCard(token));
+        continue;
+      }
       if (tag === 'code' || tag === 'br' || tag === 'hr') {
         parent.append(node(tag, value));
         continue;
@@ -268,12 +376,15 @@ function renderActivity(draft) {
     if (!current.receipts.some(r => r.nonce === local.nonce)) entries.push(local);
   }
   entries.sort((a, b) => b.at - a.at || (b.seq ?? 0) - (a.seq ?? 0));
+  const replies = new Map(Array.from($('activity').querySelectorAll('.reply'), item => [item.dataset.seq, item]));
   $('activity').replaceChildren(...entries.map(item => {
     const receipt = typeof item.nonce === 'string';
+    if (!receipt && replies.has(String(item.seq))) return replies.get(String(item.seq));
     const article = node('article', undefined, receipt ? 'receipt' : 'reply panel');
+    if (!receipt) article.dataset.seq = item.seq;
     if (receipt) article.dataset.status = item.status;
     const heading = node('div', undefined, 'row');
-    heading.append(node('strong', receipt ? `Instruction: ${statuses[item.status]}` : 'Assistant reply'), node('time', time.format(item.at)));
+    heading.append(node('strong', receipt ? `Instruction: ${statuses[item.status]}` : 'Assistant'), node('time', messageTime(item.at)));
     article.append(heading);
     if (!current.history) article.append(receipt ? node('p', item.body) : messageBody(article, item));
     return article;
@@ -327,9 +438,7 @@ function toggle(id, open) {
   $(id).setAttribute('aria-expanded', String(open));
 }
 
-for (const id of ['details', 'shortcuts']) {
-  $(id).onclick = () => toggle(id, $(id).getAttribute('aria-expanded') !== 'true');
-}
+$('shortcuts').onclick = () => toggle('shortcuts', $('shortcuts').getAttribute('aria-expanded') !== 'true');
 
 function showChat(open) {
   $('conversation').classList.toggle('view-chat', open);
@@ -342,16 +451,22 @@ function selectHistory() {
   const enabled = current?.history === true;
   const session = enabled && current.state !== 'disconnected' ? current.session : undefined;
   document.body.classList.toggle('reading', enabled);
+  document.body.classList.toggle('in-session', !!current);
   $('history').hidden = !enabled;
   $('limited').hidden = !current || enabled || current.state === 'disconnected';
   $('activity-heading').hidden = enabled;
-  const heading = enabled ? $('session-info') : $('activity-heading');
+  const heading = enabled || mobile.matches ? $('session-info') : $('activity-heading');
   if (copyReply.parentElement !== heading) heading.append(copyReply);
-  if (session !== chat?.session) {
-    chat = session ? {session} : undefined;
+  if (session !== chat?.session || (session && current.imageAccess !== chat?.imageAccess)) {
+    chat = session ? {session, imageAccess:current.imageAccess} : undefined;
     clearHistory(session ? 'Waiting for the conversation…' : '');
   }
   if (enabled && !session) $('history-status').textContent = 'Session disconnected. Waiting for a live conversation…';
+}
+
+const clockTime = new Intl.DateTimeFormat(undefined, {timeStyle:'short'});
+function messageTime(at) {
+  return new Date(at).toDateString() === new Date().toDateString() ? clockTime.format(at) : time.format(at);
 }
 
 function messageNode(message) {
@@ -359,7 +474,9 @@ function messageNode(message) {
   article.dataset.id = message.id;
   article.dataset.role = message.role;
   const heading = node('div', undefined, 'row');
-  heading.append(node('strong', message.role === 'user' ? 'You' : 'Assistant'), node('time', time.format(message.at)));
+  const stamp = node('time', messageTime(message.at));
+  stamp.title = time.format(message.at);
+  heading.append(node('strong', message.role === 'user' ? 'You' : 'Assistant'), stamp);
   article.append(heading, messageBody(article, message));
   if (message.clipped) article.append(node('span', 'Message clipped', 'warning'));
   return article;
@@ -386,7 +503,9 @@ function followLatest() {
 
 $('latest').onclick = jumpToLatest;
 timeline.onscroll = trackPosition;
-new ResizeObserver(followLatest).observe(timeline);
+const resize = new ResizeObserver(followLatest);
+resize.observe(timeline);
+resize.observe(messages);
 
 $('earlier').onclick = () => {
   chat.before = messages.firstElementChild.dataset.id;
@@ -411,7 +530,7 @@ function mergeLatest(page) {
     const m = page.messages[i];
     const previous = cursor.previousElementSibling;
     if (sourceText.get(cursor) !== m.text || !!cursor.querySelector('.warning') !== m.clipped ||
-        cursor.dataset.role !== m.role || cursor.querySelector('time').textContent !== time.format(m.at)) {
+        cursor.dataset.role !== m.role || cursor.querySelector('time').textContent !== messageTime(m.at)) {
       cursor.replaceWith(messageNode(m));
     }
     cursor = previous;
@@ -595,7 +714,7 @@ function applyQuestion(next) {
     $('question-fields').replaceChildren(question.content);
     $('ask').hidden = false;
     showChat(false);
-    toggle('details', false);
+    info.close();
     $('controls').scrollTop = 0;
     $('question-body').scrollTop = 0;
     answerControls();
@@ -671,6 +790,8 @@ function controls() {
   $('quick').hidden = $('draft').readOnly;
   $('shortcuts').disabled = $('draft').readOnly;
   $('send').querySelector('span').textContent = sending ? 'Sending…' : 'Steer session';
+  $('send').setAttribute('aria-label', sending ? 'Sending…' : 'Steer session');
+  $('send').setAttribute('aria-busy', String(!!sending));
   $('send').disabled = $('draft').readOnly || !$('ask').hidden || !body || !!warning || !canSteer() || !fullAt;
 }
 
@@ -684,11 +805,12 @@ function renderMode() {
   if ($('phase').textContent !== phase) $('phase').textContent = phase;
   $('state').className = `state ${asking ? 'waiting' : current.state}`;
   $('switch-question').hidden = !asking;
+  $('readonly').hidden = current.steer;
   updateDuration();
   $('notice').textContent = chat?.notice || '';
   $('permission').textContent = asking ? 'Answer here or on your computer. Approvals stay on your computer.' :
     waiting ? 'Check your computer. Approvals and plans can only be handled there.' :
-    !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
+    !current.steer ? 'This browser cannot send instructions or answer questions.' : !canSteer() ? 'Steering unavailable' :
     current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.';
   $('composer').hidden = asking || (!current.steer && !draftFor(current).text);
   $('controls').hidden = !asking && $('composer').hidden;
@@ -698,10 +820,14 @@ function renderMode() {
 function render() {
   const target = new URLSearchParams(location.hash.slice(1));
   const detail = target.has('thread') || target.has('session');
-  const previous = current?.link;
+  const previous = current;
   current = view?.sessions.find(s => s.link === target.get('session'));
-  if (previous !== current?.link) {
-    toggle('details', false);
+  if (previous?.session !== current?.session || previous?.link !== current?.link ||
+      previous?.imageAccess !== current?.imageAccess || previous?.history !== current?.history) {
+    info.close();
+    preview.close();
+    $('activity').replaceChildren();
+    $('limited').open = false;
     toggle('shortcuts', false);
   }
   selectHistory();

@@ -59,6 +59,47 @@ impl Remote {
         let request = device.key.open(frame)?;
         device.last_seen = now();
         let mut conversation = None;
+        if request["op"] == "image" {
+            let session = text(&request, "session", 64).ok()?;
+            let key = text(&request, "image", 64).ok()?;
+            let Some((folder, name)) = device
+                .grant(session)
+                .filter(|g| g.connected)
+                .and_then(|g| g.images.lookup(key))
+            else {
+                return device.key.respond(frame, &json!({"unavailable":true}));
+            };
+            let folder = folder.clone();
+            let name = name.to_owned();
+            drop(state);
+            let image = tokio::task::spawn_blocking(move || folder.preview(&name))
+                .await
+                .ok()?
+                .ok();
+            state = self.state.lock().await;
+            state.expire();
+            if state.generation != generation {
+                return None;
+            }
+            let device = state.devices.get_mut(&frame.id)?;
+            let allowed = device
+                .grant(session)
+                .filter(|g| g.connected)
+                .is_some_and(|g| g.images.lookup(key).is_some())
+                && sessions::live(app)
+                    .await
+                    .ok()?
+                    .iter()
+                    .any(|s| s.session == session);
+            return device.key.respond(
+                frame,
+                &if allowed {
+                    json!({"image":image})
+                } else {
+                    json!({"unavailable":true})
+                },
+            );
+        }
         let answering = request["op"] == "answer";
         let query = if answering {
             &request
@@ -173,9 +214,16 @@ impl Remote {
                 page.as_object_mut()?.remove("question");
             }
             grant.question = page["question"]["id"].as_str().map(str::to_owned);
+            if page["reset"] == true || page["unavailable"] == true {
+                grant.images.clear();
+            } else if page["before"].is_null()
+                && let Some(messages) = page["messages"].as_array()
+            {
+                grant.images.follow(messages);
+            }
             result["conversation"] = page;
         }
-        super::markdown::render(&mut result);
+        super::markdown::render(&mut result, device);
         device.key.respond(frame, &result)
     }
 }

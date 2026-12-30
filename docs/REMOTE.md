@@ -42,9 +42,15 @@ If your phone says **New answers only**, open **Remote** on your computer. Under
 
 Open a shared session to see the latest messages in order. Load earlier messages as needed. While the page is open, it checks the live omp session for changes every few seconds. Reloading or reconnecting fetches the latest page from the same session. A pending steering receipt isn't a second copy of your prompt. The conversation shows what omp actually recorded.
 
-Remote displays Markdown in the conversation and in new replies. **Copy last reply** copies the original Markdown. HTML stays plain text, images are not downloaded and only HTTP and HTTPS links open in a new tab.
+Remote displays Markdown in the conversation and in new replies. **Copy last reply** copies the original Markdown. Only HTTP and HTTPS links open in a new tab. Remote recognizes simple `<img>` tags and Markdown images without executing HTML or fetching external images.
 
-Only text from user messages and finished assistant answers is shared. No drafts, hidden reasoning, tool calls, raw tool results, private briefings or attachment files are included. Visible text can still contain sensitive information. Each message is limited to 16 KiB. Pages contain up to 24 messages within 64 KiB. `/clear` resets the shared conversation. A fork needs separate approval and excludes inherited history. When omp cannot identify where inherited messages end, sharing starts at attachment.
+### Share image previews
+
+Images are off by default. On your computer, open **Remote**, choose **Share image previews** for that browser and session, and enter the absolute path to a dedicated folder. For example, choose `/path/to/project/screenshots` for an assistant reply containing `![Preview](screenshots/preview.png)`. Tap a preview to enlarge it.
+
+Any PNG, JPEG or WebP directly inside that folder, including future files, can be shown if the assistant references it. Use a folder without sensitive images. Remote sends a resized preview of the current file, not a snapshot of the file when the reply was written. It skips links, hidden files, images over 16 MiB and images wider or taller than 8192 pixels. **Stop sharing images** or changing the conversation permission stops access. Neither can recall previews already received.
+
+Apart from these optional previews, only text from user messages and finished assistant answers is shared. No drafts, hidden reasoning, tool calls, raw tool results, private briefings or attachment files are included. Visible text can still contain sensitive information. Each message is limited to 16 KiB. Pages contain up to 24 messages within 64 KiB. `/clear` resets the shared conversation. A fork needs separate approval and excludes inherited history. When omp cannot identify where inherited messages end, sharing starts at attachment.
 
 ## Disconnect or recover
 
