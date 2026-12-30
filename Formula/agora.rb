@@ -1,8 +1,8 @@
 class Agora < Formula
   desc "Local workspace for coding agents and their human operator"
   homepage "https://github.com/dwarez/agora"
-  url "git@github.com:dwarez/agora.git", using: :git, revision: "2c61783a145268bf97e76849c0b3a551adea5ed2"
-  version "0.1.0-dev.2"
+  url "git@github.com:dwarez/agora.git", using: :git, revision: "713f4b0a4d4bdb95d1f5c12c075d30d7463a46fc"
+  version "0.1.0-rc.1"
   license "Apache-2.0"
   head "git@github.com:dwarez/agora.git", using: :git, branch: "main"
 
@@ -35,7 +35,12 @@ class Agora < Formula
   end
 
   test do
-    assert_match "agora 0.1.0", shell_output("#{bin}/agora --version")
+    output = shell_output("#{bin}/agora --version").strip
+    if build.head?
+      assert_match(/^agora \d+\.\d+\.\d+/, output)
+    else
+      assert_equal "agora #{version}", output
+    end
     system "codesign", "--verify", "--strict", libexec/"macos/Agora.app"
   end
 end
