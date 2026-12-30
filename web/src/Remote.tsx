@@ -46,10 +46,10 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     }
     return Array.from(groups);
   }, [sessions]);
-  function select(session: string, access?: { steer?: boolean; history?: boolean }) {
+  function select(session: string, history?: boolean, steer = selection.get(session)?.steer ?? false) {
     const next = new Map(selection);
-    if (!access) next.delete(session);
-    else next.set(session, { steer: false, history: false, ...selection.get(session), ...access });
+    if (history === undefined) next.delete(session);
+    else next.set(session, { history, steer });
     setSelection(next);
   }
   const changed = Array.from(selection).some(([id, access]) => !sessions.some(item =>
@@ -65,24 +65,33 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
         onChange={event => setVerified(event.target.checked)} />
       <span>I see <code className="remote-check" data-testid="remote-check">{device.check}</code> on the other screen. Reject the request if the digits don’t match.</span>
     </label>
-    <p>Choose up to four live sessions. By default the browser sees activity and new answers only. Sharing conversation history also shows your prompts and earlier answers, including text from before you linked the session. Both can contain secrets.</p>
+    <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes earlier and new prompts and answers, even from before you linked omp. <strong>New answers only</strong> starts empty and never shows your terminal prompts. Both can contain secrets.</p>
     {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> locally and reload a linked omp session.</p>}
     {threads.map(([thread, items]) => <section key={thread} className="stack" data-thread={thread}>
       <strong>{items[0].title}</strong>
-      {items.map(({ session, name, historyAvailable }) => <div key={session} className="row between" data-session={session}>
-        <label className="row"><input type="checkbox" data-testid="remote-view"
-          disabled={busy || (selection.size >= 4 && !selection.has(session))} checked={selection.has(session)}
-          onChange={event => select(session, event.target.checked ? {} : undefined)} />
-          Share {name}
-        </label>
-        {historyAvailable ? <label className="row"><input type="checkbox" data-testid="remote-history" aria-label={`Share conversation history for ${name}`}
-          disabled={busy || !selection.has(session)} checked={!!selection.get(session)?.history}
-          onChange={event => select(session, { history: event.target.checked })} />Share conversation history</label>
-          : <span className="hint">Update and reload omp for history.</span>}
-        <label className="row"><input type="checkbox" data-testid="remote-steer" aria-label={`Allow steering ${name}`}
-          disabled={busy || !selection.has(session)} checked={!!selection.get(session)?.steer}
-          onChange={event => select(session, { steer: event.target.checked })} />Allow steering</label>
-      </div>)}
+      {items.map(({ session, name, historyAvailable }) => {
+        const access = selection.get(session);
+        const disabled = busy || (selection.size >= 4 && !access);
+        return <div key={session} className="stack panel pad" data-session={session}>
+          <div className="row between">
+            <strong>{name}</strong>
+            <label className="row"><input type="checkbox" data-testid="remote-steer" aria-label={`Allow steering ${name}`}
+              disabled={busy || !access} checked={!!access?.steer}
+              onChange={event => select(session, access?.history, event.target.checked)} />Allow steering</label>
+          </div>
+          <div className="row" role="radiogroup" aria-label={`Share ${name}`}>
+            <label className="choice"><input type="radio" name={session} data-testid="remote-history"
+              disabled={disabled || !historyAvailable} checked={access?.history === true}
+              onChange={() => select(session, true)} />Conversation</label>
+            <label className="choice"><input type="radio" name={session} data-testid="remote-view"
+              disabled={disabled} checked={access?.history === false}
+              onChange={() => select(session, false)} />New answers only</label>
+            <label className="choice"><input type="radio" name={session} disabled={busy} checked={!access}
+              onChange={() => select(session)} />Don’t share</label>
+          </div>
+          {!historyAvailable && <span className="hint">Run agora omp-install and /reload in omp to share the conversation.</span>}
+        </div>;
+      })}
     </section>)}
     {changed && <div role="alert" className="notice row">A selected session is no longer live.
       <button onClick={() => setSelection(new Map())}>Reset selection</button>
@@ -97,7 +106,7 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
   </section>;
 }
 
-function Browser({ device, busy, run }: Controls) {
+function Browser({ device, busy, run, sessions }: Controls & { sessions: RemoteSession[] }) {
   return <article className="stack panel pad" data-device={device.id}>
     <div className="row between">
       <strong><bdi>{device.name}</bdi></strong>
@@ -107,11 +116,24 @@ function Browser({ device, busy, run }: Controls) {
       <span>Last seen {device.lastSeen ? <Time at={device.lastSeen} /> : 'never'}</span>
       <span>Expires <Time at={device.expires} /></span>
     </div>
-    {device.grants.map(grant => <div className="row" key={grant.session} data-session={grant.session}>
-      <span className={grant.steer ? 'tag warning' : 'tag'}>{grant.steer ? 'View and steer' : 'View only'}</span>
-      {grant.history && <span className="tag">Conversation history</span>}
-      <span>{grant.title} / {grant.name}</span>
-    </div>)}
+    {device.grants.map(grant => {
+      const session = sessions.find(s => s.session === grant.session);
+      return <div className="stack" key={grant.session} data-session={grant.session}>
+        <div className="row">
+          <strong>{grant.title} / {grant.name}</strong>
+          <span className="tag">{grant.history ? 'Conversation' : 'New answers only'}</span>
+          {grant.steer && <span className="tag warning">Can steer</span>}
+        </div>
+        {session?.historyAvailable || grant.history ? <div className="row between">
+          <span className="hint">{grant.history ? 'Stopping history keeps new answers and steering permissions unchanged.' :
+            'Sharing includes your earlier prompts and answers, which may contain secrets.'}</span>
+          <button data-testid="remote-change-history" disabled={busy}
+            onClick={() => run({ action: 'history', id: device.id, session: grant.session, history: !grant.history })}>
+            {grant.history ? 'Stop sharing history' : 'Share conversation'}
+          </button>
+        </div> : <span className="hint">{session ? 'Update and reload omp for history.' : 'Session disconnected.'}</span>}
+      </div>;
+    })}
   </article>;
 }
 
@@ -176,7 +198,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       </>}
       <h2>Paired browsers</h2>
       {!paired.length && <p>No paired browsers.</p>}
-      {paired.map(device => <Browser key={device.id} device={device} busy={busy} run={command.mutate} />)}
+      {paired.map(device => <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} />)}
       <p>Access lasts up to 24 hours or until the local service restarts. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
       <div className="row between">
         <span className="hint">Turn off access for all browsers without stopping local work.</span>

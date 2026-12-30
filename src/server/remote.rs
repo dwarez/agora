@@ -295,6 +295,37 @@ pub(super) async fn control(
             state.generation += 1;
         }
         "cancel" => state.invite = None,
+        "history" => {
+            let device = text(&body, "id", 32)?;
+            let session = text(&body, "session", 64)?;
+            let history = body["history"]
+                .as_bool()
+                .ok_or_else(|| Error::bad("Choose a conversation permission"))?;
+            if history
+                && (!state.activity.get(session).is_some_and(|a| a.history)
+                    || !sessions::live(&app)
+                        .await?
+                        .iter()
+                        .any(|s| s.session == session))
+            {
+                return Err(Error::conflict(
+                    "Conversation unavailable. Check the linked omp session.",
+                ));
+            }
+            let browser = state
+                .devices
+                .get_mut(device)
+                .filter(|d| d.expires > now())
+                .ok_or_else(|| Error::conflict("Browser access ended"))?;
+            let grant = browser
+                .grant(session)
+                .ok_or_else(|| Error::conflict("Session not shared with this browser"))?;
+            grant.set_history(history);
+            browser.revision = id();
+            if !history {
+                state.cancel_read(device, session);
+            }
+        }
         "revoke" => {
             state.devices.remove(text(&body, "id", 32)?);
         }

@@ -133,7 +133,7 @@ function renderList() {
     const meta = node('div', undefined, 'row meta');
     meta.append(node('span', states[s.state], `state ${s.state}`), node('time', time.format(s.updated)));
     const access = s.steer ? 'Can steer' : 'View only';
-    link.append(heading, meta, node('span', s.history ? `${access} · Conversation` : access, 'hint'));
+    link.append(heading, meta, node('span', `${s.history ? 'Conversation' : 'New answers only'}, ${access}`, 'hint'));
     groups.get(s.thread).append(link);
   }
   $('sessions').replaceChildren(...groups.values());
@@ -163,7 +163,7 @@ function renderActivity(draft) {
     return article;
   }));
   $('activity').hidden = current.history && !entries.length;
-  if (!current.history && !entries.length) $('activity').append(node('p', 'No shared replies or instructions yet.'));
+  if (!current.history && !entries.length) $('activity').append(node('p', 'Answers to turns started after sharing will appear here.'));
 }
 
 const timeline = $('timeline');
@@ -185,6 +185,7 @@ function selectHistory() {
   const session = enabled && current.state !== 'disconnected' ? current.session : undefined;
   document.body.classList.toggle('reading', enabled);
   $('history').hidden = !enabled;
+  $('limited').hidden = !current || enabled || current.state === 'disconnected';
   $('activity-heading').hidden = enabled;
   if (session !== chat?.session) {
     chat = session ? {session} : undefined;

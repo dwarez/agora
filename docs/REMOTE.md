@@ -16,13 +16,15 @@ Choose **Pair a browser**. Open the private Space in the other browser and sign 
 
 Give the browser a name and compare all six digits on the two screens. If they differ, reject the request. Otherwise select up to four live sessions, choose permissions and approve locally. Invitations and pending requests each expire after five minutes. Up to eight browsers may be paired. Use a personal browser, not a shared device.
 
-- **Share** shows activity and final assistant replies from new turns. Without history, each grant holds up to 12 replies within 32 KiB and the last four steering receipts for that session.
-- **Share conversation history** includes your earlier prompts and completed answers from this conversation, even from before you attached Agora. It also shows new prompts typed at the terminal or sent from a phone. Choose it separately for each browser and session. Leave it off if earlier messages contain secrets.
+- **Conversation** shows earlier prompts and completed answers, even from before you attached Agora. It also shows new prompts typed at the terminal or sent from a phone. Choose this to pick up where you left off. Avoid sharing if earlier messages contain secrets.
+- **New answers only** starts empty. It shows activity, final assistant replies from new turns and your phone’s instructions, not earlier messages or terminal prompts. Each grant holds up to 12 replies within 32 KiB and the last four steering receipts for that session.
 - **Allow steering** lets the browser act as you in that session. An instruction can redirect work or start a model turn, use the agent's tools and access files or paid services outside Agora's budget. Local approval prompts still need someone at the computer.
 
 Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
 
 ## Reading the conversation
+
+If your phone says **New answers only**, open **Remote** on your computer. Under **Paired browsers**, find that browser and session and choose **Share conversation**. The conversation appears on the phone without a reload or new pairing. **Stop sharing history** switches back to new answers only. Neither choice changes steering access.
 
 Open a shared session to see the latest messages in order. Load earlier messages as needed. While the page is open, it checks the live omp session for changes every few seconds. Reloading or reconnecting fetches the latest page from the same session. A pending steering receipt isn't a second copy of your prompt. The conversation shows what omp actually recorded.
 

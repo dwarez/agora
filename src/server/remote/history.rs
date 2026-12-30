@@ -13,10 +13,20 @@ pub(super) struct Read {
     session: String,
     id: String,
     request: Option<Value>,
-    reply: oneshot::Sender<Value>,
+    reply: Option<oneshot::Sender<Value>>,
 }
 
 impl State {
+    pub(super) fn cancel_read(&mut self, device: &str, session: &str) {
+        if self
+            .read
+            .as_ref()
+            .is_some_and(|r| r.session == session && r.device == device)
+        {
+            self.read = None;
+        }
+    }
+
     fn allowed(&self, device: &str, session: &str) -> bool {
         self.devices
             .get(device)
@@ -72,18 +82,20 @@ impl Remote {
                     session: session.into(),
                     id,
                     request: Some(args),
-                    reply,
+                    reply: Some(reply),
                 });
                 drop(state);
                 self.reading.notify_waiters();
                 let result = time::timeout(Duration::from_millis(1500), result).await;
                 state = self.state.lock().await;
-                state.read = None;
                 state.expire();
-                if state.generation != generation || !state.allowed(&frame.id, session) {
+                if state.generation != generation {
                     return None;
                 }
-                if let Ok(Ok(response)) = result {
+                if state.read.take().is_some()
+                    && state.allowed(&frame.id, session)
+                    && let Ok(Ok(response)) = result
+                {
                     page = response;
                 }
             }
@@ -125,7 +137,7 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
         if let Some(read) = state
             .read
             .as_ref()
-            .filter(|r| r.session == conn && !r.reply.is_closed())
+            .filter(|r| r.session == conn && r.reply.as_ref().is_some_and(|tx| !tx.is_closed()))
         {
             if !state.allowed(&read.device, conn) {
                 return Err(Error::conflict("History grant expired"));
@@ -137,8 +149,8 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
                 }
             } else if read.request.is_none() && body["id"] == read.id {
                 validate(&body["page"])?;
-                let read = state.read.take().unwrap();
-                let _ = read.reply.send(body["page"].clone());
+                let read = state.read.as_mut().unwrap();
+                let _ = read.reply.take().unwrap().send(body["page"].clone());
                 return Ok(json!({"ok":true}));
             }
         }

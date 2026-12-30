@@ -86,6 +86,15 @@ impl Grant {
         }
     }
 
+    pub(super) fn set_history(&mut self, history: bool) {
+        if self.history != history {
+            self.history = history;
+            self.turn = None;
+            self.replies.clear();
+            self.gap = false;
+        }
+    }
+
     fn answer(&mut self, body: &Value, seq: u64) -> Result<()> {
         if self.turn.is_none() || self.turn.as_deref() != body["turn"].as_str() {
             return Ok(());

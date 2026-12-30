@@ -253,6 +253,7 @@ export type RemoteInvite = { code: string; expires: number };
 export type RemoteCommand =
   | { action: 'invite' | 'cancel' | 'disable' }
   | { action: 'approve'; id: string; grants: RemoteGrant[] }
+  | { action: 'history'; id: string; session: string; history: boolean }
   | { action: 'revoke'; id: string };
 
 export class ApiError extends Error {
