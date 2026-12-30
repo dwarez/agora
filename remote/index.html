@@ -56,6 +56,12 @@
             <h1 id="session"></h1>
             <div class="row meta"><span id="state"></span><span id="updated"></span></div>
             <p id="permission" class="hint"></p>
+            <dl id="metrics" hidden>
+              <div><dt>Cost (USD)</dt><dd id="cost"></dd></div>
+              <div><dt>Elapsed</dt><dd id="elapsed"></dd></div>
+              <div><dt>Context</dt><dd id="context"></dd></div>
+              <div><dt>Total</dt><dd id="tokens"></dd></div>
+            </dl>
           </div>
           <section id="limited" class="panel stack" hidden>
             <h2>New answers only</h2>
@@ -72,19 +78,43 @@
               <div id="messages" class="stack"></div>
             </div>
           </section>
-          <form id="composer" class="panel stack" autocomplete="off" hidden>
-            <label>Instruction
-              <textarea id="draft" required rows="3" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="What should this session do now?"></textarea>
-            </label>
-            <p id="feedback" class="warning" role="status"></p>
-            <div class="row">
-              <span class="hint">May use tools, access files and incur provider costs.</span>
-              <button id="send" class="primary" disabled>Steer session</button>
+          <div id="controls" hidden>
+            <div id="ask" hidden>
+              <form id="question" class="panel stack" aria-labelledby="question-title" autocomplete="off">
+                <h2 id="question-title">Question from session</h2>
+                <div id="question-body" class="stack">
+                  <p id="question-intro"></p>
+                  <fieldset id="question-fields"></fieldset>
+                </div>
+                <p class="warning" id="answer-error" role="alert"></p>
+                <button id="answer" class="primary" type="submit">Submit answer</button>
+              </form>
             </div>
-          </form>
-          <div id="activity-heading" class="row"><h2>Activity</h2><span class="hint">Newest first</span></div>
-          <p id="gap" class="warning" hidden>Some earlier replies are missing from this view.</p>
-          <div id="activity" class="stack"></div>
+            <form id="composer" class="panel stack" autocomplete="off" hidden>
+              <label>Instruction
+                <textarea id="draft" required rows="3" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="What should this session do now?"></textarea>
+              </label>
+              <div id="quick" role="group" aria-label="Add to draft">
+                <button type="button" data-prompt="Continue.">Continue</button>
+                <button type="button" data-prompt="Give me a status update, including any blockers.">Status update</button>
+                <button type="button" data-prompt="Summarize progress and list the next steps.">Summarize progress</button>
+              </div>
+              <p id="feedback" class="warning" role="status"></p>
+              <div class="row">
+                <span class="hint">May use tools, access files and incur provider costs.</span>
+                <button id="send" class="primary" disabled>Steer session</button>
+              </div>
+            </form>
+          </div>
+          <div id="updates" class="stack">
+            <div id="activity-heading" class="row">
+              <h2>Activity</h2>
+              <span class="hint">Newest first</span>
+              <button id="copy-reply" type="button" hidden>Copy last reply</button>
+            </div>
+            <p id="gap" class="warning" hidden>Some earlier replies are missing from this view.</p>
+            <div id="activity" class="stack"></div>
+          </div>
         </section>
       </div>
       <footer id="expires" class="hint"></footer>

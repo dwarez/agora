@@ -22,6 +22,14 @@ Give the browser a name and compare all six digits on the two screens. If they d
 
 Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
 
+## Answer questions and check progress
+
+Choose **Conversation** and **Allow steering** together to answer an agent’s open `ask` form. Pick one or several options, fill in any text fields and submit. The first answer wins, whether it comes from the terminal or a paired browser. The answer returns to the waiting tool in omp and reaches the model. It does not start a second turn. If delivery is uncertain, check the original session before trying again.
+
+Tool approvals, plan reviews and forms Remote cannot represent safely stay on the computer. Questions asked in ordinary chat can be answered in the instruction box. **Continue**, **Status update** and **Summarize progress** prepare an editable instruction. Nothing is sent until you submit it.
+
+Each shared session shows the usage totals available from omp: estimated cost in USD, elapsed time since the session started, total tokens and estimated context usage against the current window. Elapsed time includes idle time. These are session figures, not a provider invoice or an Agora budget. On wider screens you can read the conversation alongside the controls.
+
 ## Reading the conversation
 
 If your phone says **New answers only**, open **Remote** on your computer. Under **Paired browsers**, find that browser and session and choose **Share conversation**. The conversation appears on the phone without a reload or new pairing. **Stop sharing history** switches back to new answers only. Neither choice changes steering access.

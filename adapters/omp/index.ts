@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Agora, installBriefings } from "./client";
+import { RemoteQuestions } from "./questions";
 import { Assistance } from "./assist";
 import { installAutomatic, type Settings } from "./automatic";
 import { installPrivate } from "./private";
@@ -249,6 +250,7 @@ export default function agora(pi: ExtensionAPI) {
 function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
   if (!env.AGORA_THREAD && !env.AGORA_TOKEN) return;
   let client: Agora | undefined;
+  const questions = new RemoteQuestions();
   const assist = env.AGORA_ASSIST === "1" ? new Assistance() : undefined;
   if (assist) {
     pi.on("agent_view_changed", event => { assist.focused = event.agentId === undefined; });
@@ -269,7 +271,8 @@ function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
       if (!config) return;
       client = new Agora(config, ctx, session, pi, assist, async () => {
         await pi.setActiveTools(pi.getActiveTools().filter(name => !name.startsWith("agora_")));
-      });
+      }, questions);
+      questions.install(pi, ctx => client?.live(ctx));
     } catch (error) {
       ctx.ui.notify(`Agora disabled: ${error instanceof Error ? error.message : "invalid settings"}`, "warning");
       return;

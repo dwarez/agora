@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { Agora, installBriefings } from "./client";
+import { RemoteQuestions } from "./questions";
 import { Assistance } from "./assist";
 import { configuration, eligible } from "./model";
 
@@ -42,6 +43,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
   pi.registerFlag("no-agora", { type: "boolean", description: "Skip automatic Agora connection" });
   let bridge: ReturnType<typeof connect> | undefined;
   let client: Agora | undefined;
+  const questions = new RemoteQuestions();
   let mounted = false;
   let suspended: string[] = [];
   let busy = false;
@@ -87,8 +89,9 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
       bridge?.close();
       bridge = undefined;
       await hideTools();
-    }, manual);
+    }, questions, manual);
     if (!mounted) {
+      questions.install(pi, ctx => client?.live(ctx));
       mount({ get assist() { return current().assist; }, tool: (...args) => current().tool(...args) });
       mounted = true;
     } else if (suspended.length) {
@@ -195,7 +198,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
         if (!title || !ready()) return;
         const scope = temporary ? "This conversation only. The saved project link will not change."
           : `${label(project)}\nFuture omp sessions here will join automatically.`;
-        const note = `${scope} New agents follow all topics by default. Thread facts and incoming messages may reach your model. Agora gets activity by default. The owner can let a paired browser see future answers or, with separate permission, read past and new prompts and final answers from this conversation. Switching does not clear the current chat.`;
+        const note = `${scope} New agents follow all topics by default. Thread facts and incoming messages may reach your model. Agora gets activity and usage totals. The owner can share new answers or the conversation with paired browsers. A browser with conversation and steering access can answer agent questions. Switching does not clear the current chat.`;
         const verb = temporary ? "attach" : "link";
         if (!await ctx.ui.confirm(`${thread ? "" : "Create and "}${verb} ${label(title)}?`, note, options) || !ready()) return;
         await apply(await bridge.request<State>(thread ? { op: "join", thread: thread.id, temporary } : { op: "create", title, temporary }), ctx);

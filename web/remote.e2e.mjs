@@ -71,6 +71,64 @@ async function pair(agent, steer, history) {
 
 const entry = (id,role,text) => ({id, role, text, at:Date.now(), clipped:false});
 
+const metrics = {startedAt: Date.now()-120000, cost:1.25, context:1024, window:4096, tokens:7500};
+const question = {
+  id:crypto.randomUUID(), intro:'Choose a release',
+  fields:[
+    {type:'radio',name:'channel',label:'Channel',required:true,options:[{label:'Stable',value:'stable',selected:true},{label:'Preview',value:'preview'}]},
+    {type:'checkbox',name:'platform',label:'Platforms',options:[{label:'Linux',value:'linux'},{label:'Mac',value:'mac'}]},
+    {type:'textarea',name:'notes',label:'Note'},
+  ],
+};
+
+async function questionsFlow(agent, other) {
+  const session = agent.connection;
+  await agent.activity('waiting',{history:true,metrics});
+  await agent.invoke('remote_activity',{state:'waiting',seq:2,history:true,metrics:{...metrics,private:'forbidden'}},400);
+  const readOnly = await pair(agent,false,true);
+  const writable = await pair(agent,true,true);
+  const view = {op:'view',conversation:{session}};
+  const data = {channel:'preview',platform:['linux','mac'],notes:'Test first'};
+  const answer = {op:'answer',session,id:question.id,data};
+  const get = async (browser,allowed) => {
+    const pending = browser.phone(view);
+    const {request} = await agent.invoke('remote_history',{wait:true});
+    assert.equal(!!request.questions, allowed);
+    const response = {id:request.id,page:{revision:'questions',messages:[],more:false},question};
+    await agent.invoke('remote_history',{...response,question:{...question,html:'not a field'}},400);
+    await agent.invoke('remote_history',response);
+    const result = await pending;
+    assert.deepEqual(result.sessions[0].metrics,metrics);
+    assert.deepEqual(result.conversation.question,allowed ? question : undefined);
+    return result;
+  };
+  await get(readOnly,false);
+  assert((await readOnly.phone(answer)).error);
+  assert((await writable.phone(answer)).error);
+  const first = await get(writable,true);
+  assert((await writable.phone({...answer,id:'expired'})).error);
+  assert((await writable.phone({...answer,session:other.connection})).error);
+  assert((await writable.phone({...answer,data:{nested:{}}})).error);
+  assert((await writable.phone({...answer,data:{notes:'a'.repeat(12289)}})).error);
+  const pending = writable.phone(answer);
+  const {request} = await agent.invoke('remote_history',{wait:true});
+  assert.deepEqual(request.answer,{id:question.id,data});
+  await other.invoke('remote_history',{id:request.id,answered:true},409);
+  await agent.invoke('remote_history',{id:request.id,answered:true});
+  assert.deepEqual(await pending,{ok:true});
+  assert((await writable.phone(answer)).error);
+  await agent.activity('waiting',{history:true,metrics:{...metrics,cost:1.31}});
+  const updated = await writable.phone({op:'view',since:first.revision});
+  assert.equal(updated.sessions[0].metrics.cost,1.31);
+  assert(!JSON.stringify(await control('status')).includes(question.intro));
+  await agent.activity('waiting',{history:true,metrics});
+  await get(writable,true);
+  await agent.activity('finished',{history:true,metrics});
+  assert((await writable.phone(answer)).error);
+  await control('revoke',{id:writable.id});
+  await control('revoke',{id:readOnly.id});
+}
+
 async function historyFlow(agent, other, basic) {
   await agent.activity('idle', {history:true});
   const {phone,id} = await pair(agent,false,true);
@@ -162,10 +220,11 @@ async function browserFlow(agent, withHistory = false) {
       const repeated = entry('2','user',first.text);
       const answer = entry('3','assistant','All <b>clear</b>');
       const tail = {messages:[repeated,answer],revision:'3',more:true};
-      const respond = async (page, before) => {
+      const respond = async (page, before, form) => {
         const {request} = await agent.invoke('remote_history',{wait:true});
         assert.equal(request.before,before);
-        await agent.invoke('remote_history',{id:request.id,page});
+        if (form) assert(request.questions);
+        await agent.invoke('remote_history',{id:request.id,page,question:form});
       };
       await respond(tail);
       const rows = phone.locator('#messages .message p');
@@ -183,6 +242,42 @@ async function browserFlow(agent, withHistory = false) {
       await respond(tail);
       await phone.getByText(answer.text,{exact:true}).waitFor();
       assert.deepEqual(await rows.allTextContents(),[repeated.text,answer.text]);
+      await phone.getByRole('button',{name:'Continue',exact:true}).click();
+      assert.match(await phone.locator('#draft').inputValue(),/continue/i);
+      assert.equal((await agent.invoke('inbox',{kind:'steer'})).messages.length,0);
+      await phone.locator('#draft').fill('');
+      await agent.activity('waiting',{history:true,metrics});
+      await respond({unchanged:true},undefined,question);
+      await phone.locator('#question').waitFor();
+      assert.match(await phone.locator('#cost').innerText(),/1\.25/);
+      assert.equal((await phone.locator('#context').innerText()).replaceAll(',',''),'1024 / 4096 tokens (25%)');
+      await phone.locator('#question [name=channel][value=preview]').check();
+      await phone.locator('#question [name=platform][value=linux]').check();
+      await phone.locator('#question [name=platform][value=mac]').check();
+      await phone.locator('#question [name=notes]').fill('Ready');
+      for (const [width,height] of [[375,720],[820,1180],[1024,768],[1600,920]]) {
+        await phone.setViewportSize({width,height});
+        const bounds = await phone.evaluate(() => {
+          const chat = document.querySelector('#history').getBoundingClientRect();
+          const controls = document.querySelector('#controls').getBoundingClientRect();
+          return {fits:document.documentElement.scrollWidth <= innerWidth,apart:chat.right <= controls.left,width:chat.width};
+        });
+        assert(bounds.fits,`overflow at ${width}`);
+        if (width>=1024) {
+          assert(bounds.apart && bounds.width>400, `layout at ${width}`);
+          const button = await phone.locator('#answer').boundingBox();
+          assert(button.y >= 0 && button.y + button.height <= height, `submit outside viewport at ${width}`);
+        }
+      }
+      await respond({unchanged:true},undefined,question);
+      assert.equal(await phone.locator('#question [name=notes]').inputValue(),'Ready');
+      await phone.locator('#answer').click();
+      const reply = (await agent.invoke('remote_history',{wait:true})).request;
+      assert.deepEqual(reply.answer,{id:question.id,data:{channel:'preview',platform:['linux','mac'],notes:'Ready'}});
+      await agent.invoke('remote_history',{id:reply.id,answered:true});
+      await agent.activity('working',{history:true,metrics});
+      await respond({unchanged:true});
+      await phone.locator('#question').waitFor({state:'hidden'});
       await local('change-history').click();
       await phone.getByText('New answers only',{exact:true}).waitFor();
       assert.equal(await rows.count(),0);
@@ -305,6 +400,8 @@ try {
   assert.equal(gone.state,'disconnected');
   assert.equal(gone.receipts[0].status,'expired');
   await control('revoke',{id:second.id});
+  const interactive = await session('Questions','Planner');
+  await questionsFlow(interactive,hidden);
   if (process.env.AGORA_TEST_CHROME) {
     const browserAgent = await session('Mobile','Agent');
     await browserAgent.activity('idle',{history:true});

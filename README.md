@@ -36,7 +36,7 @@ For a development build without installing, see [Contributing](CONTRIBUTING.md).
 
 ## Follow an agent from your phone
 
-[Agora Remote](docs/REMOTE.md) lets a paired browser follow a running omp session while you're away. You choose whether it can read the conversation history or steer the session. Run `agora remote setup` on the computer, then choose **Remote** in the local dashboard. This optional feature requires a private Docker Space in your own Hugging Face account. Keep the computer awake. No inbound port or phone app is needed.
+[Agora Remote](docs/REMOTE.md) lets you follow a running omp session from a phone, tablet or computer. Check usage, read the conversation, answer questions and steer the agent with the permissions you choose. Run `agora remote setup` on the computer, then choose **Remote** in the local dashboard. This optional feature requires a private Docker Space in your own Hugging Face account. Keep the computer awake. No inbound port or phone app is needed.
 
 ## Try it without a model
 

@@ -83,6 +83,7 @@ function storage(operation) {
 
 let device, stopped = false;
 let view, current, chat, fullAt, pollTimer, expiryTimer, connectTimer, request, sending;
+let question, answering;
 let retryDelay = 2000;
 const drafts = new Map();
 let channel;
@@ -92,7 +93,7 @@ try {
   // Some private browsing contexts disable cross-tab messaging.
 }
 const states = {
-  idle: 'Idle', working: 'Working', waiting: 'Waiting for input on computer',
+  idle: 'Idle', working: 'Working', waiting: 'Waiting for input',
   finished: 'Finished', disconnected: 'Disconnected', connected: 'Connected',
 };
 const statuses = {
@@ -100,6 +101,8 @@ const statuses = {
   expired: 'Expired', uncertain: 'Delivery uncertain',
 };
 const time = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 4});
+const count = new Intl.NumberFormat();
 const route = s => `session=${s.link}`;
 
 function node(tag, text, className) {
@@ -140,6 +143,32 @@ function renderList() {
   if (!groups.size) $('sessions').append(node('p', 'No sessions shared yet. Choose a session on your computer.'));
 }
 
+function metric(id, value) {
+  const item = $(id);
+  item.parentElement.hidden = !value;
+  if (item.textContent !== value) item.textContent = value;
+}
+
+function elapsed(start) {
+  if (!Number.isFinite(start)) return '';
+  const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` :
+    minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}
+
+function renderMetrics(metrics) {
+  const {cost, startedAt, context, window: capacity, tokens} = metrics ?? {};
+  const used = Number.isFinite(context) ? count.format(context) : '';
+  const limit = Number.isFinite(capacity) ? count.format(capacity) : '';
+  metric('cost', Number.isFinite(cost) ? cost > 0 && cost < .0001 ? '<$0.0001' : usd.format(cost) : '');
+  metric('elapsed', elapsed(startedAt));
+  const share = capacity > 0 && used ? ` (${Math.round(100 * context / capacity)}%)` : '';
+  metric('context', used ? `${used}${limit ? ' / ' + limit : ''} tokens${share}` : limit ? `${limit} tokens max` : '');
+  metric('tokens', Number.isFinite(tokens) ? `${count.format(tokens)} tokens` : '');
+  $('metrics').hidden = !$('metrics').querySelector('div:not([hidden])');
+}
+
 function draftFor(s) {
   const id = route(s);
   if (!drafts.has(id)) drafts.set(id, {text: '', error: '', local: new Map()});
@@ -162,17 +191,44 @@ function renderActivity(draft) {
     if (!current.history) article.append(node('p', receipt ? item.body : item.text));
     return article;
   }));
-  $('activity').hidden = current.history && !entries.length;
+  $('updates').hidden = current.history && !entries.length;
   if (!current.history && !entries.length) $('activity').append(node('p', 'Answers to turns started after sharing will appear here.'));
+  if (!current.history) copyReply.hidden = !navigator.clipboard || !current.replies.length;
 }
 
 const timeline = $('timeline');
 const messages = $('messages');
+const copyReply = $('copy-reply');
+let copyTimer;
+
+function lastReply() {
+  if (!current.history) return $('activity').querySelector('.reply p');
+  for (let item = messages.lastElementChild; item; item = item.previousElementSibling) {
+    if (item.dataset.role === 'assistant') return item.querySelector('p');
+  }
+}
+
+copyReply.onclick = async () => {
+  const reply = lastReply();
+  if (!reply) return;
+  let status;
+  try {
+    await navigator.clipboard.writeText(reply.textContent);
+    status = 'Copied';
+  } catch {
+    status = 'Select text to copy';
+  }
+  if (!reply.isConnected) return;
+  copyReply.textContent = status;
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { copyReply.textContent = 'Copy last reply'; }, 2000);
+};
 
 function clearHistory(status) {
   if (messages.firstElementChild) messages.replaceChildren();
   if ($('history-status').textContent !== status) $('history-status').textContent = status;
   $('earlier').hidden = $('latest').hidden = true;
+  copyReply.hidden = true;
   $('earlier').disabled = false;
   if (chat) {
     chat.revision = chat.before = undefined;
@@ -187,6 +243,8 @@ function selectHistory() {
   $('history').hidden = !enabled;
   $('limited').hidden = !current || enabled || current.state === 'disconnected';
   $('activity-heading').hidden = enabled;
+  const heading = enabled ? $('history-title').parentElement : $('activity-heading');
+  if (copyReply.parentElement !== heading) heading.append(copyReply);
   if (session !== chat?.session) {
     chat = session ? {session} : undefined;
     clearHistory(session ? 'Waiting for the conversation…' : '');
@@ -260,6 +318,7 @@ function mergeLatest(page) {
 }
 
 function applyHistory(page, before) {
+  applyQuestion(page?.session === chat.session && !page.unavailable ? page.question : undefined);
   if (!page || page.session !== chat.session || page.unavailable) {
     return clearHistory('No live conversation available. Retrying…');
   }
@@ -270,6 +329,7 @@ function applyHistory(page, before) {
     if (page.before !== before || first?.dataset.id !== before) return clearHistory('Conversation changed. Reloading…');
     const top = first.getBoundingClientRect().top;
     messages.prepend(...page.messages.map(messageNode));
+    copyReply.hidden = !navigator.clipboard || !lastReply();
     $('earlier').hidden = !page.more;
     $('earlier').disabled = false;
     chat.before = undefined;
@@ -286,7 +346,198 @@ function applyHistory(page, before) {
     messages.replaceChildren(...page.messages.map(messageNode));
     jumpToLatest();
   } else followLatest();
+  copyReply.hidden = !navigator.clipboard || !lastReply();
 }
+
+// Render protocol data as text and native controls only. Keep the readers with
+// their controls: field names are arbitrary, not DOM ids or form properties.
+function choices(group, field) {
+  const many = field.type === 'checkbox';
+  const boolean = field.type === 'boolean';
+  const options = field.options ?? [{label: 'Yes', value: 'true'}, {label: 'No', value: 'false'}];
+  function choice(label, value) {
+    const input = node('input');
+    input.type = many ? 'checkbox' : 'radio';
+    input.name = field.name;
+    input.value = value;
+    const row = node('label', undefined, 'choice');
+    row.append(input, node('span', label));
+    group.append(row);
+    return input;
+  }
+  const inputs = options.map(option => {
+    const input = choice(option.label, option.value);
+    input.disabled = !!option.disabled;
+    input.checked = !input.disabled && (option.selected ?? option.value === field.value);
+    return input;
+  });
+  let other, text;
+  if (field.other) {
+    other = choice('Other', '');
+    other.className = 'other-toggle';
+    text = node('input', undefined, 'other-text');
+    text.placeholder = 'Your answer';
+    text.setAttribute('aria-label', 'Other answer');
+    text.required = true;
+    text.pattern = '.*\\S.*';
+    text.oninput = () => {
+      const match = options.some(option => option.value === text.value.trim());
+      text.setCustomValidity(match ? 'Choose the matching option or enter a different answer.' : '');
+    };
+    text.hidden = text.disabled = true;
+    group.append(text);
+    group.onchange = () => {
+      text.hidden = text.disabled = !other.checked;
+    };
+  }
+  if (!many && !field.required) {
+    const skip = choice('Skip', '');
+    skip.checked = !inputs.some(input => input.checked);
+  }
+  return () => {
+    const values = inputs.filter(input => input.checked && !input.disabled).map(input => input.value);
+    if (other?.checked) values.push(text.value.trim());
+    if (many && inputs.length > 1) return values;
+    return boolean && values.length ? values[0] === 'true' : values[0];
+  };
+}
+
+function buildField(parent, field) {
+  const group = node('fieldset', undefined, 'field');
+  group.dataset.name = field.name;
+  group.dataset.type = field.type;
+  const title = field.label + (field.required ? ' (required)' : '');
+  parent.append(group);
+  if (['radio', 'checkbox', 'boolean'].includes(field.type)) {
+    group.append(node('legend', title));
+    return choices(group, field);
+  }
+  const select = field.type === 'select' || field.type === 'multiple';
+  const input = node(select ? 'select' : field.type === 'textarea' ? 'textarea' : 'input');
+  input.name = field.name;
+  input.required = !!field.required;
+  const label = node('label', title);
+  label.append(input);
+  group.append(label);
+  if (select) {
+    input.multiple = field.type === 'multiple';
+    const empty = node('option', field.placeholder || 'Choose an option');
+    empty.value = '';
+    if (!input.multiple) input.append(empty);
+    for (const option of field.options) {
+      const item = node('option', option.label);
+      item.value = option.value;
+      item.disabled = !!option.disabled;
+      item.selected = !item.disabled && (option.selected ?? option.value === field.value);
+      input.append(item);
+    }
+    return () => {
+      const selected = Array.from(input.selectedOptions, item => item.value);
+      return input.multiple ? selected : input.selectedOptions[0] === empty ? undefined : selected[0];
+    };
+  }
+  if (field.type === 'number') {
+    input.type = 'number';
+    input.step = 'any';
+  }
+  input.placeholder = field.placeholder ?? '';
+  input.value = field.value ?? '';
+  return () => field.type === 'number' ? input.value === '' ? undefined : input.valueAsNumber : input.value;
+}
+
+function canAnswer(target) {
+  return current?.steer && current.history && chat?.session === target.session &&
+    current.link === target.link && location.hash === '#' + route(current);
+}
+
+// A transient pause detaches the draft. Only a fresh conversation response
+// confirming the same session, permissions and question id may reattach it.
+function hideQuestion(keepDraft = false) {
+  if (!question) return;
+  $('ask').hidden = true;
+  $('question-fields').replaceChildren();
+  $('question-intro').textContent = $('answer-error').textContent = '';
+  if (!keepDraft) question = undefined;
+}
+
+function answerControls() {
+  $('question-fields').disabled = $('answer').disabled = !!answering;
+  $('answer').textContent = answering ? 'Submitting…' : 'Submit answer';
+  $('answer-error').textContent = question.error;
+}
+
+function applyQuestion(next) {
+  if (!next || next.id === chat.answered || !current.steer) {
+    if (!question) return;
+    hideQuestion();
+  } else {
+    if (question?.id === next.id && !$('ask').hidden) return;
+    if (question?.id !== next.id) {
+      const content = node('div', undefined, 'stack');
+      const fields = next.fields.map(field => ({
+        name: field.name, type: field.type, required: field.required, read: buildField(content, field),
+      }));
+      question = {session: current.session, link: current.link, id: next.id, fields, content, error: ''};
+      chat.notice = '';
+    }
+    $('question-intro').textContent = next.intro ?? '';
+    $('question-fields').replaceChildren(question.content);
+    $('ask').hidden = false;
+    $('controls').scrollTop = 0;
+    $('question-body').scrollTop = 0;
+    answerControls();
+  }
+  renderMode();
+}
+
+$('question').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!question || answering || sending || document.hidden || $('ask').hidden || !canAnswer(question)) return;
+  if (view.expires <= Date.now()) return denied();
+  const data = Object.create(null);
+  for (const field of question.fields) {
+    const value = field.read();
+    if (field.required && (value === undefined || (Array.isArray(value) && !value.length) ||
+        (typeof value === 'string' && !value.trim() && (field.type === 'text' || field.type === 'textarea')))) {
+      $('answer-error').textContent = 'Answer all required questions.';
+      return;
+    }
+    if (value !== undefined) data[field.name] = value;
+  }
+  if (utf8.encode(JSON.stringify(data)).length > 12 * 1024) {
+    $('answer-error').textContent = 'Shorten your answers to fit within 12 KiB.';
+    return;
+  }
+  cancelRequest();
+  const target = answering = question;
+  const controller = request = new AbortController();
+  target.error = '';
+  answerControls();
+  try {
+    const result = await exchange(device, {op: 'answer', session: target.session, id: target.id, data}, controller);
+    if (controller !== request) return;
+    if (result.ok !== true && typeof result.error !== 'string') throw new Error('Missing answer status');
+    answering = request = null;
+    if (question === target && canAnswer(target)) {
+      chat.answerState = current.state;
+      if (result.ok === true) {
+        chat.answered = target.id;
+        chat.notice = 'Answer accepted.';
+        hideQuestion();
+      } else {
+        chat.notice = 'Check the conversation before answering again.';
+        target.error = `${result.error} ${chat.notice}`;
+        answerControls();
+      }
+    }
+    render();
+    poll();
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected(error);
+  }
+});
 
 function canSteer() {
   return current.steer === true && typeof current.ticket === 'string' && current.ticket.length > 0 &&
@@ -303,9 +554,25 @@ function controls() {
     warning = 'Delivery uncertain. Check the terminal before writing another instruction. Nothing will be resent.';
   }
   $('feedback').textContent = warning || draft.error;
-  $('draft').readOnly = !!sending || !current.steer;
+  $('draft').readOnly = !!sending || !!answering || !current.steer;
+  $('quick').hidden = $('draft').readOnly;
   $('send').textContent = sending ? 'Sending…' : 'Steer session';
-  $('send').disabled = !!sending || !body || !!warning || !canSteer() || !fullAt;
+  $('send').disabled = $('draft').readOnly || !$('ask').hidden || !body || !!warning || !canSteer() || !fullAt;
+}
+
+function renderMode() {
+  const asking = !$('ask').hidden;
+  const waiting = current.state === 'waiting';
+  if (chat?.notice && (!current.steer || chat.answerState !== current.state)) chat.notice = '';
+  $('state').textContent = asking ? 'Waiting for your answer' : waiting ? 'Waiting for input on computer' : states[current.state];
+  $('state').className = `state ${asking ? 'waiting' : current.state}`;
+  $('permission').textContent = asking ? 'Answer below or on your computer. Approvals stay on your computer.' :
+    chat?.notice || (waiting ? 'Check your computer. Approvals and plans can only be handled there.' :
+    !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
+    current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.');
+  $('composer').hidden = asking || (!current.steer && !draftFor(current).text);
+  $('controls').hidden = !asking && $('composer').hidden;
+  controls();
 }
 
 function render() {
@@ -313,6 +580,8 @@ function render() {
   const detail = target.has('thread') || target.has('session');
   current = view?.sessions.find(s => s.link === target.get('session'));
   selectHistory();
+  if (view && question && !canAnswer(question)) hideQuestion();
+  renderMetrics(current?.metrics);
   $('workspace').hidden = !view;
   $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
   $('chooser').hidden = detail;
@@ -329,16 +598,11 @@ function render() {
   }
   $('thread').textContent = current.title || current.thread;
   $('session').textContent = current.name;
-  $('state').textContent = states[current.state];
-  $('state').className = `state ${current.state}`;
   $('updated').textContent = `Updated ${time.format(current.updated)}`;
-  $('permission').textContent = !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
-    current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.';
   $('gap').hidden = current.history || !current.gap;
   const draft = draftFor(current);
-  $('composer').hidden = !current.steer && !draft.text;
   if ($('draft').value !== draft.text) $('draft').value = draft.text;
-  controls();
+  renderMode();
   renderActivity(draft);
 }
 
@@ -348,11 +612,13 @@ function cancelRequest() {
   request?.abort();
   request = null;
   if (sending) sending.status = 'uncertain';
-  sending = null;
+  if (answering) answering.error = 'Delivery uncertain. Check the conversation before answering again.';
+  sending = answering = null;
 }
 
-function clearView() {
+function clearView(keepDraft = false) {
   cancelRequest();
+  hideQuestion(keepDraft);
   clearTimeout(expiryTimer);
   view = null;
   fullAt = 0;
@@ -380,8 +646,8 @@ function denied() {
 }
 
 function disconnected(error) {
-  clearView();
-  const uncertain = [...drafts.values()].some(draft => [...draft.local.values()].some(r => r.status === 'uncertain'));
+  const uncertain = answering || [...drafts.values()].some(draft => [...draft.local.values()].some(r => r.status === 'uncertain'));
+  clearView(true);
   connection(error === signIn ? 'Sign-in required' : 'Reconnecting…');
   $('problem').textContent = (uncertain ? 'Delivery uncertain. Nothing will be resent. ' : '') +
     (error === signIn ? 'Sign in to Hugging Face and reopen the private Space. Your pairing is still saved.' :
@@ -426,6 +692,7 @@ function applyView(result, started, target, before) {
     $('check').textContent = '';
     connection('Connected', true);
     if (result.unchanged !== true) render();
+    else if (current?.metrics) metric('elapsed', elapsed(current.metrics.startedAt));
     if (chat && chat === target) applyHistory(result.conversation, before);
   }
   $('problem').textContent = '';
@@ -463,6 +730,15 @@ $('draft').oninput = () => {
   draft.text = $('draft').value;
   draft.error = '';
   controls();
+};
+
+$('quick').onclick = event => {
+  const prompt = event.target.dataset.prompt;
+  const draft = $('draft');
+  if (!prompt || draft.readOnly || $('composer').hidden) return;
+  draft.value += (draft.value && !draft.value.endsWith('\n') ? '\n' : '') + prompt;
+  draft.oninput();
+  draft.focus();
 };
 
 $('composer').onsubmit = async event => {
@@ -520,7 +796,7 @@ function resume() {
 
 function pause() {
   if (!device || stopped) return;
-  clearView();
+  clearView(true);
   connection('Paused');
 }
 
@@ -632,6 +908,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) resume(); })
 window.addEventListener('online', resume);
 window.addEventListener('offline', () => { if (device && !stopped && !document.hidden) disconnected(); });
 window.addEventListener('hashchange', () => {
+  if (question && location.hash !== '#' + route(question)) hideQuestion();
   if (takeInvite()) {
     pause();
     invited = true;
@@ -641,7 +918,7 @@ window.addEventListener('hashchange', () => {
     const previous = chat;
     render();
     window.scrollTo(0, 0);
-    if (chat !== previous && !sending) {
+    if (chat !== previous && !sending && !answering) {
       cancelRequest();
       poll();
     }

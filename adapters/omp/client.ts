@@ -2,11 +2,29 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import type { Settings } from "./automatic";
 import type { Assistance } from "./assist";
+import type { RemoteQuestions } from "./questions";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { briefing, eligible, leaseStatus, notifications, promptContext, queueStates, type Config, type Fact, type Inbox, type Message } from "./model";
 
 type QueueState = typeof queueStates[number];
-type HistoryRequest = { id: string; before?: string; since?: string };
+type HistoryRequest = {
+  id: string; before?: string; since?: string; questions?: boolean;
+  answer?: { id: string; data: unknown };
+};
+
+export function sessionMetrics(ctx: Pick<ExtensionContext, "sessionManager" | "getContextUsage">) {
+  const usage = ctx.sessionManager.getUsageStatistics?.();
+  const context = ctx.getContextUsage?.();
+  const started = Date.parse(ctx.sessionManager.getHeader()?.timestamp ?? "");
+  const count = (value?: number) => value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return {
+    cost: usage && Number.isFinite(usage.cost) && usage.cost >= 0 ? usage.cost : undefined,
+    tokens: count(usage?.totalTokens),
+    startedAt: count(started),
+    context: count(context?.tokens),
+    window: count(context?.contextWindow) || undefined,
+  };
+}
 
 interface Responses {
   register: { connection: string; steering?: boolean; history?: boolean };
@@ -393,6 +411,7 @@ export class Agora {
   constructor(private readonly config: Config, private readonly ctx: ExtensionContext,
               private readonly bound: string, private readonly pi: ExtensionAPI, readonly assist: Assistance | undefined,
               private readonly disable: (client: Agora) => Promise<void>,
+              private readonly questions: RemoteQuestions,
               private readonly manual = false) {
     const z = pi.zod;
     const kind = z.enum(["direct", "event", "request", "steer"]);
@@ -422,7 +441,10 @@ export class Agora {
       register: z.object({ connection: id, steering: z.boolean().optional(), history: z.boolean().optional() }), disconnect: ok,
       heartbeat: z.object({ ok: z.literal(true), sharing: z.boolean().optional() }),
       remote_activity: z.object({ ok: z.literal(true), sharing: z.boolean(), turn: id.optional() }),
-      remote_history: z.object({ ok: z.literal(true), request: z.object({ id, before: id.optional(), since: id.optional() }).optional() }),
+      remote_history: z.object({ ok: z.literal(true), request: z.object({
+        id, before: id.optional(), since: id.optional(), questions: z.boolean().optional(),
+        answer: z.object({ id, data: z.unknown() }).optional(),
+      }).optional() }),
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
       history: z.object({ messages: z.array(message) }),
@@ -525,7 +547,7 @@ export class Agora {
         ? true : undefined;
       this.history = history ? this.history ?? new RemoteHistory(source) : undefined;
       this.activity = new RemoteActivity(data => this.live(this.ctx) === connection
-        ? this.request("remote_activity", { connection, history, ...data }, 1_000) : undefined, !this.ctx.isIdle());
+        ? this.request("remote_activity", { connection, history, metrics: sessionMetrics(this.ctx), ...data }, 1_000) : undefined, !this.ctx.isIdle());
       this.steering = registration.steering ? registration.connection : undefined;
       this.registerNonce = crypto.randomUUID();
     }
@@ -555,9 +577,12 @@ export class Agora {
       while (current()) {
         const { request } = await this.request("remote_history", { connection, wait: true }, 25_000, poll.signal);
         if (!request || !current()) continue;
-        const page = history.page(request);
+        const { answer } = request;
+        const response = answer
+          ? { answered: request.questions === true && this.questions.answer(connection, answer.id, answer.data) }
+          : { page: history.page(request), question: request.questions ? this.questions.current(connection) : undefined };
         if (!current()) return;
-        await this.request("remote_history", { connection, id: request.id, page }, 2_000, poll.signal);
+        await this.request("remote_history", { connection, id: request.id, ...response }, 2_000, poll.signal);
       }
     } catch {
       // The browser may have left or lost its grant. Never retry a page;

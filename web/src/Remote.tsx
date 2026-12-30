@@ -96,7 +96,8 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     {changed && <div role="alert" className="notice row">A selected session is no longer live.
       <button onClick={() => setSelection(new Map())}>Reset selection</button>
     </div>}
-    <p className="notice warning">Steering is like typing into the agent. This browser can start turns, use the agent’s tools and file permissions, and incur provider costs outside Agora’s budget. Approvals stay local.</p>
+    <p>Shared sessions include cost, time and token usage. Choose Conversation and Allow steering to answer the agent’s questions from this browser.</p>
+    <p className="notice warning">Steering can start turns, use the agent’s tools and file permissions, and incur provider costs outside Agora’s budget. Tool approvals and plan reviews stay local.</p>
     <div className="row actions">
       <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>
       <button className="primary" data-testid="remote-approve" disabled={!canApprove} onClick={() => run({
@@ -122,11 +123,12 @@ function Browser({ device, busy, run, sessions }: Controls & { sessions: RemoteS
         <div className="row">
           <strong>{grant.title} / {grant.name}</strong>
           <span className="tag">{grant.history ? 'Conversation' : 'New answers only'}</span>
-          {grant.steer && <span className="tag warning">Can steer</span>}
+          {grant.steer && <span className="tag warning">{grant.history ? 'Can steer and answer' : 'Can steer'}</span>}
         </div>
         {session?.historyAvailable || grant.history ? <div className="row between">
           <span className="hint">{grant.history ? 'Stopping history keeps new answers and steering permissions unchanged.' :
-            'Sharing includes your earlier prompts and answers, which may contain secrets.'}</span>
+            'Sharing includes your earlier prompts and answers, which may contain secrets.'}
+            {grant.steer && ' With conversation access this browser can also answer questions.'}</span>
           <button data-testid="remote-change-history" disabled={busy}
             onClick={() => run({ action: 'history', id: device.id, session: grant.session, history: !grant.history })}>
             {grant.history ? 'Stop sharing history' : 'Share conversation'}

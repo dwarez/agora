@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
-import { RemoteActivity, RemoteHistory, type BranchEntry, type BranchHeader, type BranchSource } from "./client";
+import { RemoteActivity, RemoteHistory, sessionMetrics, type BranchEntry, type BranchHeader, type BranchSource } from "./client";
 import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, promptContext, reply, type Fact, type Message } from "./model";
 
 const direct: Message = {
@@ -70,6 +70,18 @@ test("a missing heartbeat, clock rollback or suspended terminal cannot authorize
   expect(leaseStatus(start, start + 15_000)).toBe("renew");
   expect(leaseStatus(start, start + 41_000)).toBe("stale");
   expect(leaseStatus(start + 42_000, start + 43_000)).toBe("current");
+});
+
+test("remote metrics keep zeroes, exclude session identifiers and distinguish missing estimates", () => {
+  const snapshot = (cost: number, tokens: number, window: number) => JSON.parse(JSON.stringify(sessionMetrics({
+    sessionManager: {
+      getHeader: () => ({timestamp: "2026-01-01T00:00:00Z", cwd: "private project"}),
+      getUsageStatistics: () => ({cost, totalTokens: 4000, provider: "private"}),
+    },
+    getContextUsage: () => ({tokens, contextWindow: window, percent: 40}),
+  } as unknown as Parameters<typeof sessionMetrics>[0])));
+  expect(snapshot(0, 0, 8192)).toEqual({cost:0, startedAt:1767225600000, tokens:4000, context:0, window:8192});
+  expect(snapshot(Number.NaN, -1, 0)).toEqual({startedAt:1767225600000, tokens:4000});
 });
 
 const answer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "answer" }] };

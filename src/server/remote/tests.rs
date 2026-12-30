@@ -66,7 +66,7 @@ async fn paired_browser_controls_only_the_approved_live_connection() -> anyhow::
         }
     };
     let status = tokio::select! {
-        result=timeout(Duration::from_secs(70),node.wait())=>result??,
+        result=timeout(Duration::from_secs(90),node.wait())=>result??,
         error=poll=>{
             let status=timeout(Duration::from_secs(2),node.wait()).await??;
             if !status.success(){return Err(error);}

@@ -25,10 +25,26 @@ pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
         .bind(now()).bind(identity::STEERING).fetch_all(&app.pool).await?)
 }
 
+#[derive(serde::Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Metrics {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<u64>,
+}
+
 pub(super) struct Activity {
     seq: u64,
     pub(super) history: bool,
-    state: String,
+    pub(super) state: String,
+    metrics: Option<Metrics>,
     pub(super) updated: i64,
 }
 
@@ -54,8 +70,10 @@ pub(super) struct Grant {
     link: String,
     #[serde(flatten)]
     pub(super) session: Session,
-    steer: bool,
+    pub(super) steer: bool,
     pub(super) history: bool,
+    #[serde(skip)]
+    pub(super) question: Option<String>,
     #[serde(skip)]
     turn: Option<String>,
     #[serde(skip)]
@@ -77,6 +95,7 @@ impl Grant {
             steer,
             history,
             link: id(),
+            question: None,
             turn: None,
             connected: true,
             ticket: None,
@@ -89,6 +108,7 @@ impl Grant {
     pub(super) fn set_history(&mut self, history: bool) {
         if self.history != history {
             self.history = history;
+            self.question = None;
             self.turn = None;
             self.replies.clear();
             self.gap = false;
@@ -117,6 +137,7 @@ impl Grant {
     async fn refresh(&mut self, app: &App, connected: bool) -> Result<bool> {
         let mut changed = false;
         if !connected {
+            self.question = None;
             changed = self.ticket.take().is_some();
         } else if self.steer
             && self
@@ -238,6 +259,9 @@ impl Device {
                 let mut view = json!(grant);
                 view["state"] = status.map_or("disconnected", |s| s.state.as_str()).into();
                 view["updated"] = status.map_or(self.last_seen, |s| s.updated).into();
+                if let Some(metrics) = status.and_then(|s| s.metrics.as_ref()) {
+                    view["metrics"] = json!(metrics);
+                }
                 view["ticket"] = json!(grant.ticket.as_ref().map(|t| &t.0));
                 view["gap"] = grant.gap.into();
                 view["replies"] = json!(grant.replies);
@@ -288,11 +312,22 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     if prev.is_some_and(|p| p.seq >= seq) {
         return Ok(json!({"ok":true,"sharing":sharing}));
     }
-    let changed = prev.is_none_or(|p| p.state != state) || !body["reply"].is_null();
+    let metrics: Option<Metrics> = serde_json::from_value(body["metrics"].clone())?;
+    if metrics.as_ref().is_some_and(|m| {
+        m.cost.is_some_and(|cost| cost < 0.0)
+            || m.started_at.is_some_and(|at| at > 8_640_000_000_000_000)
+    }) {
+        return Err(Error::bad("Invalid usage totals"));
+    }
+    let changed =
+        prev.is_none_or(|p| p.state != state || p.metrics != metrics) || !body["reply"].is_null();
     let turn = (sharing && body["turnStart"] == true).then(id);
     if sharing || changed {
         for device in remote.devices.values_mut().filter(|d| d.expires > now()) {
             if let Some(grant) = device.grant(conn) {
+                if state != "waiting" {
+                    grant.question = None;
+                }
                 if !grant.history && body["turnStart"] == true {
                     grant.turn = turn.clone();
                 }
@@ -310,6 +345,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         Activity {
             seq,
             history: body["history"] == true,
+            metrics,
             state: state.to_owned(),
             updated: now(),
         },

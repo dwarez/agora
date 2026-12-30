@@ -68,7 +68,7 @@ A fresh session should recover the current decision and its source, follow the o
 1. On the computer, choose **Enable remote access**. Connect a private Hugging Face Space in your own account. Review the destination, access and cost before creating anything. This is separate from backups, trace uploads and telemetry.
 2. Scan a one-time QR code or pair another browser by code. Sign in to HF, compare the pairing prompt on both screens and approve locally. Choose the work threads, which sessions to share and whether this browser can steer. Start with view access only.
 3. On the phone, open a work thread and choose a live session. See its last update, current activity, latest shared answer and whether it needs you. A notification or saved link must open that exact thread and session, never a global inbox or a different session with the same name.
-4. Send a follow-up to an idle agent or steer a busy one. Watch the instruction move from accepted locally to picked up by omp. Read the resulting answer when available. If a local approval is required, show that explicitly.
+4. Send a follow-up to an idle agent or steer a busy one. Answer an open question from the browser or terminal. Watch the instruction move from accepted locally to picked up by omp. Read the resulting answer and check elapsed time, cost and context usage. Tool approvals and plan reviews stay local.
 5. On the computer, see connected browsers and their permissions. Revoke a lost device or turn Remote off without stopping local work.
 
 #### Where the trust lives

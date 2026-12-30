@@ -8,7 +8,7 @@ npm --prefix web run build
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-bun test ./adapters/omp/model.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
+bun test ./adapters/omp/model.test.ts ./adapters/omp/questions.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
 cargo test --lib archive::tests::age_roundtrip -- --ignored
 ```
 

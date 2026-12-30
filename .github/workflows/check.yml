@@ -118,7 +118,7 @@ jobs:
       - name: Check formatting and client policies
         run: |
           cargo fmt --check
-          bun test ./adapters/omp/model.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
+          bun test ./adapters/omp/model.test.ts ./adapters/omp/questions.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
       - name: Build dashboard and release CLI through the private-default source installer
         run: bash tests/installer.sh
       - name: Lint, test and build

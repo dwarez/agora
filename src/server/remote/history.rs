@@ -13,6 +13,7 @@ pub(super) struct Read {
     session: String,
     id: String,
     request: Option<Value>,
+    answering: bool,
     reply: Option<oneshot::Sender<Value>>,
 }
 
@@ -58,9 +59,33 @@ impl Remote {
         let request = device.key.open(frame)?;
         device.last_seen = now();
         let mut conversation = None;
-        let query = &request["conversation"];
-        if request["op"] == "view" && !query.is_null() && !device.grants.is_empty() {
+        let answering = request["op"] == "answer";
+        let query = if answering {
+            &request
+        } else {
+            &request["conversation"]
+        };
+        if (answering || (request["op"] == "view" && !query.is_null())) && !device.grants.is_empty()
+        {
             let session = text(query, "session", 64).ok()?;
+            let grant = device.grant(session);
+            let matches_question = answering
+                && valid_answer(query)
+                && grant
+                    .as_ref()
+                    .is_some_and(|g| g.question.as_deref() == query["id"].as_str());
+            let can_ask = grant.is_some_and(|g| g.history && g.steer)
+                && state
+                    .activity
+                    .get(session)
+                    .is_some_and(|a| a.state == "waiting");
+            if answering && !(can_ask && matches_question) {
+                return state
+                    .devices
+                    .get(&frame.id)?
+                    .key
+                    .respond(frame, &json!({"error":"Question no longer available."}));
+            }
             let mut page = json!({"unavailable":true});
             if state.allowed(&frame.id, session)
                 && sessions::live(app)
@@ -71,9 +96,17 @@ impl Remote {
             {
                 let id = id();
                 let mut args = json!({"id":id});
-                for key in ["before", "since"] {
-                    if !query[key].is_null() {
-                        args[key] = text(query, key, 128).ok()?.into();
+                if can_ask {
+                    args["questions"] = true.into();
+                }
+                if answering {
+                    state.devices.get_mut(&frame.id)?.grant(session)?.question = None;
+                    args["answer"] = json!({"id":query["id"], "data":query["data"]});
+                } else {
+                    for key in ["before", "since"] {
+                        if !query[key].is_null() {
+                            args[key] = text(query, key, 128).ok()?.into();
+                        }
                     }
                 }
                 let (reply, result) = oneshot::channel();
@@ -82,6 +115,7 @@ impl Remote {
                     session: session.into(),
                     id,
                     request: Some(args),
+                    answering,
                     reply: Some(reply),
                 });
                 drop(state);
@@ -98,6 +132,16 @@ impl Remote {
                 {
                     page = response;
                 }
+            }
+            if answering {
+                let result = if page == true {
+                    json!({"ok":true})
+                } else if page == false {
+                    json!({"error":"Answer not accepted. Check the current question."})
+                } else {
+                    json!({"error":"Answer not confirmed. Check the conversation before trying again."})
+                };
+                return state.devices.get(&frame.id)?.key.respond(frame, &result);
             }
             page["session"] = session.into();
             if !query["before"].is_null() {
@@ -116,11 +160,19 @@ impl Remote {
             }
             Err(_) => return None,
         };
-        if let Some(page) = conversation
+        if let Some(mut page) = conversation
             && let Some(grant) = device.grant(page["session"].as_str()?)
             && grant.connected
             && grant.history
         {
+            if !grant.steer
+                || activity
+                    .get(&grant.session.session)
+                    .is_none_or(|a| a.state != "waiting")
+            {
+                page.as_object_mut()?.remove("question");
+            }
+            grant.question = page["question"]["id"].as_str().map(str::to_owned);
             result["conversation"] = page;
         }
         device.key.respond(frame, &result)
@@ -143,14 +195,35 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
                 return Err(Error::conflict("History grant expired"));
             }
             if body["wait"] == true {
+                if read.answering
+                    && state
+                        .activity
+                        .get(conn)
+                        .is_none_or(|a| a.state != "waiting")
+                {
+                    return Err(Error::conflict("Question closed"));
+                }
                 sessions::connection(app, actor, body).await?;
                 if let Some(request) = state.read.as_mut().and_then(|r| r.request.take()) {
                     return Ok(json!({"ok":true,"request":request}));
                 }
             } else if read.request.is_none() && body["id"] == read.id {
-                validate(&body["page"])?;
+                let response = if read.answering {
+                    body["answered"]
+                        .as_bool()
+                        .ok_or_else(|| Error::bad("Expected answer confirmation"))?
+                        .into()
+                } else {
+                    validate(&body["page"])?;
+                    let mut page = body["page"].clone();
+                    if !body["question"].is_null() {
+                        validate_question(&body["question"])?;
+                        page["question"] = body["question"].clone();
+                    }
+                    page
+                };
                 let read = state.read.as_mut().unwrap();
-                let _ = read.reply.take().unwrap().send(body["page"].clone());
+                let _ = read.reply.take().unwrap().send(response);
                 return Ok(json!({"ok":true}));
             }
         }
@@ -162,6 +235,85 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
             return Ok(json!({"ok":true}));
         }
     }
+}
+
+fn valid_answer(query: &Value) -> bool {
+    text(query, "id", 128).is_ok()
+        && query["data"].as_object().is_some_and(|data| {
+            data.len() <= 24
+                && data.iter().all(|(name, v)| {
+                    !name.is_empty()
+                        && name.len() <= 128
+                        && (v.is_string()
+                            || v.is_number()
+                            || v.is_boolean()
+                            || v.as_array().is_some_and(|values| {
+                                values.len() <= 65 && values.iter().all(Value::is_string)
+                            }))
+                })
+        })
+        && serde_json::to_vec(&query["data"]).is_ok_and(|bytes| bytes.len() <= 12288)
+}
+
+fn validate_question(question: &Value) -> Result<()> {
+    let invalid = || Error::bad("Invalid question");
+    text(question, "id", 128)?;
+    let fields = question["fields"].as_array().ok_or_else(invalid)?;
+    if !(1..=24).contains(&fields.len())
+        || serde_json::to_vec(question)?.len() > 24576
+        || !question.as_object().is_some_and(|obj| {
+            obj.keys()
+                .all(|k| matches!(k.as_str(), "id" | "intro" | "fields"))
+        })
+        || !(question["intro"].is_null() || question["intro"].is_string())
+    {
+        return Err(invalid());
+    }
+    for field in fields {
+        text(field, "name", 128)?;
+        if !field["label"].is_string()
+            || !matches!(
+                field["type"].as_str(),
+                Some(
+                    "radio"
+                        | "checkbox"
+                        | "select"
+                        | "multiple"
+                        | "text"
+                        | "textarea"
+                        | "number"
+                        | "boolean"
+                )
+            )
+        {
+            return Err(invalid());
+        }
+        for (key, value) in field.as_object().ok_or_else(invalid)? {
+            let valid = match key.as_str() {
+                "type" | "label" | "name" | "value" | "placeholder" => value.is_string(),
+                "required" | "other" => value.is_boolean(),
+                "options" => value.as_array().is_some_and(|items| {
+                    items.len() <= 64
+                        && items.iter().all(|item| {
+                            item["label"].is_string()
+                                && item["value"].is_string()
+                                && item.as_object().is_some_and(|obj| {
+                                    obj.iter().all(|(k, v)| match k.as_str() {
+                                        "label" | "value" => v.is_string(),
+                                        "disabled" | "selected" => v.is_boolean(),
+                                        _ => false,
+                                    })
+                                })
+                        })
+                }),
+                _ => false,
+            };
+            if !valid {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate(page: &Value) -> Result<()> {
