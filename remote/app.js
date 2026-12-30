@@ -439,6 +439,7 @@ function renderAlerts() {
   $('alerts-on').hidden = !enabled;
   $('alerts-off').hidden = enabled;
   $('get-setup-code').hidden = !!code;
+  $('alerts-intro').hidden = !!code;
   $('alerts-setup').hidden = !code;
   const busy = !!(managing || sending || answering);
   for (const id of ['get-setup-code', 'enable-alerts', 'test-notification', 'disable-alerts']) $(id).disabled = busy;
@@ -467,16 +468,23 @@ alertsDialog.onclose = () => {
   }
 };
 
+function copyFeedback(code, copied) {
+  if (!code || !alertsDialog.open || setupCode.value !== code) return;
+  if (!copied) {
+    setupCode.focus();
+    setupCode.select();
+    setupCode.setSelectionRange(0, code.length);
+  }
+  $('copy-status').textContent = copied ? 'Setup code copied.' : 'Select and copy the setup code above.';
+}
+
 $('copy-setup-code').onclick = async () => {
   const code = setupCode.value;
   try {
     await navigator.clipboard.writeText(code);
-    if (setupCode.value === code) $('copy-status').textContent = 'Setup code copied.';
+    copyFeedback(code, true);
   } catch {
-    if (setupCode.value !== code) return;
-    setupCode.focus();
-    setupCode.select();
-    $('copy-status').textContent = 'Copy the selected setup code manually.';
+    copyFeedback(code, false);
   }
 };
 
@@ -506,7 +514,21 @@ function pushAction(action, subscription) {
   });
 }
 
-$('get-setup-code').onclick = () => pushAction('setup');
+$('get-setup-code').onclick = async () => {
+  const setup = pushAction('setup').then(() => setupCode.value);
+  if (!navigator.clipboard?.write || !window.ClipboardItem) return copyFeedback(await setup, false);
+  try {
+    // Safari requires starting the write during the tap, before the server replies.
+    const text = setup.then(code => {
+      if (!code) throw new Error('Setup cancelled');
+      return new Blob([code], {type:'text/plain'});
+    });
+    await Promise.all([text, navigator.clipboard.write([new ClipboardItem({'text/plain':text})])]);
+    copyFeedback(await setup, true);
+  } catch {
+    copyFeedback(await setup, false);
+  }
+};
 $('test-notification').onclick = () => pushAction('test');
 $('disable-alerts').onclick = () => pushAction('disable');
 $('alerts-form').onsubmit = event => {

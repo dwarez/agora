@@ -560,8 +560,9 @@ async function browserFlow(agent, withHistory = false) {
       await phone.locator('#notifications').click();
       await phone.locator('#get-setup-code').click();
       await phone.locator('#open-alerts').waitFor();
-      await phone.locator('#alerts-setup summary').click();
       await phone.locator('#setup-code').waitFor();
+      await phone.locator('#copy-status').filter({hasText:/copied|copy the setup code/}).waitFor();
+      assert.match(await phone.locator('#setup-code').inputValue(),/^[\w-]{87}$/);
       const push = receiver(await phone.locator('#setup-code').inputValue());
       await phone.locator('#return-code').fill(JSON.stringify(push.subscription));
       await phone.locator('#enable-alerts').click();

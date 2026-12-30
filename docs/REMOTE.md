@@ -32,7 +32,7 @@ Open a thread's session, enter an instruction and choose **Steer session**. Book
 
 In your paired browser choose **Work threads → Notifications → Set up notifications → Open Agora Alerts**. Tap **Enable notifications** and allow the browser prompt. Return to Remote and choose **Test notification**. The shared [Agora Alerts](https://hf-dwarez-agora-alerts.hf.space/) page handles browser permission outside the Hub frame. It needs no login, separate Space or pairing code.
 
-On iPhone or iPad (16.4 or newer), open Alerts in Safari, choose **Share → Add to Home Screen**, then launch it from the Home Screen. Under **Manual setup and iPhone** in Remote, copy the public setup code into Alerts. Tap **Enable notifications**, copy the private return code back into Remote and choose **Enable**. Use this same manual exchange if your browser separates the two tabs.
+Setup copies the public setup code to your clipboard. If your browser blocks copying, select and copy the visible code in Remote. On iPhone or iPad (16.4 or newer), open Alerts in Safari, choose **Share → Add to Home Screen**, then launch it from the Home Screen. Paste the setup code, tap **Enable notifications**, copy the private return code back into Remote and choose **Enable**. Use this same manual exchange if your browser separates the two tabs.
 
 To stop, choose **Turn off** in Remote and disable the subscription in Agora Alerts. Do both before changing pairings. Revoking the browser or letting it expire also stops new sends. Forgetting a browser only deletes its local pairing key.
 
