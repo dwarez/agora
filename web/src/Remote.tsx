@@ -69,7 +69,7 @@ function Access({ device, busy, run, sessions, ready, cancel }: Controls & { ses
         onChange={event => setVerified(event.target.checked)} />
       <span>I see <code className="remote-check" data-testid="remote-check">{device.check}</code> on the other screen. Reject the request if the digits don’t match.</span>
     </label> : <p>Saving replaces this browser’s shared sessions. Disconnected sessions will be removed.</p>}
-    <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes earlier and new prompts and answers, even from before you linked omp. <strong>New answers only</strong> starts empty and never shows your terminal prompts. Both can contain secrets.</p>
+    <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes the current task label and earlier and new prompts and answers, even from before you linked omp. <strong>New answers only</strong> starts empty and never shows your terminal prompts or task labels. Both can contain secrets.</p>
     {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> locally and reload a linked omp session.</p>}
     {threads.map(([thread, items]) => <section key={thread} className="stack" data-thread={thread}>
       <strong>{items[0].title}</strong>

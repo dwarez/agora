@@ -24,7 +24,9 @@ Choose **Until revoked** only in a personal browser profile you trust. Anyone wi
 
 Use **Find a thread** to filter the work threads shared with this browser by title. Press **Ctrl K** (**⌘ K** on Mac) from a session to return to search. **Enter** opens the first matching session and **Escape** clears the filter.
 
-Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. Watch for the answer. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
+Open a thread's session, enter an instruction and choose **Steer session**. Bookmark the Hub page for that session to return on the same paired browser. Never copy the embedded iframe URL, which can include a temporary HF sign-in.
+
+Your instruction appears immediately as **Sending…**. **Accepted locally** means the computer received it. **Picked up by omp** means the agent took the instruction, not that it finished. The pending message gives way to the recorded prompt when it reaches the conversation. After a lost connection, check the last receipt and the original terminal before resending. Agora never resends an ambiguous instruction automatically.
 
 ## Phone notifications
 
@@ -45,7 +47,7 @@ Your computer sends Web Push directly to Apple, Google or Mozilla. The provider 
 
 ## Answer questions and check progress
 
-**Running** shows how long the agent has been active and the kind of work underway, such as reading files or running a command. Tool names, inputs and outputs are not sent. **Waiting** tells you whether you can answer here or need to return to your computer. Older omp sessions show only the overall state until you reload the adapter.
+**Running** shows elapsed time and the kind of work underway. With **Conversation** access, the open session also shows the current step from omp or the active item in its task list. These short labels can contain project details. Raw commands, tool arguments and results are not shared. **Waiting** tells you whether you can answer here or need to return to your computer. Reload the adapter in existing omp sessions to see task labels.
 
 Tap the sliders beside the message box to open **Settings** for session metrics and **Copy last reply**. When the message box is unavailable, look for **Settings** in the header. Switch between **View chat** and **Answer** without losing your choices.
 
@@ -63,7 +65,7 @@ Each shared session shows the usage totals available from omp: estimated cost in
 
 If your phone says **New answers only**, open **Remote** on your computer. Under **Paired browsers**, find that browser and session and choose **Share conversation**. The conversation appears on the phone without a reload or new pairing. **Stop sharing history** switches back to new answers only. Neither choice changes steering access.
 
-Open a shared session to see the latest messages in order. Load earlier messages as needed. While the page is open, it checks the live omp session for changes every few seconds. Reloading or reconnecting fetches the latest page from the same session. A pending steering receipt isn't a second copy of your prompt. The conversation shows what omp actually recorded.
+Open a shared session to see the latest six messages. **Load earlier messages** retrieves up to 24 more at a time. The page checks for updates more often while the agent is working or picking up a message. Reopening a session link fetches its latest messages and status together without saving a transcript on the phone.
 
 Remote displays Markdown in the conversation and in new replies. **Copy last reply** copies the original Markdown. Images appear as text descriptions. Remote never reads image files or downloads images. Other HTML stays plain text and only HTTP and HTTPS links open in a new tab.
 

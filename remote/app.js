@@ -21,7 +21,13 @@ const forbidden = new Error('Access denied');
 const signIn = new Error('Sign in to Hugging Face');
 const random = size => crypto.getRandomValues(new Uint8Array(size));
 const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-const decode = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+function decode(text) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text, {alphabet: 'base64url'});
+  const raw = atob(text.replaceAll('-', '+').replaceAll('_', '/'));
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
 
 async function credential(raw) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', raw), 0, 16);
@@ -619,9 +625,21 @@ function messageBody(article, message) {
 
 function renderActivity(draft) {
   const entries = [...current.replies, ...current.receipts];
+  const pending = [];
   for (const local of draft.local.values()) {
-    if (!current.receipts.some(r => r.nonce === local.nonce)) entries.push(local);
+    const index = entries.findIndex(item => item.nonce === local.nonce);
+    if (chat && local.session === chat.session && local.status !== 'uncertain') {
+      if (index >= 0) entries.splice(index, 1);
+      const article = node('article', undefined, 'message');
+      article.dataset.role = 'user';
+      article.dataset.status = local.status;
+      const heading = node('div', undefined, 'row');
+      heading.append(node('strong', 'You'), node('span', statuses[local.status]));
+      article.append(heading, node('p', local.body));
+      pending.push(article);
+    } else if (index < 0) entries.push(local);
   }
+  $('outgoing').replaceChildren(...pending);
   entries.sort((a, b) => b.at - a.at || (b.seq ?? 0) - (a.seq ?? 0));
   const replies = new Map(Array.from($('activity').querySelectorAll('.reply'), item => [item.dataset.seq, item]));
   $('activity').replaceChildren(...entries.map(item => {
@@ -671,6 +689,7 @@ copyReply.onclick = async () => {
 
 function clearHistory(status) {
   if (messages.firstElementChild) messages.replaceChildren();
+  $('outgoing').replaceChildren();
   if ($('history-status').textContent !== status) $('history-status').textContent = status;
   $('earlier').hidden = $('latest').hidden = true;
   copyReply.hidden = true;
@@ -748,6 +767,7 @@ timeline.onscroll = trackPosition;
 const resize = new ResizeObserver(followLatest);
 resize.observe(timeline);
 resize.observe(messages);
+resize.observe($('outgoing'));
 
 $('earlier').onclick = () => {
   chat.before = messages.firstElementChild.dataset.id;
@@ -782,6 +802,11 @@ function mergeLatest(page) {
 }
 
 function applyHistory(page, before) {
+  const task = current.state === 'working' && page?.session === chat.session ? page.task : undefined;
+  if (chat.task !== task) {
+    chat.task = task;
+    renderMode();
+  }
   applyQuestion(page?.session === chat.session && !page.unavailable ? page.question : undefined);
   if (!page || page.session !== chat.session || page.unavailable) {
     return clearHistory('No live conversation available. Retrying…');
@@ -800,6 +825,20 @@ function applyHistory(page, before) {
     timeline.scrollTop += first.getBoundingClientRect().top - top;
     trackPosition();
     return;
+  }
+  const draft = draftFor(current);
+  if (draft.local.size) {
+    for (const message of page.messages) {
+      if (message.role !== 'user') continue;
+      for (const [nonce, local] of draft.local) {
+        if (local.session === chat.session && local.status !== 'uncertain' &&
+            message.at >= local.at && message.text === local.body) {
+          draft.local.delete(nonce);
+          break;
+        }
+      }
+    }
+    renderActivity(draft);
   }
   $('history-status').textContent = page.messages.length ? '' : 'No messages yet.';
   chat.revision = page.revision;
@@ -1042,7 +1081,8 @@ function renderMode() {
   if (chat?.notice && (!current.steer || chat.answerState !== current.state)) chat.notice = '';
   const label = asking ? 'Waiting for your answer' : actionBusy() ? actionLabels[current.actions.status] : states[current.state];
   if (info.open) renderActions();
-  const phase = asking ? '' : phases[current.phase] || (waiting ? 'Input needed on computer' : '');
+  const phase = asking || actionBusy() ? '' : (current.state === 'working' && chat?.task) ||
+    phases[current.phase] || (waiting ? 'Input needed on computer' : '');
   if ($('state').textContent !== label) $('state').textContent = label;
   if ($('phase').textContent !== phase) $('phase').textContent = phase;
   $('state').className = `state ${asking ? 'waiting' : actionBusy() ? 'working' : current.state}`;
@@ -1117,7 +1157,10 @@ function cancelRequest() {
   clearTimeout(pollTimer);
   request?.abort();
   request = null;
-  if (sending) sending.status = 'uncertain';
+  if (sending) {
+    sending.receipt.status = 'uncertain';
+    sending.draft.text = sending.receipt.body;
+  }
   if (answering) answering.error = 'Delivery uncertain. Check the conversation before answering again.';
   sending = answering = managing = null;
 }
@@ -1194,11 +1237,18 @@ function applyView(result, started, target, before) {
       for (const s of view.sessions) {
         const draft = drafts.get(route(s));
         if (!draft) continue;
-        for (const receipt of s.receipts) {
-          const local = draft.local.get(receipt.nonce);
-          if (!local || receipt.status === 'uncertain') continue;
-          if (local.status === 'uncertain' && receipt.status !== 'expired' && draft.text.trim() === local.body) draft.text = '';
-          draft.local.delete(receipt.nonce);
+        for (const [nonce, local] of draft.local) {
+          const receipt = s.receipts.find(item => item.nonce === nonce);
+          if (!receipt) {
+            if (local.status !== 'uncertain') draft.local.delete(nonce);
+            continue;
+          }
+          if (local.status === 'uncertain' && ['open', 'acked'].includes(receipt.status) &&
+              draft.text.trim() === local.body) draft.text = '';
+          if (s.history && local.session === s.session && ['open', 'acked'].includes(receipt.status)) {
+            local.status = receipt.status;
+            local.at = receipt.at;
+          } else draft.local.delete(nonce);
         }
       }
     } else if (!view || !fullAt) throw new Error('Missing view');
@@ -1221,13 +1271,19 @@ function applyView(result, started, target, before) {
       updateDuration();
       if (current.metrics) metric('elapsed', elapsed(current.metrics.startedAt));
     }
-    if (chat && chat === target) applyHistory(result.conversation, before);
+    if (chat && (chat === target || (!target && result.conversation?.session === chat.session))) {
+      applyHistory(result.conversation, before);
+      target = chat;
+    }
   }
   $('problem').textContent = '';
   retryDelay = 2000;
   // Fetch a newly granted session, a queued older page, or the tail after paging.
   const immediate = !info.open && chat && (chat !== target || chat.before || before);
-  pollTimer = setTimeout(poll, immediate ? 0 : retryDelay);
+  const recent = current?.receipts.some(r => r.status === 'open' ||
+    (r.status === 'acked' && draftFor(current).local.has(r.nonce) && Date.now() - r.at < 5000));
+  const delay = recent ? 250 : current?.state === 'working' ? 450 : current ? 1200 : retryDelay;
+  pollTimer = setTimeout(poll, immediate ? 0 : delay);
 }
 
 async function poll() {
@@ -1242,7 +1298,8 @@ async function poll() {
     const target = info.open ? undefined : chat;
     const before = target?.before;
     const conversation = target && {session: target.session, before, since: before ? undefined : target.revision};
-    const result = await exchange(device, {op: 'view', since, conversation}, controller);
+    const link = !view ? new URLSearchParams(location.hash.slice(1)).get('session') : undefined;
+    const result = await exchange(device, {op: 'view', since, conversation, link}, controller);
     if (controller !== request) return;
     applyView(result, started, target, before);
     request = null;
@@ -1277,20 +1334,23 @@ $('composer').onsubmit = async event => {
   const draft = draftFor(current);
   const body = draft.text.trim();
   const nonce = crypto.randomUUID();
-  const receipt = sending = {nonce, body, status: 'sending', at: Date.now()};
+  const receipt = {nonce, body, session, status: 'sending', at: Date.now()};
+  sending = {receipt, draft};
   draft.error = '';
+  draft.text = $('draft').value = '';
   draft.local.set(nonce, receipt);
   const controller = request = new AbortController();
   controls();
   renderActivity(draft);
+  if (chat) jumpToLatest();
   try {
     const answer = await exchange(device, {op: 'steer', session, ticket, nonce, body}, controller);
     if (controller !== request) return;
     if (answer.ok === true) {
       receipt.status = 'open';
-      draft.text = '';
     } else if (typeof answer.error === 'string') {
       draft.local.delete(nonce);
+      draft.text = body;
       draft.error = answer.error;
     } else throw new Error('Missing receipt');
     sending = request = null;

@@ -257,12 +257,19 @@ export class RemoteHistory {
   }
 }
 
+function taskLabel(value: unknown) {
+  if (typeof value !== "string") return;
+  const label = value.trim();
+  if (label && Buffer.byteLength(label) <= 192 && !/[\p{Cc}\p{Cf}]/u.test(label)) return label;
+}
+
 // One instance per lease. A positive heartbeat must never arm an already-running prompt.
 export class RemoteActivity {
   private seq = 0;
   private state: Activity["state"];
   private readonly waiting = new Set<string>();
-  private readonly tools = new Map<string, string>();
+  private readonly tools = new Map<string, {phase: string; intent?: string}>();
+  private activeTodo?: string;
   private pendingReport?: NodeJS.Timeout;
   private turn?: { token?: string; reply?: string };
 
@@ -282,15 +289,38 @@ export class RemoteActivity {
     if (this.waiting.size) return "question";
     if (this.state !== "working") return;
     if (!this.tools.size) return "model";
-    const first = this.tools.values().next().value;
-    for (const phase of this.tools.values()) if (phase !== first) return "parallel";
+    const first = this.tools.values().next().value?.phase;
+    for (const {phase} of this.tools.values()) if (phase !== first) return "parallel";
     return first;
   }
 
-  tool(id: string, name: string, active: boolean) {
+  currentTask() {
+    if (this.state !== "working" || this.waiting.size) return;
+    let label = this.activeTodo;
+    for (const {intent} of this.tools.values()) if (intent) label = intent;
+    return label;
+  }
+
+  updateTodo(result: unknown) {
+    this.activeTodo = undefined;
+    if (!result || typeof result !== "object" || !("details" in result)) return;
+    const {details} = result;
+    if (!details || typeof details !== "object" || !("phases" in details) || !Array.isArray(details.phases)) return;
+    for (const phase of details.phases) {
+      if (!Array.isArray(phase?.tasks)) continue;
+      for (const task of phase.tasks) {
+        if (task?.status === "in_progress") {
+          this.activeTodo = taskLabel(task.content);
+          return;
+        }
+      }
+    }
+  }
+
+  tool(id: string, name: string, active: boolean, intent?: string) {
     if (name === "ask") return this.wait(`ask:${id}`, active);
     const previous = this.phase();
-    if (active) this.tools.set(id, toolPhase(name));
+    if (active) this.tools.set(id, {phase: toolPhase(name), intent: taskLabel(intent)});
     else this.tools.delete(id);
     if (!this.pendingReport && previous !== this.phase()) {
       // A batch of fast tools should not send a heartbeat per call.
@@ -314,6 +344,7 @@ export class RemoteActivity {
     // automatic continuation can start a loop without starting a new user turn.
     if (!prompt && this.state === "working") return;
     this.state = "working";
+    this.activeTodo = undefined;
     this.turn = {};
     return this.report(true);
   }
@@ -340,6 +371,7 @@ export class RemoteActivity {
     const turn = this.turn;
     const reply = turn?.reply;
     this.state = "finished";
+    this.activeTodo = undefined;
     this.tools.clear();
     this.waiting.clear();
     // Reconfirm without content. A clear, new prompt or lease loss during this
@@ -356,6 +388,7 @@ export class RemoteActivity {
     this.revoke();
     this.waiting.clear();
     this.tools.clear();
+    this.activeTodo = undefined;
     this.state = "idle";
     void this.report();
   }
@@ -378,10 +411,12 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
   pi.on("plan_review_requested", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, true));
   pi.on("plan_review_resolved", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, false));
   pi.on("tool_execution_start", (event, ctx) => {
-    remote(ctx)?.tool(event.toolCallId, event.toolName, true);
+    remote(ctx)?.tool(event.toolCallId, event.toolName, true, event.intent);
   });
   pi.on("tool_execution_end", (event, ctx) => {
-    remote(ctx)?.tool(event.toolCallId, event.toolName, false);
+    const activity = remote(ctx);
+    if (event.toolName === "todo" && !event.isError) activity?.updateTodo(event.result);
+    activity?.tool(event.toolCallId, event.toolName, false);
   });
   pi.on("before_agent_start", async (event, ctx) => {
     if (event.reason !== "prompt") return;
@@ -637,7 +672,8 @@ export class Agora {
         const { answer } = request;
         const response = answer
           ? { answered: request.questions === true && this.questions.answer(connection, answer.id, answer.data) }
-          : { page: history.page(request), question: request.questions ? this.questions.current(connection) : undefined };
+          : { page: history.page(request), task: this.activity?.currentTask(),
+              question: request.questions ? this.questions.current(connection) : undefined };
         if (!current()) return;
         await this.request("remote_history", { connection, id: request.id, ...response }, 2_000, poll.signal);
       }

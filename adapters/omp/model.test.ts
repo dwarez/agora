@@ -327,6 +327,34 @@ test("remote final text excludes drafts, tool calls, thinking, commentary and in
   expect(replies).toEqual(["visible"]);
 });
 
+test("the open conversation follows the current step without sharing the task list or stale labels", async () => {
+  const events: unknown[] = [];
+  const activity = new RemoteActivity(async event => {
+    events.push(event);
+    return {ok:true, sharing:false};
+  });
+  await activity.start(true);
+  activity.updateTodo({details:{phases:[{tasks:[
+    {status:"completed",content:"Previous"}, {status:"in_progress",content:"Review release"}, {status:"pending",content:"Later"},
+  ]}]}});
+  expect(activity.currentTask()).toBe("Review release");
+  activity.tool("1", "bash", true, "Checking dependencies");
+  activity.tool("2", "read", true, "Reading package metadata");
+  expect(activity.currentTask()).toBe("Reading package metadata");
+  activity.tool("2", "read", false);
+  expect(activity.currentTask()).toBe("Checking dependencies");
+  activity.wait("approval:1", true);
+  expect(activity.currentTask()).toBeUndefined();
+  activity.wait("approval:1", false);
+  activity.tool("1", "bash", false);
+  activity.tool("3", "read", true, "bad\nlabel");
+  expect(activity.currentTask()).toBe("Review release");
+  await activity.finish();
+  await activity.start(true);
+  expect(activity.currentTask()).toBeUndefined();
+  expect(JSON.stringify(events)).not.toMatch(/release|dependencies|metadata/);
+});
+
 test("activity describes active tools without paths, call IDs or custom tool names", async () => {
   const events: {state: string; phase?: string}[] = [];
   const activity = new RemoteActivity(async event => {

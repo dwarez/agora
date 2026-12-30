@@ -208,6 +208,16 @@ async function historyFlow(agent, other, basic) {
   assert(!JSON.stringify(await basic(query)).includes(prior.text));
   assert(!JSON.stringify(await control('status')).includes(prior.text));
   await submit(initial.id, page,409);
+  const link = view.sessions[0].link;
+  assert.equal((await basic({op:'view',link})).conversation,undefined);
+  assert.equal((await phone({op:'view',link:crypto.randomUUID()})).conversation,undefined);
+  const bookmarked = phone({op:'view',link});
+  const opening = (await read()).request;
+  const history = Array.from({length:24},(_,i) => entry(String(i),'user',`Prompt ${i}`));
+  await agent.invoke('remote_history',{id:opening.id,page:{revision:'all',messages:history,more:false},task:'Stale task'});
+  const loaded = await bookmarked;
+  assert.equal(loaded.sessions[0].session,session);
+  assert.deepEqual(loaded.conversation,{session,revision:'all',messages:history.slice(-6),more:true});
   const refresh = phone({...query,since:view.revision,conversation:{session,since:'r1'}});
   const tail = (await read()).request;
   assert.equal(tail.since,'r1');
@@ -604,11 +614,11 @@ async function browserFlow(engine, options, agent, withHistory = false) {
       const repeated = entry('2','user',first.text);
       const answer = entry('3','assistant','All <b>clear</b>');
       const tail = {messages:[repeated,answer],revision:'3',more:true};
-      const respond = async (page, before, form) => {
+      const respond = async (page, before, form, task) => {
         const {request} = await agent.invoke('remote_history',{wait:true});
         assert.equal(request.before,before);
         if (form) assert(request.questions);
-        await agent.invoke('remote_history',{id:request.id,page,question:form});
+        await agent.invoke('remote_history',{id:request.id,page,question:form,task});
       };
       await respond(tail);
       const rows = phone.locator('#messages .message p');
@@ -622,9 +632,35 @@ async function browserFlow(engine, options, agent, withHistory = false) {
       await phone.getByText(next.text,{exact:true}).waitFor();
       assert.deepEqual(await rows.allTextContents(),[first.text,repeated.text,answer.text,next.text]);
       assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const release = Promise.withResolvers();
+      await phone.route('**/v1/exchange',async route => {
+        await release.promise;
+        await route.continue();
+      },{times:1});
+      await phone.locator('#draft').fill(next.text);
+      await phone.locator('#send').click();
+      await phone.locator('#outgoing [data-status="sending"]').waitFor();
+      assert.equal(await phone.locator('#outgoing p').innerText(),next.text);
+      assert.equal(await phone.locator('#draft').inputValue(),'');
+      release.resolve();
+      await phone.locator('#outgoing [data-status="open"]').waitFor();
+      const {messages:[sent]} = await agent.invoke('inbox',{kind:'steer'});
+      await agent.invoke('ack',{id:sent.id});
+      await respond({unchanged:true});
+      await phone.locator('#outgoing [data-status="acked"]').waitFor();
+      const confirmed = entry('confirmed','user',next.text);
+      await respond({messages:[next,confirmed],revision:'confirmed',more:true});
+      await phone.locator('[data-id="confirmed"]').waitFor();
+      assert.equal(await phone.locator('#outgoing .message').count(),0);
+      assert.equal(await phone.getByText(next.text,{exact:true}).count(),2);
+      let exchanges = 0;
+      const countExchange = req => { if (req.url().endsWith('/v1/exchange')) exchanges++; };
+      phone.on('request',countExchange);
       await phone.reload();
       await respond(tail);
       await phone.getByText(answer.text,{exact:true}).waitFor();
+      phone.off('request',countExchange);
+      assert.equal(exchanges,1,'A bookmark should load the conversation with the first view');
       assert.deepEqual(await rows.allTextContents(),[repeated.text,answer.text]);
       assert(await phone.locator('#timeline').evaluate(el=>el.clientHeight > innerHeight * .62));
       const actionReply = async (expected, result) => {
@@ -689,9 +725,14 @@ async function browserFlow(engine, options, agent, withHistory = false) {
       await phone.locator('#latest').waitFor();
       assert(await phone.locator('[data-id="long"]').evaluate(el=>Math.abs(el.getBoundingClientRect().top-document.querySelector('#timeline').getBoundingClientRect().top)<3));
       await agent.activity('working',{history:true,metrics,phase:'editing'});
-      await phone.clock.fastForward(2100);
-      await respond({unchanged:true});
-      await phone.getByText('Editing files',{exact:true}).waitFor();
+      await phone.clock.fastForward(500);
+      await respond({unchanged:true},undefined,undefined,'Updating the release checklist');
+      await phone.getByText('Updating the release checklist',{exact:true}).waitFor();
+      const motion = () => phone.locator('#state').evaluate(el=>getComputedStyle(el,'::before').animationName);
+      assert.notEqual(await motion(),'none');
+      await phone.emulateMedia({reducedMotion:'reduce'});
+      assert.equal(await motion(),'none');
+      await phone.emulateMedia({reducedMotion:'no-preference'});
       assert.match(await phone.locator('#duration').innerText(),/\d+s/);
       assert(await phone.locator('#latest').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('#timeline').getBoundingClientRect().top));
       await phone.locator('#latest').click();
@@ -703,6 +744,8 @@ async function browserFlow(engine, options, agent, withHistory = false) {
       await phone.clock.fastForward(2100);
       await respond({unchanged:true});
       await phone.getByText('Approve on computer',{exact:true}).waitFor();
+      assert.equal(await motion(),'none');
+      assert.equal(await phone.getByText('Updating the release checklist').count(),0);
       await agent.activity('waiting',{history:true,metrics,phase:'question'});
       await phone.clock.fastForward(2100);
       await respond({unchanged:true},undefined,question);

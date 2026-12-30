@@ -57,7 +57,7 @@ impl Remote {
         let Some(device) = state.devices.get_mut(&frame.id) else {
             return state.pair(frame);
         };
-        let request = device.key.open(frame)?;
+        let mut request = device.key.open(frame)?;
         device.last_seen = now();
         if request["op"] == "push" {
             let response = match self.configure_push(&mut state, &frame.id, &request) {
@@ -65,6 +65,12 @@ impl Remote {
                 Err(error) => json!({"error":error}),
             };
             return state.devices.get(&frame.id)?.key.respond(frame, &response);
+        }
+        if request["op"] == "view"
+            && let Some(link) = request["link"].as_str()
+            && let Some(grant) = device.grants.iter().find(|g| g.history && g.link == link)
+        {
+            request["conversation"] = json!({"session":grant.session.session});
         }
         let mut conversation = None;
         let answering = request["op"] == "answer";
@@ -209,6 +215,19 @@ impl Remote {
             {
                 page.as_object_mut()?.remove("question");
             }
+            if activity
+                .get(&grant.session.session)
+                .is_none_or(|a| a.state != "working")
+            {
+                page.as_object_mut()?.remove("task");
+            }
+            if page["before"].is_null()
+                && let Some(messages) = page.get_mut("messages").and_then(Value::as_array_mut)
+                && messages.len() > 6
+            {
+                messages.drain(..messages.len() - 6);
+                page["more"] = true.into();
+            }
             grant.question = page["question"]["id"].as_str().map(str::to_owned);
             result["conversation"] = page;
         }
@@ -268,6 +287,13 @@ pub(in crate::server) async fn history(app: &App, actor: &Actor, body: &Value) -
                 } else {
                     validate(&body["page"])?;
                     let mut page = body["page"].clone();
+                    if let Some(task) = body["task"].as_str()
+                        && !task.is_empty()
+                        && task.len() <= 192
+                        && !task.chars().any(char::is_control)
+                    {
+                        page["task"] = task.into();
+                    }
                     if !body["question"].is_null() {
                         validate_question(&body["question"])?;
                         page["question"] = body["question"].clone();
