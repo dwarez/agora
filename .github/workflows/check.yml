@@ -138,6 +138,8 @@ jobs:
         run: node tests/field.mjs "$RUNNER_TEMP/agora"
       - name: Race live clients and recover after a crash
         run: node tests/endurance.mjs "$RUNNER_TEMP/agora"
+      - name: Check error report privacy and consent without contacting the Hub
+        run: node tests/reports.mjs "$RUNNER_TEMP/agora"
       - name: Check owner inbox notifications
         run: node tests/notifications.mjs "$RUNNER_TEMP/agora"
       - name: Check browser consent, citations and stale approvals

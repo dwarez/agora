@@ -195,6 +195,23 @@ try {
   assert((await dialog.locator('pre').innerText()).endsWith(' --assist'));
   await button('Close', dialog).click();
   await button('Enroll agent').click();
+  const reportRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/report/')) reportRequests.push(request.postDataJSON());
+  });
+  await field('Agent name').fill('Private agent name');
+  await field('Topic subscriptions').fill('private..topic');
+  await button('Enroll agent', dialog).click();
+  await button('Report an error').click();
+  const reportDialog = page.getByRole('dialog', { name: 'Report an error' });
+  const preview = JSON.parse(await reportDialog.locator('pre').innerText());
+  assert.deepEqual(Object.keys(preview).sort(), ['arch', 'code', 'os', 'version']);
+  assert.equal(preview.code, 'dashboard.enroll.400');
+  assert(!JSON.stringify(preview).includes('private'));
+  await button('Cancel', reportDialog).click();
+  assert.deepEqual(reportRequests, [{ code: preview.code }]);
+  assert.equal(await field('Agent name').inputValue(), 'Private agent name');
+  await field('Topic subscriptions').fill('');
   await field('Agent name').fill('Reader');
   await button('Enroll agent', dialog).click();
   assert.equal(await dialog.getByRole('textbox', { name: /AGORA_URL/ }).inputValue(), server.url);

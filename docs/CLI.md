@@ -22,6 +22,14 @@ Two independent choices are optional:
 
 For unattended installation use `bash install.sh --non-interactive`. It preserves existing Hub access and sends no telemetry. Override with `--hf` or `--no-hf` and independently `--telemetry` or `--no-telemetry`. `--no-hf` controls archive transfers only. The optional report uses `curl`. A missing `curl` or failed request does not block installation.
 
+## Report an error
+
+Choose **Report an error** beside a dashboard error. If the service is down, use `agora report connection` from a terminal. `agora report --help` lists the other categories. The CLI works without a running workspace. Both show a local preview first. Cancel or press Enter at the CLI prompt to send nothing. Piped commands only preview.
+
+**Send report once** sends four fields to the Agora maintainer: an error code, Agora version, OS family and architecture. A dashboard code such as `dashboard.enroll.400` identifies the operation and failure, without the input or error text. CLI reports use the category you selected. No logs, paths, account or device IDs, credentials, messages or traces are included.
+
+The HTTPS receiver runs on a Hugging Face Space and writes to a private Bucket. Hugging Face sees the source IP. The receiver does not store it in reports. This requires neither a Hub login nor access to your backups. Reporting is separate from Hub transfers and install telemetry. Nothing is sent automatically or retried. `HF_HUB_OFFLINE=1` on the sending process blocks delivery. For vulnerabilities, use the [security contact](../SECURITY.md) instead.
+
 ## Launch omp
 
 `agora omp` without a thread uses [automatic project links](../adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.

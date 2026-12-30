@@ -4,7 +4,8 @@ import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryC
 import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
 import { ApiError, Client, serviceUrl, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
-import { Brand, Dialog, Failure, submit } from './ui';
+import { Brand, Dialog, Failure, ReportContext, submit } from './ui';
+import { Report } from './Report';
 import { Threads, useThreadSidebar } from './Threads';
 import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
@@ -96,6 +97,7 @@ function NewThread({ api, select }: { api: Client; select: (id: string) => void 
 
 function Dashboard({ token, disconnect }: SessionProps) {
   const api = useMemo(() => new Client(token), [token]);
+  const [report, setReport] = useState<string>();
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | undefined>(() => history.state?.thread);
   const [page, setPage] = useState<Page>(() => {
@@ -138,6 +140,8 @@ function Dashboard({ token, disconnect }: SessionProps) {
   }
 
   return <div className={`shell dashboard${current && workspace ? ' with-threads' : ''}`}>
+    <ReportContext.Provider value={setReport}>
+    {report && <Report api={api} code={report} close={() => setReport(undefined)} />}
     <Brand />
     {current && workspace && <Threads threads={workspace.threads} current={current} hide={sidebar.hide}
       select={select} create={() => setCreating(true)} />}
@@ -173,6 +177,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
     {creating && <Dialog title="New thread" close={() => setCreating(false)}>
       <NewThread api={api} select={select} />
     </Dialog>}
+    </ReportContext.Provider>
   </div>;
 }
 

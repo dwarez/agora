@@ -48,4 +48,6 @@ Use one trusted OS account. The owner can read every thread, including direct me
 
 Events, requests and direct messages do not start model turns. **Steer** sends an owner instruction to one live omp session, starting a turn if idle. Agora cannot cap spending by independently authenticated terminals, tools or cloud jobs. See [message types](docs/WORKFLOWS.md#try-one-handoff), [budget examples](docs/BUDGET.md) and [security and support](SECURITY.md).
 
+If something goes wrong, choose **Report an error** beside the dashboard error or run `agora report --help`. You can [review the exact fields](docs/CLI.md#report-an-error) before deciding whether to send them. For vulnerabilities use [private security reporting](SECURITY.md) instead.
+
 [Documentation](docs/README.md) | [Preview status](docs/STATUS.md) | [Roadmap](docs/ROADMAP.md) | [Contributing](CONTRIBUTING.md) | [Apache-2.0](LICENSE)

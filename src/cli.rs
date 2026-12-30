@@ -63,6 +63,11 @@ enum Command {
     },
     #[command(hide = true)]
     OmpBridge,
+    /// Review a one-time error report and choose whether to send it to the maintainer
+    Report {
+        #[arg(value_parser = agora::report::categories())]
+        category: String,
+    },
     /// Control optional Hugging Face transfers for this OS user (off by default)
     #[command(subcommand)]
     Hf(agora::archive::HubAccess),
@@ -77,6 +82,40 @@ enum Command {
     Memory(memory::Memory),
     #[command(flatten)]
     Operation(Operation),
+}
+
+async fn report(category: &str) -> Result<()> {
+    use std::io::{self, IsTerminal, Write};
+
+    anyhow::ensure!(
+        std::env::var_os("AGORA_TOKEN").is_none(),
+        "Use an owner shell to send a report."
+    );
+    let preview = agora::report::preview(category)?;
+    println!(
+        "Report to the Agora maintainer via {}",
+        preview["destination"]
+    );
+    println!("{}", serde_json::to_string_pretty(&preview["report"])?);
+    println!(
+        "Only these four fields go to a private Bucket. No logs, personal IDs or workspace content."
+    );
+    println!("Hugging Face sees your source IP. This is separate from install telemetry.");
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        println!("Preview only. Use an interactive terminal to send.");
+        return Ok(());
+    }
+    print!("Send this report once? [y/N] ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        println!("No report sent.");
+        return Ok(());
+    }
+    agora::report::send(&preview).await?;
+    println!("Thanks! Your report was received.");
+    Ok(())
 }
 
 pub async fn run() -> Result<()> {
@@ -98,6 +137,7 @@ pub async fn run() -> Result<()> {
     };
     match command {
         Command::Serve { port } => agora::serve(workspace()?, port).await?,
+        Command::Report { category } => report(&category).await?,
         Command::Hf(access) => access.run()?,
         Command::Archive(archive) => archive.run(workspace()?).await?,
         Command::Notes(notes) => notes.run(&url, home.as_deref(), thread).await?,

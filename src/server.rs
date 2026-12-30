@@ -105,6 +105,10 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         )
         .route("/ws", get(socket))
         .route(
+            "/report/{action}",
+            post(report).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/api/trace",
             post(trace).layer(DefaultBodyLimit::max(18 * 1024 * 1024)),
         )
@@ -205,6 +209,37 @@ async fn sweep(state: App) {
     }
 }
 
+async fn report(
+    State(state): State<App>,
+    headers: HeaderMap,
+    ApiPath(action): ApiPath<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let actor = identity::authenticate(&state.pool, &state.owner_hash, bearer(&headers)?).await?;
+    actor.require_owner()?;
+    match action.as_str() {
+        "preview" => {
+            let code = crate::text(&body, "code", 64)?;
+            crate::report::preview(code)
+                .map(Json)
+                .map_err(|_| Error::bad("Unknown report code"))
+        }
+        "send" => {
+            crate::report::send(&body).await?;
+            Ok(Json(json!({"received":true})))
+        }
+        _ => Err(Error::missing("Unknown report action")),
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Result<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(Error::unauthorized)
+}
+
 async fn memory_save(
     state: State<App>,
     headers: HeaderMap,
@@ -222,12 +257,7 @@ async fn command(
     ApiPath(op): ApiPath<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or_else(Error::unauthorized)?;
-    let actor = identity::authenticate(&state.pool, &state.owner_hash, token).await?;
+    let actor = identity::authenticate(&state.pool, &state.owner_hash, bearer(&headers)?).await?;
     if op == "omp_presence" {
         // Keep private heartbeats out of receipts, the journal and thread notifications.
         actor.require_owner()?;

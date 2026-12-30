@@ -220,8 +220,13 @@ type Writes = {
   rule: [Scope & Rule, unknown];
 };
 
+type ReportPreview = {
+  destination: string;
+  report: { code: string; version: string; os: string; arch: string };
+};
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code: string) {
     super(message);
   }
 }
@@ -231,17 +236,35 @@ export class Client {
 
   constructor(private token: string) {}
 
-  private async post<T>(op: string, data: object, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(`/api/${op}`, {
+  private request(path: string, data: object, signal?: AbortSignal) {
+    return fetch(path, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
       redirect: 'error',
     });
+  }
+
+  async previewReport(code: string, signal: AbortSignal): Promise<ReportPreview> {
+    const response = await this.request('/report/preview', { code }, signal);
+    if (!response.ok) throw new Error('Report preview unavailable');
+    return response.json();
+  }
+
+  async sendReport(preview: ReportPreview) {
+    const response = await this.request('/report/send', preview);
+    if (!response.ok || (await response.json()).received !== true) throw new Error('No delivery confirmation');
+  }
+
+  private async post<T>(op: string, data: object, signal?: AbortSignal): Promise<T> {
+    const response = await this.request(`/api/${op}`, data, signal).catch(error => {
+      if (signal?.aborted) throw error;
+      throw new ApiError('Cannot reach Agora. Check the local service.', 0, `dashboard.${op}.network`);
+    });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
-      throw new ApiError(error?.error ?? `Request failed (${response.status})`, response.status);
+      throw new ApiError(error?.error ?? `Request failed (${response.status})`, response.status, `dashboard.${op}.${response.status}`);
     }
     return response.json();
   }
@@ -259,11 +282,12 @@ export class Client {
       this.retries.delete(key);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
         this.retries.delete(key);
         throw error;
       }
-      throw new Error('No confirmation from Agora. Check the workspace or retry with unchanged fields to reuse the same operation ID.');
+      throw new ApiError('No confirmation from Agora. Check the workspace or retry with unchanged fields to reuse the same operation ID.',
+        0, error instanceof ApiError ? error.code : `dashboard.${op}.response`);
     }
   }
 }

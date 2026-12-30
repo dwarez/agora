@@ -1,0 +1,10 @@
+{
+  "categories": ["install", "startup", "connection", "dashboard", "omp", "mcp", "memory", "messaging", "backup", "restore", "trace", "hub"],
+  "operations": [
+    "memory_search", "memory_history", "memory_sessions", "memory_get", "memory_save", "memory_log", "memory_delete",
+    "snapshot", "history", "message", "trail", "inbox", "queue", "journal", "search", "revisions", "traces", "get_trace", "rules",
+    "create_thread", "enroll", "revoke", "worker", "send", "resolve", "withdraw", "ack", "remember", "trace", "delete_trace",
+    "budget", "workspace_budget", "pause_all", "resume_all", "pause", "resume", "settle", "reserve", "rule"
+  ],
+  "failures": ["400", "401", "403", "404", "409", "413", "422", "429", "500", "502", "503", "504", "network", "response"]
+}
