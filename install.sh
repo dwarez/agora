@@ -19,11 +19,43 @@ HELP
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
+welcome() {
+    if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
+        green=$'\e[38;2;112;204;138m'
+        blue=$'\e[38;2;128;191;240m'
+        bold=$'\e[1m'
+        reset=$'\e[0m'
+    fi
+    printf '\n%s     ▄█▄     %s\n' "$green" "$reset"
+    printf '%s  ▄███████▄  %s  %sAgora%s   /   Install from source\n' "$green" "$reset" "$bold" "$reset"
+    printf "%s   █ █ █ █   %s  Welcome! Let’s get your workspace ready.\n" "$green" "$reset"
+    printf '%s  ▀▀▀▀▀▀▀▀▀  %s\n' "$green" "$reset"
+    printf '\n  %s01   Build%s\n' "$bold" "$reset"
+    printf '  Install to %s\n\n' "$binary"
+}
+
+build_step() {
+    local label=$1
+    shift
+    if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then
+        printf '  %s...%s  %s' "$blue" "$reset" "$label"
+        if ! "$@" </dev/null >"$stage/build.log" 2>&1; then
+            printf '\r  Failed: %s\n' "$label" >&2
+            cat "$stage/build.log" >&2
+            exit 1
+        fi
+        printf '\r  %s ✓ %s  %s\n' "$green" "$reset" "$label"
+    else
+        printf '  %s\n' "$label"
+        "$@" </dev/null
+    fi
+}
+
 ask() {
     local prompt=$1 default=$2 answer hint='[y/N]'
     if [[ $default == yes ]]; then hint='[Y/n]'; fi
     while true; do
-        read -r -p "$prompt $hint " answer || fail 'Input closed. No further changes.'
+        read -r -p "  ${blue}> ${prompt}${reset} ${hint} " answer || fail 'Input closed. No further changes.'
         case ${answer:-$default} in
             [Yy]|[Yy][Ee][Ss]) return 0 ;;
             [Nn]|[Nn][Oo]) return 1 ;;
@@ -51,21 +83,25 @@ report_agent() {
 telemetry() {
     local agent code
     if [[ $report == no ]] || ! report_allowed || ! agent=$(report_agent "$version"); then
-        echo 'No install report sent.'
+        printf '\n  No install report sent.\n'
         return
     fi
-    printf '\nOptional telemetry helps us improve Agora, not track users.\nOne report to Hugging Face: %s\n' "$agent"
-    echo 'No personal details, user or device IDs, files, traces or activity history.'
-    echo 'Hugging Face sees your source IP when it receives the request.'
+    printf '\n  %s03   Help improve Agora%s   /   Optional telemetry\n' "$bold" "$reset"
+    printf '  Knowing which platforms people use helps us decide what to test.\n'
+    printf '  One report to Hugging Face, with just these three fields:\n\n'
+    printf '    %s%s%s\n\n' "$bold" "$agent" "$reset"
+    echo '  No tracking, user or device IDs, accounts, files, traces or history.'
+    echo '  Hugging Face sees your source IP when it receives the request.'
+    printf '\n'
     if [[ $report == ask ]] && ! ask 'Send this report once?' no; then
-        echo 'No install report sent.'
+        echo '  No install report sent.'
         return
     fi
     if code=$(curl -q --silent --head --max-time 4 --user-agent "$agent" --output /dev/null \
         --write-out '%{http_code}' https://huggingface.co/api/telemetry/agora/install) && [[ $code == 2?? ]]; then
-        echo 'Install report sent.'
+        echo '  Thanks! Your install report was sent.'
     else
-        echo 'Could not confirm delivery. No retry.'
+        echo "  We couldn’t confirm delivery. We won’t retry."
     fi
 }
 
@@ -77,25 +113,30 @@ configure_hub() {
         '{"enabled":false}') enabled=no; prompt='Enable Hub transfers?' ;;
         *) fail 'Cannot determine Hub access.' ;;
     esac
-    printf '\nHugging Face integration covers private Bucket backups, recovery and reviewed trace uploads.\n'
-    echo 'It applies to all your workspaces. No automatic sign-in or data transfer.'
+    printf '\n  %s02   Hugging Face%s   /   Optional\n' "$bold" "$reset"
+    echo '  You can back up and restore your workspace with a private Bucket'
+    echo '  or share reviewed traces with a private dataset.'
+    printf '\n'
+    echo '  This choice applies to all your workspaces. You decide when to'
+    echo '  sign in and what to transfer. Nothing uploads automatically.'
+    printf '\n'
     if [[ $hub == ask ]]; then
         if ask "$prompt" "$enabled"; then hub=yes; else hub=no; fi
     fi
     if [[ $hub == keep ]]; then hub=$enabled; fi
     if [[ $hub == yes ]]; then
         if [[ $enabled == no ]]; then "$binary" hf enable >/dev/null; fi
-        echo 'Hub access: on. Sign in with hf auth login. Bucket backups also require age.'
+        echo "  Hub access: on. Sign in with hf auth login when you’re ready."
+        echo "  For encrypted backups, you’ll also need age."
     else
         if [[ $enabled == yes ]]; then "$binary" hf disable >/dev/null; fi
-        echo 'Hub access: off.'
+        echo '  Hub access: off. You can turn it on later with agora hf enable.'
     fi
-    echo 'Change with agora hf enable or agora hf disable.'
 }
 
 install_cli() {
     local dir=${HOME:?}/.local/bin replace=no interactive=yes target output tool node_version
-    local hub=ask report=ask binary version
+    local hub=ask report=ask binary version bold='' blue='' green='' reset=''
     while (($#)); do
         case $1 in
             -h|--help) usage; return ;;
@@ -131,25 +172,27 @@ install_cli() {
         fail 'The dashboard build requires Node.js 22.12 or newer.'
     fi
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-    printf 'Building Agora from %s for %s\n' "$PWD" "$binary"
-    npm --prefix web ci --no-fund --no-audit </dev/null
-    npm --prefix web run build </dev/null
-    target=${CARGO_TARGET_DIR:-target}
-    cargo build --locked --release --bin agora --target-dir "$target" </dev/null
-    if [[ -n ${CARGO_BUILD_TARGET:-} ]]; then target=$target/$CARGO_BUILD_TARGET; fi
+    welcome
     mkdir -p "$dir"
     stage=$(mktemp -d "$dir/.agora-XXXXXXXX")
     trap 'rm -rf "$stage"' EXIT
+    build_step 'Install dashboard dependencies' npm --prefix web ci --no-fund --no-audit
+    build_step 'Build the dashboard' npm --prefix web run build
+    target=${CARGO_TARGET_DIR:-target}
+    build_step 'Compile the CLI and service' cargo build --locked --release --bin agora --target-dir "$target"
+    if [[ -n ${CARGO_BUILD_TARGET:-} ]]; then target=$target/$CARGO_BUILD_TARGET; fi
     install -m 755 "$target/release/agora" "$stage/agora"
     output=$("$stage/agora" --version)
     [[ $output =~ ^agora\ ([0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?)$ ]] || fail 'Unexpected Agora version.'
     version=${BASH_REMATCH[1]}
     if [[ $replace == yes ]]; then mv -f "$stage/agora" "$binary"; else ln "$stage/agora" "$binary"; fi
-    printf 'Installed Agora %s. No service was started.\n' "$version"
+    printf '  %s ✓ %s  Installed Agora %s\n' "$green" "$reset" "$version"
     configure_hub
     telemetry
-    case :$PATH: in *:"$dir":*) ;; *) printf 'Add %s to PATH.\n' "$dir" ;; esac
-    echo 'Run agora serve, then agora open in another terminal.'
+    printf "\n  %s%sYou’re all set.%s  Start Agora when you’re ready.\n" "$green" "$bold" "$reset"
+    case :$PATH: in *:"$dir":*) ;; *) printf '  First, add %s to your PATH.\n' "$dir" ;; esac
+    printf '\n  %sagora serve%s   Start the local service in this terminal.\n' "$blue" "$reset"
+    printf '  %sagora open%s    Open the dashboard from a second terminal.\n\n' "$blue" "$reset"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then install_cli "$@"; fi
