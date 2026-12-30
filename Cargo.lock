@@ -15,6 +15,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "reqwest",
+ "ring",
  "rust-embed",
  "rustix",
  "serde",

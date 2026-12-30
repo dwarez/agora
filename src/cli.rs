@@ -3,6 +3,7 @@ mod commands;
 mod mcp;
 mod memory;
 mod omp;
+mod remote;
 
 use std::path::PathBuf;
 
@@ -71,6 +72,9 @@ enum Command {
     /// Control optional Hugging Face transfers for this OS user (off by default)
     #[command(subcommand)]
     Hf(agora::archive::HubAccess),
+    /// Manage browser access through a private Hugging Face Space (owner)
+    #[command(subcommand)]
+    Remote(remote::Remote),
     /// Manage workspace backups (for messages, use history --archived)
     #[command(subcommand)]
     Archive(agora::archive::Archive),
@@ -165,6 +169,14 @@ pub async fn run() -> Result<()> {
         Command::Serve { port } => agora::serve(workspace()?, port).await?,
         Command::Report { category } => report(&category).await?,
         Command::Hf(access) => access.run()?,
+        Command::Remote(command) => {
+            anyhow::ensure!(
+                std::env::var_os("AGORA_TOKEN").is_none(),
+                "Use an owner shell with AGORA_TOKEN unset"
+            );
+            let client = Client::new(&url)?.authenticate(Some(workspace()?))?;
+            command.run(&client).await?;
+        }
         Command::Archive(archive) => archive.run(workspace()?).await?,
         Command::Notes(notes) => notes.run(&url, home.as_deref(), thread).await?,
         Command::Memory(command) => command.run(&url, workspace()?, thread, nonce).await?,

@@ -9,7 +9,8 @@ type QueueState = typeof queueStates[number];
 
 interface Responses {
   register: { connection: string; steering?: boolean };
-  heartbeat: { ok: true };
+  heartbeat: { ok: true; sharing?: boolean };
+  remote_activity: { ok: true; sharing: boolean; turn?: string };
   disconnect: { ok: true };
   snapshot: { me: { id: string; name: string }; agents: { id: string; name: string }[]; threads: { id: string; title: string }[]; worker: {enabled: boolean; pending: number; completed: number} };
   message: { message: Message; replies: Message[]; more: boolean };
@@ -60,6 +61,108 @@ function currentBrief({ binary, home, memory }: Settings): Promise<boolean> {
   });
 }
 
+type Activity = { state: "idle" | "working" | "waiting" | "finished"; seq: number; turnStart?: true; turn?: string; reply?: string };
+type Answer = { role: string; stopReason?: string; content?: unknown; display?: boolean; hidden?: boolean; synthetic?: boolean };
+
+function visibleAnswer(message: Answer) {
+  if (message.role !== "assistant" || message.stopReason !== "stop" || message.hidden ||
+      message.display === false || message.synthetic || !Array.isArray(message.content)) return;
+  const limit = 16 * 1024;
+  let text = "";
+  for (const block of message.content) {
+    if (!block || block.type === "toolCall") return;
+    if (block.type !== "text" || block.hidden || block.display === false || typeof block.text !== "string") continue;
+    // Responses may put commentary and partial answers alongside the final text.
+    if (typeof block.textSignature === "string" && block.textSignature.startsWith("{")) {
+      try {
+        const { phase } = JSON.parse(block.textSignature);
+        if (phase !== undefined && phase !== "final_answer") continue;
+      } catch {
+        continue;
+      }
+    }
+    if (text.length <= limit) text += block.text.slice(0, limit + 1 - text.length);
+  }
+  if (!text.trim()) return;
+  if (Buffer.byteLength(text) <= limit) return text;
+  const prefix = Buffer.allocUnsafe(limit - 3);
+  const bytes = prefix.write(text, "utf8");
+  return prefix.toString("utf8", 0, bytes) + "…";
+}
+
+// One instance per lease. A positive heartbeat must never arm an already-running prompt.
+export class RemoteActivity {
+  private seq = 0;
+  private state: Activity["state"];
+  private readonly waiting = new Set<string>();
+  private turn?: { token?: string; reply?: string };
+
+  constructor(private readonly send: (data: Activity) => Promise<Responses["remote_activity"]> | undefined, busy = false) {
+    this.state = busy ? "working" : "idle";
+  }
+
+  revoke() {
+    this.turn = undefined;
+  }
+
+  async report(turnStart?: true) {
+    const turn = this.turn;
+    const state = this.waiting.size ? "waiting" : this.state;
+    const result = await this.send({ seq: ++this.seq, state, turnStart })?.catch(() => undefined);
+    if (!turn || this.turn !== turn) return;
+    if (result?.sharing !== true) this.revoke();
+    else if (turnStart) turn.token = result.turn;
+  }
+
+  start(prompt: boolean) {
+    // Queued user work gets before_agent_start without agent_start. Conversely, an
+    // automatic continuation can start a loop without starting a new user turn.
+    if (!prompt && this.state === "working") return;
+    this.state = "working";
+    this.turn = {};
+    return this.report(true);
+  }
+
+  wait(id: string, pending: boolean) {
+    const wasWaiting = this.waiting.size > 0;
+    if (pending) this.waiting.add(id);
+    else this.waiting.delete(id);
+    if (wasWaiting !== (this.waiting.size > 0)) void this.report();
+  }
+
+  beginTurn() {
+    // Don't wait on Remote to run the model, or let a late grant cover work
+    // already underway. A new model call supersedes any intermediate answer.
+    if (!this.turn?.token) this.revoke();
+    else this.turn.reply = undefined;
+  }
+
+  answer(message?: Answer) {
+    if (this.turn?.token) this.turn.reply = message && visibleAnswer(message);
+  }
+
+  async finish() {
+    const turn = this.turn;
+    const reply = turn?.reply;
+    this.state = "finished";
+    // Reconfirm without content. A clear, new prompt or lease loss during this
+    // round trip discards the candidate. Never retry an ambiguous reply.
+    await this.report();
+    if (!turn || this.turn !== turn) return;
+    this.revoke();
+    if (turn.token && reply) {
+      await this.send({ seq: ++this.seq, state: "finished", turn: turn.token, reply })?.catch(() => undefined);
+    }
+  }
+
+  clear() {
+    this.revoke();
+    this.waiting.clear();
+    this.state = "idle";
+    void this.report();
+  }
+}
+
 export function installBriefings(pi: ExtensionAPI, connection: () => Agora | undefined,
                                  personal?: (ctx: ExtensionContext) => Settings | undefined) {
   type Brief = { role: "custom"; customType: string; display: false; attribution: "agent"; content: string; timestamp: number };
@@ -68,8 +171,23 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
   let bound: string | undefined;
   let withdrawn = false;
   const clear = () => { prepared = []; bound = undefined; };
+  const remote = (ctx: ExtensionContext) => connection()?.remote(ctx);
+  pi.on("agent_start", (_, ctx) => { void remote(ctx)?.start(false); });
+  pi.on("turn_start", (_, ctx) => remote(ctx)?.beginTurn());
+  pi.on("turn_end", (event, ctx) => remote(ctx)?.answer(event.toolResults.length ? undefined : event.message));
+  pi.on("tool_approval_requested", (event, ctx) => remote(ctx)?.wait(`approval:${event.approvalId}`, true));
+  pi.on("tool_approval_resolved", (event, ctx) => remote(ctx)?.wait(`approval:${event.approvalId}`, false));
+  pi.on("plan_review_requested", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, true));
+  pi.on("plan_review_resolved", (event, ctx) => remote(ctx)?.wait(`plan:${event.reviewId}`, false));
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (event.toolName === "ask") remote(ctx)?.wait(`ask:${event.toolCallId}`, true);
+  });
+  pi.on("tool_execution_end", (event, ctx) => {
+    if (event.toolName === "ask") remote(ctx)?.wait(`ask:${event.toolCallId}`, false);
+  });
   pi.on("before_agent_start", async (event, ctx) => {
     if (event.reason !== "prompt") return;
+    void remote(ctx)?.start(true);
     clear();
     const pending = prepared;
     const client = connection();
@@ -109,8 +227,17 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
     const messages = promptContext<typeof event.messages[number]>(event.messages, active);
     if (messages !== event.messages) return { messages };
   });
-  pi.on("agent_end", clear);
-  pi.on("session_clear", clear);
+  pi.on("agent_end", (event, ctx) => {
+    clear();
+    // agent_end.messages is the entire context, not a delta. Only turn_end
+    // supplies a candidate and only a terminal settle can release it.
+    if (event.willContinue) remote(ctx)?.answer();
+    else void remote(ctx)?.finish();
+  });
+  pi.on("session_clear", (_, ctx) => {
+    clear();
+    remote(ctx)?.clear();
+  });
   pi.on("session_branch", clear);
   pi.on("session_switch", clear);
 }
@@ -120,6 +247,7 @@ export class Agora {
   private readonly session = crypto.randomUUID();
   private registerNonce = crypto.randomUUID();
   private connection?: string;
+  private activity?: RemoteActivity;
   private steering?: string;
   private listening = false;
   private renewed = 0;
@@ -158,7 +286,9 @@ export class Agora {
     const doc = { id, revision: z.number(), path: id };
     const citation = { ...doc, thread: id, source: z.string().nullable() };
     this.schemas = {
-      register: z.object({ connection: id, steering: z.boolean().optional() }), heartbeat: ok, disconnect: ok,
+      register: z.object({ connection: id, steering: z.boolean().optional() }), disconnect: ok,
+      heartbeat: z.object({ ok: z.literal(true), sharing: z.boolean().optional() }),
+      remote_activity: z.object({ ok: z.literal(true), sharing: z.boolean(), turn: id.optional() }),
       snapshot: z.object({ me, agents: z.array(agent), threads: z.array(z.object({ id, title: id })), worker }),
       inbox: z.object({ messages: z.array(message), more: z.boolean() }),
       history: z.object({ messages: z.array(message) }),
@@ -198,7 +328,8 @@ export class Agora {
       if (!response.ok) {
         const message = result && typeof result === "object" && "error" in result && typeof result.error === "string"
           ? result.error : `HTTP ${response.status}`;
-        if (op !== "disconnect" && (response.status === 401 || (op === "heartbeat" && response.status === 403))) {
+        if (op !== "disconnect" && op !== "remote_activity" &&
+            (response.status === 401 || (op === "heartbeat" && response.status === 403))) {
           await Promise.all([this.close(), this.disable(this)]);
           this.ctx.ui.notify(`Agora disabled: ${message}`, "warning");
         }
@@ -225,6 +356,21 @@ export class Agora {
     return this.owns(ctx) && leaseStatus(this.renewed, Date.now()) !== "stale" ? this.connection : undefined;
   }
 
+  remote(ctx: ExtensionContext) {
+    return this.live(ctx) ? this.activity : undefined;
+  }
+
+  private async heartbeat(connection: string | undefined, timeout: number, signal?: AbortSignal) {
+    const activity = this.activity;
+    try {
+      const result = await this.request("heartbeat", { connection }, timeout, signal);
+      if (result.sharing === false) activity?.revoke();
+    } catch (error) {
+      activity?.revoke();
+      throw error;
+    }
+  }
+
   poll(): Promise<void> {
     if (this.polling) return this.polling;
     this.cancelTimer?.();
@@ -238,13 +384,19 @@ export class Agora {
         session: this.session, harness: "omp+steer", nonce: this.registerNonce,
       }, 1_000);
       this.connection = registration.connection;
+      const { connection } = registration;
+      this.activity = new RemoteActivity(data => this.live(this.ctx) === connection
+        ? this.request("remote_activity", { connection, ...data }, 1_000) : undefined, !this.ctx.isIdle());
       this.steering = registration.steering ? registration.connection : undefined;
       this.registerNonce = crypto.randomUUID();
     }
     const now = Date.now();
-    if (leaseStatus(this.renewed, now) !== "current") {
-      await this.request("heartbeat", { connection: this.connection }, 1_000);
+    const lease = leaseStatus(this.renewed, now);
+    if (lease !== "current") {
+      if (lease === "stale") this.activity?.revoke();
+      await this.heartbeat(this.connection, 1_000);
       this.renewed = now;
+      void this.activity?.report();
     }
     return this.request("inbox", { connection: this.connection }, 1_000);
   }
@@ -282,6 +434,7 @@ export class Agora {
     try {
       const { messages, more } = await this.inbox().catch(error => {
         if (!(error instanceof Rejected) || error.status !== 409 || !this.connection || !this.owns(this.ctx)) throw error;
+        this.activity?.revoke();
         this.connection = undefined;
         this.renewed = 0;
         this.assist?.leaseLost();
@@ -300,6 +453,7 @@ export class Agora {
       if (arrivals) ui.notify(`Agora: ${arrivals} new. ${offer ? "Run /agora to review requests." : "Ask to check agora_inbox when ready."}`, "info");
     } catch (error) {
       if (!this.owns(this.ctx)) return this.close();
+      this.activity?.revoke();
       this.renewed = 0;
       if (error instanceof Rejected && error.status < 500) {
         await Promise.all([this.close(), this.disable(this)]);
@@ -316,6 +470,7 @@ export class Agora {
   async close() {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort();
+    this.activity?.revoke();
     this.assist?.reset();
     this.cancelTimer?.();
     this.ctx.ui.setStatus("agora", undefined);
@@ -332,7 +487,7 @@ export class Agora {
     if (!this.live(ctx)) return false;
     const connection = this.connection;
     try {
-      await this.request("heartbeat", { connection }, 500);
+      await this.heartbeat(connection, 500);
       return this.live(ctx) && this.connection === connection;
     } catch {
       return false;
@@ -380,7 +535,7 @@ export class Agora {
         if (!operator) this.assist?.guard(op, args);
         const nonce = createHash("sha256").update(JSON.stringify([this.bound, call])).digest("hex");
         if (op !== "claim") {
-          await this.request("heartbeat", { connection }, 1_000, signal);
+          await this.heartbeat(connection, 1_000, signal);
           check();
         }
         const result = await this.request(op, { ...args, connection, nonce }, 4_000, signal);

@@ -1,0 +1,293 @@
+use super::{Device, State};
+use crate::{Actor, Error, Result, dispatch, id, identity, now, server::App, text};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Clone, Serialize, sqlx::FromRow)]
+pub(super) struct Session {
+    pub session: String,
+    #[serde(skip)]
+    actor: String,
+    name: String,
+    thread: String,
+    title: String,
+}
+
+pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
+    Ok(sqlx::query_as("SELECT c.id AS session,c.actor,a.name,a.thread,t.title FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,a.name")
+        .bind(now()).bind(identity::STEERING).fetch_all(&app.pool).await?)
+}
+
+pub(super) struct Activity {
+    seq: u64,
+    state: String,
+    pub(super) updated: i64,
+}
+
+#[derive(Serialize)]
+struct Reply {
+    text: String,
+    at: i64,
+    seq: u64,
+}
+
+#[derive(Serialize)]
+struct Receipt {
+    #[serde(skip)]
+    id: String,
+    nonce: String,
+    body: String,
+    status: String,
+    at: i64,
+}
+
+#[derive(Serialize)]
+pub(super) struct Grant {
+    #[serde(flatten)]
+    session: Session,
+    steer: bool,
+    #[serde(skip)]
+    turn: Option<String>,
+    #[serde(skip)]
+    connected: bool,
+    #[serde(skip)]
+    ticket: Option<(String, i64)>,
+    #[serde(skip)]
+    replies: VecDeque<Reply>,
+    #[serde(skip)]
+    gap: bool,
+    #[serde(skip)]
+    receipts: VecDeque<Receipt>,
+}
+
+impl Grant {
+    pub fn new(session: Session, steer: bool) -> Self {
+        Grant {
+            session,
+            steer,
+            turn: None,
+            connected: true,
+            ticket: None,
+            replies: VecDeque::new(),
+            gap: false,
+            receipts: VecDeque::new(),
+        }
+    }
+
+    fn answer(&mut self, body: &Value, seq: u64) -> Result<()> {
+        if self.turn.is_none() || self.turn.as_deref() != body["turn"].as_str() {
+            return Ok(());
+        }
+        let answer = text(body, "reply", 16384)?;
+        self.turn = None;
+        self.replies.push_back(Reply {
+            text: answer.to_owned(),
+            seq,
+            at: now(),
+        });
+        let mut size = self.replies.iter().map(|r| r.text.len()).sum::<usize>();
+        while size > 32768 || self.replies.len() > 12 {
+            size -= self.replies.pop_front().unwrap().text.len();
+            self.gap = true;
+        }
+        Ok(())
+    }
+
+    async fn refresh(&mut self, app: &App, connected: bool) -> Result<bool> {
+        let mut changed = false;
+        if !connected {
+            changed = self.ticket.take().is_some();
+        } else if self.steer
+            && self
+                .ticket
+                .as_ref()
+                .is_none_or(|(_, expiry)| *expiry <= now())
+        {
+            self.ticket = Some((id(), now() + 30000));
+            changed = true;
+        }
+        for receipt in self.receipts.iter_mut().filter(|r| r.status == "open") {
+            let status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM messages WHERE id=? AND connection=?")
+                    .bind(&receipt.id)
+                    .bind(&self.session.session)
+                    .fetch_optional(&app.pool)
+                    .await?;
+            let status = match status.as_deref() {
+                Some("acked") => "acked",
+                Some("open") if connected => continue,
+                Some("open") => "expired",
+                _ => "uncertain",
+            };
+            receipt.status = status.into();
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    async fn send(&mut self, app: &App, device: &str, request: &Value) -> Result<()> {
+        let body = text(request, "body", 4096)?;
+        let nonce = text(request, "nonce", 36)?;
+        if !self.steer
+            || uuid::Uuid::try_parse(nonce).is_err()
+            || !self
+                .ticket
+                .as_ref()
+                .is_some_and(|(key, expiry)| request["ticket"] == *key && *expiry > now())
+        {
+            return Err(Error::forbidden("No valid steering grant"));
+        }
+        self.ticket = None;
+        let session = &self.session;
+        let owner = Actor {
+            id: "owner".into(),
+            name: "You".into(),
+            thread: None,
+        };
+        let result=dispatch(&app.pool,&owner,"send",json!({"kind":"steer","thread":session.thread,"to":session.actor,"session":session.session,"nonce":format!("remote:{device}:{nonce}"),"body":body})).await?;
+        let message = text(&result, "id", 64)?;
+        if !self.receipts.iter().any(|r| r.id == message) {
+            if self.receipts.len() >= 4 {
+                self.receipts.pop_front();
+            }
+            self.receipts.push_back(Receipt {
+                id: message.to_owned(),
+                nonce: nonce.to_owned(),
+                body: body.to_owned(),
+                status: "open".into(),
+                at: result["created_at"].as_i64().unwrap_or_else(now),
+            });
+        }
+        app.updates.publish(Some(&session.thread));
+        Ok(())
+    }
+}
+
+impl Device {
+    pub fn grant(&mut self, session: &str) -> Option<&mut Grant> {
+        self.grants
+            .iter_mut()
+            .find(|g| g.session.session == session)
+    }
+
+    pub async fn request(
+        &mut self,
+        app: &App,
+        activity: &HashMap<String, Activity>,
+        request: &Value,
+    ) -> Result<Value> {
+        if self.grants.is_empty() {
+            return Ok(json!({"pending":true,"check":self.check}));
+        }
+        if request["op"] == "steer" {
+            let device = self.key.id.clone();
+            let session = text(request, "session", 64)?;
+            if activity.get(session).is_none_or(|a| a.state == "waiting") {
+                return Err(Error::conflict("Session unavailable"));
+            }
+            let grant = self.grant(session).ok_or_else(Error::unauthorized)?;
+            grant.send(app, &device, request).await?;
+            self.revision = id();
+            return Ok(json!({"ok":true}));
+        }
+        if request["op"] != "view" {
+            return Err(Error::bad("Unsupported operation"));
+        }
+        let current = live(app).await?;
+        let mut states = Vec::new();
+        for grant in &mut self.grants {
+            let key = &grant.session.session;
+            let status = activity
+                .get(key)
+                .filter(|_| current.iter().any(|s| s.session == *key));
+            if grant.refresh(app, status.is_some()).await? || grant.connected != status.is_some() {
+                grant.connected = status.is_some();
+                self.revision = id();
+            }
+            states.push(status);
+        }
+        if request["since"] == self.revision {
+            return Ok(json!({"unchanged":true}));
+        }
+        let sessions: Vec<_> = self
+            .grants
+            .iter()
+            .zip(states)
+            .map(|(grant, status)| {
+                let mut view = json!(grant);
+                view["state"] = status.map_or("disconnected", |s| s.state.as_str()).into();
+                view["updated"] = status.map_or(self.last_seen, |s| s.updated).into();
+                view["ticket"] = json!(grant.ticket.as_ref().map(|t| &t.0));
+                view["gap"] = grant.gap.into();
+                view["replies"] = json!(grant.replies);
+                view["receipts"] = json!(grant.receipts);
+                view
+            })
+            .collect();
+        Ok(json!({"expires":self.expires,"sessions":sessions,"revision":self.revision}))
+    }
+}
+
+impl State {
+    pub fn sharing(&self, connection: &str) -> bool {
+        self.devices
+            .values()
+            .any(|d| d.expires > now() && d.grants.iter().any(|g| g.session.session == connection))
+    }
+}
+
+pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) -> Result<Value> {
+    let conn = text(body, "connection", 64)?;
+    if actor.owner() || actor.thread.as_deref() != body["thread"].as_str() {
+        return Err(Error::unauthorized());
+    }
+    let state = text(body, "state", 16)?;
+    if !matches!(state, "working" | "idle" | "waiting" | "finished") {
+        return Err(Error::bad("Unknown session state"));
+    }
+    let seq = body["seq"]
+        .as_u64()
+        .ok_or_else(|| Error::bad("Missing activity sequence"))?;
+    let mut remote = app.remote.state.lock().await;
+    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections c JOIN actors a ON c.actor=a.id WHERE c.id=? AND c.actor=? AND c.expires>? AND a.harness=? AND a.revoked=0)")
+        .bind(conn).bind(&actor.id).bind(now()).bind(identity::STEERING).fetch_one(&app.pool).await?;
+    if !valid {
+        return Err(Error::conflict("Session disconnected"));
+    }
+    let sharing = remote.sharing(conn);
+    let prev = remote.activity.get(conn);
+    if prev.is_some_and(|p| p.seq >= seq) {
+        return Ok(json!({"ok":true,"sharing":sharing}));
+    }
+    let changed = prev.is_none_or(|p| p.state != state) || !body["reply"].is_null();
+    let turn = (sharing && body["turnStart"] == true).then(id);
+    if sharing {
+        for device in remote.devices.values_mut().filter(|d| d.expires > now()) {
+            if let Some(grant) = device.grant(conn) {
+                if body["turnStart"] == true {
+                    grant.turn = turn.clone();
+                }
+                if !body["reply"].is_null() {
+                    grant.answer(body, seq)?;
+                }
+                if changed {
+                    device.revision = id();
+                }
+            }
+        }
+    }
+    remote.activity.insert(
+        conn.to_owned(),
+        Activity {
+            seq,
+            state: state.to_owned(),
+            updated: now(),
+        },
+    );
+    let mut result = json!({"ok":true,"sharing":sharing});
+    if let Some(turn) = turn {
+        result["turn"] = turn.into();
+    }
+    Ok(result)
+}

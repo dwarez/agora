@@ -5,12 +5,12 @@ case "$(uname -sm)" in
     'Darwin arm64')
         target=macos-arm64
         chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        notices=410807b98d5176b22e20f4787d71eaf2c570dff77638369cba39094f46800829
+        notices=48467e68b5187e3b4ea5417143bfe9f402f886772a155ec27c783ffdd42dff84
         ;;
     'Linux x86_64')
         target=linux-x86_64
         chrome=$(command -v google-chrome)
-        notices=eee9fb71f438ef99f0a607174bddadb315bf559f589c4d82f11c5f476b27ecdb
+        notices=638511b4dac1e6587f993219c41dfeb3efbf81a02acf9c1255837999fd9c985a
         ;;
     *) echo 'Unsupported preview runner' >&2; exit 1 ;;
 esac

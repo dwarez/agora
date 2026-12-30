@@ -124,7 +124,7 @@ jobs:
       - name: Lint, test and build
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked -- --include-ignored
+          AGORA_TEST_CHROME="$(command -v google-chrome)" cargo test --locked -- --include-ignored
           cargo build --locked
       - name: Check standalone CLI and MCP handoff
         run: |

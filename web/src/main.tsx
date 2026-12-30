@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Sun, Users, Wallet } from 'lucide-react';
+import { BookOpen, ClipboardList, Inbox, KeyRound, ListChecks, LogOut, MessagesSquare, Moon, Notebook, Plus, ScrollText, Smartphone, Sun, Users, Wallet } from 'lucide-react';
 import { ApiError, Client, serviceUrl, type Incident, type Snapshot } from './api';
 import { useCommand, useLive, Workspace } from './workspace';
 import { Brand, Dialog, Failure, ReportContext, submit } from './ui';
 import { Report } from './Report';
+import { Remote } from './Remote';
 import { Threads, useThreadSidebar } from './Threads';
 import { Agents, UnassignedOmp } from './Agents';
 import { MessageDialog, Messages } from './Messages';
@@ -110,6 +111,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
     history.replaceState({ thread: selected, page, message, memory }, '');
   }, [selected, page, message]);
   const [creating, setCreating] = useState(false);
+  const [remote, setRemote] = useState(false);
   const snapshot = useQuery({
     queryKey: ['snapshot', selected],
     queryFn: ({ signal }) => api.read('snapshot', { thread: selected }, signal),
@@ -149,6 +151,8 @@ function Dashboard({ token, disconnect }: SessionProps) {
       <span className={`connection ${error ? 'danger' : live ? 'success' : ''}`} role="status">
         <i className="dot" />{error ? 'Offline' : live ? 'Live' : workspace ? 'Polling' : 'Connecting'}
       </span>
+      {workspace?.me.id === 'owner' && <button className="remote-open" aria-label="Remote" aria-haspopup="dialog"
+        data-testid="remote-open" onClick={() => setRemote(true)}><Smartphone /><span>Remote</span></button>}
       <ThemeButton />
       <button className="icon" title="Disconnect" aria-label="Disconnect" onClick={() => disconnect()}><LogOut /></button>
     </div>
@@ -174,6 +178,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
           </section>}
       </>}
     </main>
+    {remote && <Remote api={api} close={() => setRemote(false)} />}
     {creating && <Dialog title="New thread" close={() => setCreating(false)}>
       <NewThread api={api} select={select} />
     </Dialog>}

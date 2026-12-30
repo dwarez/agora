@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
+import { RemoteActivity } from "./client";
 import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, promptContext, reply, type Fact, type Message } from "./model";
 
 const direct: Message = {
@@ -69,6 +70,147 @@ test("a missing heartbeat, clock rollback or suspended terminal cannot authorize
   expect(leaseStatus(start, start + 15_000)).toBe("renew");
   expect(leaseStatus(start, start + 41_000)).toBe("stale");
   expect(leaseStatus(start + 42_000, start + 43_000)).toBe("current");
+});
+
+const answer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "answer" }] };
+
+test("remote sharing starts only on new prompts, not mid-turn grants or automatic continuations", async () => {
+  const replies: string[] = [];
+  let sharing = false;
+  const activity = new RemoteActivity(async event => {
+    if (event.reply) replies.push(`${event.turn}:${event.reply}`);
+    return { ok: true, sharing, turn: sharing && event.turnStart ? "new-grant" : undefined };
+  });
+  await activity.start(true);
+  sharing = true;
+  await activity.report();
+  await activity.start(false);
+  activity.answer(answer);
+  await activity.finish();
+  expect(replies).toEqual([]);
+
+  await activity.start(true);
+  await activity.start(false);
+  activity.beginTurn();
+  activity.answer(answer);
+  await activity.finish();
+  await activity.finish();
+  expect(replies).toEqual(["new-grant:answer"]);
+});
+
+test("remote permission failures, revocation and stale confirmations cannot release an answer", async () => {
+  const late = Promise.withResolvers<{ ok: true; sharing: boolean; turn?: string }>();
+  const replies: string[] = [];
+  let mode = "late";
+  const activity = new RemoteActivity(async event => {
+    if (event.reply) replies.push(event.reply);
+    if (mode === "late") return late.promise;
+    if (mode === "offline") throw new Error("unsupported");
+    return { ok: true, sharing: mode !== "revoked", turn: mode === "shared" && event.turnStart ? "grant" : undefined };
+  });
+  const start = activity.start(true);
+  mode = "missing token";
+  await activity.start(true);
+  late.resolve({ ok: true, sharing: true, turn: "old" });
+  await start;
+  activity.answer(answer);
+  await activity.finish();
+
+  for (const failure of ["offline", "revoked"]) {
+    mode = "shared";
+    await activity.start(true);
+    activity.answer(answer);
+    mode = failure;
+    await activity.finish();
+    mode = "shared";
+    await activity.report();
+    await activity.finish();
+  }
+  expect(replies).toEqual([]);
+});
+
+test("remote drops grants received after model start and answers cleared during final confirmation", async () => {
+  const grant = { ok: true as const, sharing: true, turn: "token" };
+  const pending = Promise.withResolvers<typeof grant>();
+  const replies: string[] = [];
+  let delayed = true;
+  const activity = new RemoteActivity(async event => {
+    if (event.reply) replies.push(event.reply);
+    return delayed ? pending.promise : grant;
+  });
+  const start = activity.start(true);
+  activity.beginTurn();
+  pending.resolve(grant);
+  await start;
+  activity.answer(answer);
+  await activity.finish();
+
+  delayed = false;
+  await activity.start(true);
+  activity.beginTurn();
+  activity.answer(answer);
+  const finish = activity.finish();
+  activity.clear();
+  await finish;
+  expect(replies).toEqual([]);
+});
+
+test("remote final text excludes drafts, tool calls, thinking, commentary and interrupted output", async () => {
+  const replies: string[] = [];
+  const activity = new RemoteActivity(async event => {
+    if (event.reply) replies.push(event.reply);
+    return { ok: true, sharing: true, turn: "grant" };
+  });
+  for (const message of [
+    { ...answer, role: "toolResult" }, { ...answer, role: "custom" }, { ...answer, display: false },
+    { ...answer, hidden: true }, { ...answer, stopReason: "aborted" }, { ...answer, stopReason: "error" },
+    { ...answer, stopReason: "length" }, { ...answer, stopReason: "toolUse" },
+    { ...answer, content: [...answer.content, { type: "toolCall", arguments: { body: "draft" } }] },
+  ]) {
+    await activity.start(true);
+    activity.answer(message);
+    await activity.finish();
+  }
+  await activity.start(true);
+  activity.answer(answer);
+  activity.answer();
+  await activity.finish();
+  await activity.start(true);
+  activity.answer({ ...answer, content: [
+    { type: "thinking", thinking: "private" },
+    { type: "text", text: "draft", textSignature: '{"v":1,"phase":"partial_answer"}' },
+    { type: "text", text: "status", textSignature: '{"v":1,"phase":"commentary"}' },
+    { type: "text", text: "hidden", display: false },
+    { type: "text", text: "visible", textSignature: '{"v":1,"phase":"final_answer"}' },
+  ] });
+  await activity.finish();
+  expect(replies).toEqual(["visible"]);
+});
+
+test("remote activity keeps overlapping local prompts waiting and clips replies on UTF-8 boundaries", async () => {
+  const updates: { state: string; seq: number; reply?: string }[] = [];
+  const activity = new RemoteActivity(async event => {
+    updates.push(event);
+    return { ok: true, sharing: true, turn: "grant" };
+  });
+  await activity.report();
+  await activity.start(true);
+  activity.wait("approval:a", true);
+  activity.wait("ask:b", true);
+  activity.wait("approval:a", false);
+  await activity.report();
+  expect(updates.at(-1)?.state).toBe("waiting");
+  activity.wait("ask:b", false);
+  expect(updates.at(-1)?.state).toBe("working");
+  activity.answer({ ...answer, content: [{ type: "text", text: "界𐀀".repeat(4_000) }] });
+  await activity.finish();
+  const last = updates.at(-1)!;
+  expect(last.state).toBe("finished");
+  expect(last.reply).toStartWith("界𐀀");
+  expect(last.reply).toEndWith("…");
+  expect(last.reply).not.toContain("\uFFFD");
+  expect(Buffer.byteLength(last.reply!)).toBeLessThanOrEqual(16_384);
+  expect(updates.every((update, i) => !i || update.seq > updates[i - 1].seq)).toBeTrue();
 });
 
 test("busy polls defer notices, coalesce arrivals, and discard already resolved requests", () => {

@@ -218,7 +218,7 @@ progress::-moz-progress-bar { background: var(--green); }
 .message .prose { max-height: 45dvh; overflow: auto; }
 .message-link { white-space: normal; text-align: left; }
 .memory-filters { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
-.memory-link { max-width: 100%; color: var(--blue); white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.memory-link, .remote-link { max-width: 100%; color: var(--blue); white-space: normal; text-align: left; overflow-wrap: anywhere; }
 button.memory-link { padding: 2px 6px; min-height: 30px; border-color: transparent; background: var(--raised); }
 .assistant-tools input { flex: 1 1 220px; }
 .run-preview { flex: 1 1 155px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -284,9 +284,18 @@ dialog::backdrop { background: var(--scrim); }
   button.small { min-height: 34px; }
   .meta { gap: 5px 8px; }
 }
+.remote-pairing { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--gap); }
+.remote-check { font-size: 19px; letter-spacing: 3px; white-space: nowrap; }
+@media (max-width: 480px) {
+  .remote-open { width: 35px; padding: 0; }
+  .remote-open span { display: none; }
+  .remote-pairing { grid-template-columns: minmax(0, 1fr); }
+  .remote-pairing > svg { justify-self: center; }
+}
 @media (max-width: 390px) {
   .segments svg { display: none; }
   .dashboard { gap: 9px; }
-  .connection { font-size: 11px; }
+  .connection { width: 7px; overflow: hidden; }
+  .connection .dot { flex: none; }
   .composer > .row:last-child { align-items: stretch; flex-direction: column; }
 }

@@ -122,6 +122,41 @@ impl Client {
         Ok(())
     }
 
+    pub(super) async fn remote(&self, action: &str, body: Value) -> Result<Value> {
+        ensure!(
+            matches!(action, "setup" | "status" | "disable" | "forget"),
+            "unknown Remote operation"
+        );
+        let token = self.token.as_deref().context("missing owner credential")?;
+        let mut request = self
+            .http
+            .post(self.base.join(&format!("remote/{action}"))?)
+            .bearer_auth(token)
+            .json(&body);
+        if action == "setup" {
+            // The local service checks the uploaded files against its embedded release.
+            request = request.timeout(Duration::from_secs(90));
+        }
+        let response = request
+            .send()
+            .await
+            .context("cannot reach Agora; check `agora remote status` before retrying")?;
+        let status = response.status();
+        let result: Value = response
+            .json()
+            .await
+            .context("invalid Remote response; check the local service version")?;
+        if !status.is_success() {
+            let error = result["error"].as_str().unwrap_or("request rejected");
+            bail!("remote {action} ({status}): {error}");
+        }
+        ensure!(
+            action == "status" || result["ok"] == true,
+            "Agora did not confirm remote {action}; check `agora remote status`"
+        );
+        Ok(result)
+    }
+
     pub(crate) async fn request(&self, op: &str, mut body: Value) -> Result<Value> {
         ensure!(
             !op.is_empty()

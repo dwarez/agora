@@ -1,0 +1,485 @@
+const $ = id => document.getElementById(id);
+
+function takeInvite() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (!hash.has('pair')) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  $('code').value = hash.get('pair');
+  return true;
+}
+let invited = takeInvite();
+
+const utf8 = new TextEncoder();
+const forbidden = new Error('Access denied');
+const random = size => crypto.getRandomValues(new Uint8Array(size));
+const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const decode = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+
+async function credential(raw) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', raw), 0, 16);
+  const id = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return {id, key};
+}
+
+async function exchange({id, key}, message, controller) {
+  const nonce = random(12);
+  const iv = encode(nonce);
+  const ciphertext = await crypto.subtle.encrypt({
+    name: 'AES-GCM', iv: nonce, additionalData: utf8.encode(`agora:1:request:${id}`),
+  }, key, utf8.encode(JSON.stringify(message)));
+  const timer = setTimeout(() => controller.abort(), 16000);
+  try {
+    const response = await fetch('/v1/exchange', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id, iv, data: encode(new Uint8Array(ciphertext))}),
+      cache: 'no-store', redirect: 'error', signal: controller.signal,
+    });
+    if (response.status === 403) throw forbidden;
+    if (!response.ok) throw new Error('Disconnected');
+    const frame = await response.json();
+    if (!/^[\w-]{16}$/.test(frame.iv)) throw new Error('Invalid response');
+    const plaintext = await crypto.subtle.decrypt({
+      name: 'AES-GCM', iv: decode(frame.iv), additionalData: utf8.encode(`agora:1:response:${id}:${iv}`),
+    }, key, decode(frame.data));
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plaintext));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Only the non-extractable device credential and its comparison code survive a reload.
+function storage(operation) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('agora-remote', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('pairing');
+    open.onerror = reject;
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('pairing', 'readwrite');
+        const request = operation(tx.objectStore('pairing'));
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = reject;
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+let device, stopped = false;
+let view, current, fullAt, pollTimer, expiryTimer, request, sending;
+let retryDelay = 2000;
+const drafts = new Map();
+let channel;
+try {
+  channel = new BroadcastChannel('agora-remote');
+} catch {
+  // Some private browsing contexts disable cross-tab messaging.
+}
+const states = {
+  idle: 'Idle', working: 'Working', waiting: 'Waiting for input on computer',
+  finished: 'Finished', disconnected: 'Disconnected', connected: 'Connected',
+};
+const statuses = {
+  sending: 'Sending…', open: 'Accepted locally', acked: 'Picked up by omp',
+  expired: 'Expired', uncertain: 'Delivery uncertain',
+};
+const time = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const route = s => new URLSearchParams({thread: s.thread, session: s.session}).toString();
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function connection(text, live = false) {
+  $('network').hidden = !text;
+  if ($('connection').textContent !== text) $('connection').textContent = text;
+  $('connection').classList.toggle('live', live);
+  $('retry').hidden = true;
+}
+
+function renderList() {
+  const groups = new Map();
+  for (const s of view.sessions) {
+    if (!groups.has(s.thread)) {
+      const group = node('section', undefined, 'stack');
+      group.append(node('h2', s.title || s.thread));
+      groups.set(s.thread, group);
+    }
+    const link = node('a', undefined, 'session panel');
+    link.href = '#' + route(s);
+    const heading = node('div', undefined, 'row');
+    heading.append(node('strong', s.name));
+    const meta = node('div', undefined, 'row meta');
+    meta.append(node('span', states[s.state], `state ${s.state}`), node('time', time.format(s.updated)));
+    link.append(heading, meta, node('span', s.steer ? 'Can steer' : 'View only', 'hint'));
+    groups.get(s.thread).append(link);
+  }
+  $('sessions').replaceChildren(...groups.values());
+  if (!groups.size) $('sessions').append(node('p', 'No sessions shared yet. Choose a session on your computer.'));
+}
+
+function draftFor(s) {
+  const id = route(s);
+  if (!drafts.has(id)) drafts.set(id, {text: '', error: '', local: new Map()});
+  return drafts.get(id);
+}
+
+function renderActivity(draft) {
+  const entries = [...current.replies, ...current.receipts];
+  for (const local of draft.local.values()) {
+    if (!current.receipts.some(r => r.nonce === local.nonce)) entries.push(local);
+  }
+  entries.sort((a, b) => b.at - a.at || (b.seq ?? 0) - (a.seq ?? 0));
+  $('activity').replaceChildren(...entries.map(item => {
+    const receipt = typeof item.nonce === 'string';
+    const article = node('article', undefined, receipt ? 'receipt' : 'reply panel');
+    if (receipt) article.dataset.status = item.status;
+    const heading = node('div', undefined, 'row');
+    heading.append(node('strong', receipt ? `Instruction: ${statuses[item.status]}` : 'Assistant reply'), node('time', time.format(item.at)));
+    article.append(heading, node('p', receipt ? item.body : item.text));
+    return article;
+  }));
+  if (!entries.length) $('activity').append(node('p', 'No shared replies or instructions yet.'));
+}
+
+function canSteer() {
+  return current.steer === true && typeof current.ticket === 'string' && current.ticket.length > 0 &&
+    ['idle', 'working', 'finished', 'connected'].includes(current.state);
+}
+
+function controls() {
+  const draft = draftFor(current);
+  const body = draft.text.trim();
+  const uncertain = r => r.status === 'uncertain' && r.body === body;
+  let warning = '';
+  if (body.includes('\0') || utf8.encode(body).length > 4096) warning = 'Use at most 4,096 UTF-8 bytes and no null characters.';
+  else if (current.receipts.some(uncertain) || [...draft.local.values()].some(uncertain)) {
+    warning = 'Delivery uncertain. Check the terminal before writing another instruction. Nothing will be resent.';
+  }
+  $('feedback').textContent = warning || draft.error;
+  $('draft').readOnly = !!sending || !current.steer;
+  $('send').textContent = sending ? 'Sending…' : 'Steer session';
+  $('send').disabled = !!sending || !body || !!warning || !canSteer() || !fullAt;
+}
+
+function render() {
+  const target = new URLSearchParams(location.hash.slice(1));
+  const detail = target.has('thread') || target.has('session');
+  current = view?.sessions.find(s => s.thread === target.get('thread') && s.session === target.get('session'));
+  $('workspace').hidden = !view;
+  $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
+  $('chooser').hidden = detail;
+  $('detail').hidden = !detail;
+  $('missing').hidden = !!current;
+  $('conversation').hidden = !current;
+  if (view && !detail) renderList();
+  else $('sessions').replaceChildren();
+  if (!current) {
+    for (const id of ['thread', 'session', 'state', 'updated', 'permission', 'feedback', 'activity']) $(id).replaceChildren();
+    $('draft').value = '';
+    $('send').disabled = true;
+    return;
+  }
+  $('thread').textContent = current.title || current.thread;
+  $('session').textContent = current.name;
+  $('state').textContent = states[current.state];
+  $('state').className = `state ${current.state}`;
+  $('updated').textContent = `Updated ${time.format(current.updated)}`;
+  $('permission').textContent = !current.steer ? 'View only' : !canSteer() ? 'Steering unavailable' :
+    current.state !== 'working' ? 'Send a follow-up to start a turn.' : 'Steer this session. Approvals stay on your computer.';
+  $('gap').hidden = !current.gap;
+  const draft = draftFor(current);
+  $('composer').hidden = !current.steer && !draft.text;
+  if ($('draft').value !== draft.text) $('draft').value = draft.text;
+  controls();
+  renderActivity(draft);
+}
+
+// There is only one operation in flight. A late view cannot restore a spent ticket.
+function cancelRequest() {
+  clearTimeout(pollTimer);
+  request?.abort();
+  request = null;
+  if (sending) sending.status = 'uncertain';
+  sending = null;
+}
+
+function clearView() {
+  cancelRequest();
+  clearTimeout(expiryTimer);
+  view = null;
+  fullAt = 0;
+  $('pending').hidden = true;
+  $('check').textContent = '';
+  render();
+}
+
+function denied() {
+  stopped = true;
+  clearView();
+  connection('Access ended');
+  $('problem').textContent = 'Pairing expired, was revoked or is no longer recognized. Forget this browser to pair again.';
+}
+
+function disconnected() {
+  clearView();
+  const uncertain = [...drafts.values()].some(draft => [...draft.local.values()].some(r => r.status === 'uncertain'));
+  connection('Reconnecting…');
+  $('problem').textContent = (uncertain ? 'Delivery uncertain. Nothing will be resent. ' : '') +
+    'Keep your computer awake and connected. The Space may be waking up. Check your Hugging Face sign-in if this continues.';
+  $('retry').hidden = false;
+  pollTimer = setTimeout(poll, retryDelay);
+  retryDelay = Math.min(30000, retryDelay * 2);
+}
+
+function pending() {
+  connection('Awaiting approval');
+  $('check').textContent = device.check;
+  $('pending').hidden = false;
+}
+
+function applyView(result, started) {
+  if (result.pending === true) {
+    if (result.check !== device.check) return denied();
+    clearView();
+    pending();
+  } else {
+    if (result.unchanged !== true) {
+      if (!Array.isArray(result.sessions) || !Number.isFinite(result.expires)) throw new Error('Invalid view');
+      view = result;
+      fullAt = started;
+      for (const s of view.sessions) {
+        const draft = drafts.get(route(s));
+        if (!draft) continue;
+        for (const receipt of s.receipts) {
+          const local = draft.local.get(receipt.nonce);
+          if (!local || receipt.status === 'uncertain') continue;
+          if (local.status === 'uncertain' && receipt.status !== 'expired' && draft.text.trim() === local.body) draft.text = '';
+          draft.local.delete(receipt.nonce);
+        }
+      }
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(denied, Math.min(view.expires - Date.now(), 2147483647));
+    } else if (!view || !fullAt) throw new Error('Missing view');
+    if (view.expires <= Date.now()) return denied();
+    $('pending').hidden = true;
+    $('check').textContent = '';
+    connection('Connected', true);
+    if (result.unchanged !== true) render();
+  }
+  $('problem').textContent = '';
+  retryDelay = 2000;
+  pollTimer = setTimeout(poll, retryDelay);
+}
+
+async function poll() {
+  if (!device || stopped || document.hidden || request) return;
+  clearTimeout(pollTimer);
+  $('retry').hidden = true;
+  const controller = request = new AbortController();
+  const started = Date.now();
+  // Refresh even an unchanged session before its 30-second steering ticket ages out.
+  const since = fullAt && started - fullAt < 20000 ? view.revision : undefined;
+  try {
+    const result = await exchange(device, {op: 'view', since}, controller);
+    if (controller !== request) return;
+    applyView(result, started);
+    request = null;
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected();
+  }
+}
+
+$('draft').oninput = () => {
+  const draft = draftFor(current);
+  draft.text = $('draft').value;
+  draft.error = '';
+  controls();
+};
+
+$('composer').onsubmit = async event => {
+  event.preventDefault();
+  if (!current || sending || document.hidden || $('send').disabled) return;
+  if (view.expires <= Date.now()) return denied();
+  if (Date.now() - fullAt >= 30000) {
+    fullAt = 0;
+    controls();
+    cancelRequest();
+    return poll();
+  }
+  cancelRequest();
+  fullAt = 0;
+  const {session, ticket} = current;
+  const draft = draftFor(current);
+  const body = draft.text.trim();
+  const nonce = crypto.randomUUID();
+  const receipt = sending = {nonce, body, status: 'sending', at: Date.now()};
+  draft.error = '';
+  draft.local.set(nonce, receipt);
+  const controller = request = new AbortController();
+  controls();
+  renderActivity(draft);
+  try {
+    const answer = await exchange(device, {op: 'steer', session, ticket, nonce, body}, controller);
+    if (controller !== request) return;
+    if (answer.ok === true) {
+      receipt.status = 'open';
+      draft.text = '';
+    } else if (typeof answer.error === 'string') {
+      draft.local.delete(nonce);
+      draft.error = answer.error;
+    } else throw new Error('Missing receipt');
+    sending = request = null;
+    render();
+    poll();
+  } catch (error) {
+    if (controller !== request) return;
+    if (error === forbidden) denied();
+    else disconnected();
+  }
+};
+
+function resume() {
+  if (!device || stopped || document.hidden || request) return;
+  connection('Connecting…');
+  poll();
+}
+
+function pause() {
+  if (!device || stopped) return;
+  clearView();
+  connection('Paused');
+}
+
+function start() {
+  $('forget').hidden = !device;
+  $('setup').hidden = !!device;
+  stopped = !!device && invited;
+  $('resume').hidden = !stopped;
+  if (stopped) {
+    $('problem').textContent = 'Already paired. Forget this browser before using a new code, or keep the current pairing.';
+  } else if (device) resume();
+}
+
+$('resume').onclick = () => {
+  invited = false;
+  $('code').value = '';
+  $('problem').textContent = '';
+  start();
+};
+
+$('setup').onsubmit = async event => {
+  event.preventDefault();
+  if (device || $('pair').disabled) return;
+  const name = $('name').value.trim();
+  const input = $('code').value.trim();
+  const code = input.includes('#') ? new URLSearchParams(input.slice(input.indexOf('#') + 1)).get('pair') : input;
+  if (!code || !/^[\w-]{43}$/.test(code) || encode(decode(code)) !== code) {
+    $('problem').textContent = 'Paste the full pairing code or QR link from your computer.';
+    return;
+  }
+  if (!name || /\p{Cc}/u.test(name) || utf8.encode(name).length > 64) {
+    $('problem').textContent = 'Use a browser name of 1–64 UTF-8 bytes without control characters.';
+    return;
+  }
+  $('problem').textContent = '';
+  $('pair').disabled = $('code').disabled = $('name').disabled = true;
+  $('pair').textContent = 'Pairing…';
+  try {
+    const raw = random(32);
+    const next = await credential(raw);
+    const result = await exchange(await credential(decode(code)), {op: 'pair', name, key: encode(raw)}, new AbortController());
+    if (result.ok !== true || typeof result.check !== 'string' || !/^\d{6}$/.test(result.check)) throw forbidden;
+    next.check = result.check;
+    try {
+      await storage(store => store.add(next, 'device'));
+      $('storage').hidden = true;
+    } catch {
+      $('storage').hidden = false;
+    }
+    device = next;
+    invited = false;
+    $('setup').reset();
+    $('setup').hidden = true;
+    $('forget').hidden = false;
+    pending();
+    poll();
+  } catch (error) {
+    $('problem').textContent = error === forbidden ? 'Invalid, used or expired code. Get a new one on your computer.' :
+      'Could not confirm pairing. Check your connection and computer, then request a new code if needed.';
+  } finally {
+    $('pair').disabled = $('code').disabled = $('name').disabled = false;
+    $('pair').textContent = 'Pair browser';
+  }
+};
+
+function forget() {
+  clearView();
+  device = null;
+  drafts.clear();
+  $('forget-dialog').close();
+  $('problem').textContent = '';
+  connection('');
+  history.replaceState(null, '', location.pathname + location.search);
+  start();
+}
+
+$('forget').onclick = () => $('forget-dialog').showModal();
+$('cancel').onclick = () => $('forget-dialog').close();
+$('confirm-forget').onclick = async () => {
+  $('confirm-forget').disabled = true;
+  try {
+    if ($('storage').hidden) await storage(store => store.delete('device'));
+    channel?.postMessage(device.id);
+    forget();
+  } catch {
+    $('forget-dialog').close();
+    $('problem').textContent = 'Could not remove the key. Clear site data and revoke access on your computer.';
+  } finally {
+    $('confirm-forget').disabled = false;
+  }
+};
+if (channel) channel.onmessage = event => {
+  if (device && event.data === device.id) forget();
+};
+
+$('retry').onclick = poll;
+document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
+window.addEventListener('pagehide', pause);
+window.addEventListener('pageshow', event => { if (event.persisted) resume(); });
+window.addEventListener('online', resume);
+window.addEventListener('offline', () => { if (device && !stopped && !document.hidden) disconnected(); });
+window.addEventListener('hashchange', () => {
+  if (takeInvite()) {
+    pause();
+    invited = true;
+    start();
+  } else if (view) {
+    render();
+    window.scrollTo(0, 0);
+  }
+});
+
+async function init() {
+  if (!crypto.subtle || !crypto.randomUUID) {
+    $('problem').textContent = 'Open this Space over HTTPS in a browser with Web Crypto support.';
+    return;
+  }
+  try {
+    device = await storage(store => store.get('device'));
+  } catch {
+    $('storage').hidden = false;
+  }
+  start();
+}
+init();

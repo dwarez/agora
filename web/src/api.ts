@@ -228,6 +228,33 @@ type ReportPreview = {
   report: { code: string; version: string; os: string; arch: string; error?: Diagnostic; user_description?: string };
 };
 
+type RemoteGrant = { session: string; steer: boolean };
+export type RemoteDevice = {
+  id: string;
+  name: string;
+  check: string;
+  pending: boolean;
+  expires: number;
+  lastSeen: number;
+  grants: (RemoteGrant & { name: string; title: string })[];
+};
+export type RemoteSession = { thread: string; title: string; session: string; name: string };
+type RemoteStatus = {
+  inviteExpires: number | null;
+  enabled: boolean;
+  connected: boolean;
+  space: string | null;
+  url: string | null;
+  issue: string | null;
+  devices: RemoteDevice[];
+  sessions: RemoteSession[];
+};
+export type RemoteInvite = { code: string; expires: number };
+export type RemoteCommand =
+  | { action: 'invite' | 'cancel' | 'disable' }
+  | { action: 'approve'; id: string; grants: RemoteGrant[] }
+  | { action: 'revoke'; id: string };
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly diagnostic?: Diagnostic) {
     super(message);
@@ -260,8 +287,19 @@ export class Client {
     if (!response.ok || (await response.json()).received !== true) throw new Error('No delivery confirmation');
   }
 
-  private async post<T>(op: string, data: object, signal?: AbortSignal): Promise<T> {
-    const response = await this.request(`/api/${op}`, data, signal).catch(error => {
+  remoteStatus(signal: AbortSignal) {
+    return this.post<RemoteStatus>('remote', 'status', {}, signal);
+  }
+
+  async remote({ action, ...data }: RemoteCommand) {
+    if (action === 'invite') return this.post<RemoteInvite>('remote', action, data);
+    const result = await this.post<{ ok: boolean }>('remote', action, data);
+    if (result.ok !== true) throw new Error('No confirmation from Agora. Check Remote status.');
+  }
+
+  private async post<T>(scope: 'api' | 'remote', action: string, data: object, signal?: AbortSignal): Promise<T> {
+    const op = scope === 'api' ? action : `remote.${action}`;
+    const response = await this.request(`/${scope}/${action}`, data, signal).catch(error => {
       if (signal?.aborted) throw error;
       throw new ApiError('Cannot reach Agora. Check the local service.', 0, `dashboard.${op}.network`);
     });
@@ -273,7 +311,7 @@ export class Client {
   }
 
   read<K extends keyof Reads>(op: K, data: Reads[K][0], signal: AbortSignal) {
-    return this.post<Reads[K][1]>(op, data, signal);
+    return this.post<Reads[K][1]>('api', op, data, signal);
   }
 
   async write<K extends keyof Writes>(op: K, data: Writes[K][0], operationId?: string) {
@@ -281,7 +319,7 @@ export class Client {
     const nonce = operationId ?? this.retries.get(key) ?? crypto.randomUUID();
     if (!operationId) this.retries.set(key, nonce);
     try {
-      const result = await this.post<Writes[K][1]>(op, { ...data, nonce });
+      const result = await this.post<Writes[K][1]>('api', op, { ...data, nonce });
       this.retries.delete(key);
       return result;
     } catch (error) {

@@ -4,6 +4,8 @@ Start with [installation and your first handoff](START.md). For a source build, 
 
 ## Working with agents
 
+- [Agora Remote](REMOTE.md): pair a phone, follow a live session, steer it and revoke access.
+
 - [Requests, replies and decisions](WORKFLOWS.md): pick a message type, track ownership, recover interrupted work and find the answer tomorrow.
 - [Integrations](INTEGRATIONS.md): choose between the dashboard, shell, MCP, omp and a custom client.
 - [CLI reference](CLI.md): connection settings, subscriptions, leases, message history and automation.

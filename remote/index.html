@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0e100f">
+  <meta name="referrer" content="no-referrer">
+  <title>Agora Remote</title>
+  <script type="module" src="/app.js"></script>
+  <link rel="icon" href="/agora.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="row">
+    <div class="brand"><img src="/agora.svg" width="26" height="26" alt="">Agora <span>Remote</span></div>
+    <button id="forget" hidden>Forget</button>
+  </header>
+  <main class="stack">
+    <noscript>Enable JavaScript to pair this browser.</noscript>
+    <p id="storage" class="warning" hidden>Browser storage unavailable. Pairing lasts only in this tab, until you reload or close it.</p>
+    <div class="row" id="network" hidden>
+      <span id="connection" role="status"></span>
+      <button id="retry" hidden>Retry now</button>
+    </div>
+    <p id="problem" class="warning" role="alert"></p>
+    <button id="resume" hidden>Use current pairing</button>
+    <form id="setup" class="panel stack" autocomplete="off" hidden>
+      <h1>Pair this browser</h1>
+      <p>On your computer, open Agora Remote. Scan the QR code or paste the one-time code here.</p>
+      <label>Pairing code
+        <input id="code" type="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste code">
+      </label>
+      <label>Browser name
+        <input id="name" required maxlength="64" placeholder="My phone" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint">Only pair with your own private Space. It serves this page and could read shared answers or act as you if modified.</p>
+      <button id="pair" type="submit" class="primary">Pair browser</button>
+    </form>
+    <section id="pending" class="panel stack" hidden>
+      <h1>Compare both screens</h1>
+      <strong id="check"></strong>
+      <p>Approve this browser in Agora on your computer only if all six digits match. Choose which sessions to share there.</p>
+    </section>
+    <section id="workspace" class="stack" hidden>
+      <div id="chooser" class="stack">
+        <h1>Work threads</h1>
+        <div id="sessions" class="stack"></div>
+      </div>
+      <div id="detail" class="stack" hidden>
+        <a id="threads" href="#">← Work threads</a>
+        <p id="missing" hidden>This session is no longer shared with this browser.</p>
+        <section id="conversation" class="stack" hidden>
+          <div class="heading">
+            <div id="thread" class="hint"></div>
+            <h1 id="session"></h1>
+            <div class="row meta"><span id="state"></span><span id="updated"></span></div>
+            <p id="permission" class="hint"></p>
+          </div>
+          <form id="composer" class="panel stack" autocomplete="off" hidden>
+            <label>Instruction
+              <textarea id="draft" required rows="3" autocomplete="off" spellcheck="false" autocorrect="off" placeholder="What should this session do now?"></textarea>
+            </label>
+            <p id="feedback" class="warning" role="status"></p>
+            <div class="row">
+              <span class="hint">May use tools, access files and incur provider costs.</span>
+              <button id="send" class="primary" disabled>Steer session</button>
+            </div>
+          </form>
+          <div class="row"><h2>Activity</h2><span class="hint">Newest first</span></div>
+          <p id="gap" class="warning" hidden>Some earlier replies are missing from this view.</p>
+          <div id="activity" class="stack"></div>
+        </section>
+      </div>
+      <footer id="expires" class="hint"></footer>
+    </section>
+  </main>
+  <dialog id="forget-dialog" aria-labelledby="forget-title">
+    <div class="stack">
+      <h2 id="forget-title">Forget this browser?</h2>
+      <p>This clears your key and unsent drafts. It won’t undo instructions already sent. Revoke access on your computer to end the grant.</p>
+      <div class="row">
+        <button id="cancel" autofocus>Cancel</button>
+        <button id="confirm-forget">Forget browser</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

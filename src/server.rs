@@ -27,6 +27,7 @@ use tokio::{net::TcpListener, time};
 
 mod inbox;
 mod presence;
+mod remote;
 mod updates;
 use presence::Presence;
 use updates::Updates;
@@ -39,6 +40,7 @@ struct Service {
     pool: SqlitePool,
     owner_hash: [u8; 32],
     omp_presence: Mutex<Presence>,
+    remote: remote::Remote,
     updates: Updates,
     pending: tokio::sync::Notify,
 }
@@ -93,17 +95,38 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         pool,
         owner_hash,
         omp_presence: Mutex::default(),
+        remote: remote::Remote::new(home),
         updates: Updates::new(),
         pending: tokio::sync::Notify::new(),
     });
+    let relay = tokio::spawn(remote::run(state.clone()));
     let sweep = tokio::spawn(sweep(state.clone()));
     let worker = tokio::spawn(drain(state.clone()));
-    let app = Router::new()
+    let app = router(state.clone());
+    let address = listener.local_addr()?;
+    eprintln!(
+        "Agora listening on http://{address}\nRun `agora --url http://{address} open` with the same --home or AGORA_HOME to open the dashboard."
+    );
+    let result = axum::serve(listener, app).await;
+    relay.abort();
+    sweep.abort();
+    worker.abort();
+    state.pool.close().await;
+    result?;
+    Ok(())
+}
+
+fn router(state: App) -> Router {
+    Router::new()
         .route(
             "/health",
             get(async || Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")}))),
         )
         .route("/ws", get(socket))
+        .route(
+            "/remote/{action}",
+            post(remote::control).layer(DefaultBodyLimit::max(4096)),
+        )
         .route(
             "/report/{action}",
             post(report).layer(DefaultBodyLimit::max(8192)),
@@ -122,17 +145,7 @@ pub async fn serve(home: &Path, port: u16) -> anyhow::Result<()> {
         )
         .fallback(get(asset))
         .layer(axum::middleware::map_response(headers))
-        .with_state(state.clone());
-    let address = listener.local_addr()?;
-    eprintln!(
-        "Agora listening on http://{address}\nRun `agora --url http://{address} open` with the same --home or AGORA_HOME to open the dashboard."
-    );
-    let result = axum::serve(listener, app).await;
-    sweep.abort();
-    worker.abort();
-    state.pool.close().await;
-    result?;
-    Ok(())
+        .with_state(state)
 }
 
 async fn headers(mut response: Response) -> Response {
@@ -187,6 +200,7 @@ async fn sweep(state: App) {
     let mut interval = time::interval(Duration::from_secs(5));
     loop {
         interval.tick().await;
+        state.remote.sweep().await;
         state
             .omp_presence
             .lock()
@@ -258,6 +272,9 @@ async fn command(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let actor = identity::authenticate(&state.pool, &state.owner_hash, bearer(&headers)?).await?;
+    if op == "remote_activity" {
+        return remote::activity(&state, &actor, &body).await.map(Json);
+    }
     if op == "omp_presence" {
         // Keep private heartbeats out of receipts, the journal and thread notifications.
         actor.require_owner()?;
@@ -297,6 +314,13 @@ async fn command(
     let mut result = dispatch(&state.pool, &actor, &op, &body)
         .await
         .map_err(|e| e.frame("dispatch").frame("server::command"))?;
+    if op == "heartbeat" {
+        result["sharing"] = state
+            .remote
+            .sharing(body["connection"].as_str().unwrap_or_default())
+            .await
+            .into();
+    }
     if op == "snapshot" && actor.owner() {
         result["omp_presence"] = state
             .omp_presence

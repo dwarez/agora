@@ -8,6 +8,7 @@ mod knowledge;
 pub mod memory;
 mod messaging;
 mod queue;
+pub mod remote;
 pub mod report;
 mod review;
 mod server;

@@ -95,6 +95,7 @@ for (const [path, pkg] of Object.entries(JSON.parse(read(join(web, 'package-lock
   collect(`${actual.name} ${actual.version}`, dir);
 }
 include('Departure Mono', 'OFL-1.1', read(join(web, 'public/DepartureMono-LICENSE.txt')));
+include('QR Code generator', 'MIT', read(join(web, 'public/qrcodegen-LICENSE.txt')));
 const text = [
   'Declared licenses of runtime packages and dashboard build helpers',
   ...inventory.sort(),

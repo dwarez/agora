@@ -22,6 +22,10 @@ Two independent choices are optional:
 
 For unattended installation use `bash install.sh --non-interactive`. It preserves existing Hub access and sends no telemetry. Override with `--hf` or `--no-hf` and independently `--telemetry` or `--no-telemetry`. `--no-hf` controls archive transfers only. The optional report uses `curl`. A missing `curl` or failed request does not block installation.
 
+## Remote browser access
+
+`agora remote setup [--name NAME]` connects a new private personal Docker Space or re-enables the existing pinned release. `agora remote status` shows the local connection, device grants and live sessions. `agora remote disable` revokes all access without deleting the Space. `agora remote remove` asks for confirmation before deleting the pinned Space. See [pairing, permissions and recovery](REMOTE.md). Remote has its own consent, separate from `agora hf enable` and `agora hf disable`.
+
 ## Report an error
 
 Choose **Report an error** beside a dashboard error. If the service is down, use `agora report connection` from a terminal. `agora report --help` lists the other categories. The CLI works without a running workspace. Both show a local preview first. Cancel or press Enter at the CLI prompt to send nothing. Piped commands only preview.

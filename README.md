@@ -34,6 +34,10 @@ Run `agora serve`, then `agora open` in another terminal. For [menu bar startup]
 
 For a development build without installing, see [Contributing](CONTRIBUTING.md).
 
+## Follow an agent from your phone
+
+[Agora Remote](docs/REMOTE.md) lets a paired browser follow a running omp session, read new answers and steer it while you're away. Run `agora remote setup` on the computer, then choose **Remote** in the local dashboard. This optional feature requires a private Docker Space in your own Hugging Face account. Keep the computer awake. No inbound port or phone app is needed.
+
 ## Try it without a model
 
 1. Create a thread. In **Budget > Set budget**, set a $0 limit, one action, one parallel slot and a future expiry. Save the limits.

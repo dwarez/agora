@@ -1,0 +1,320 @@
+mod channel;
+mod pump;
+mod sessions;
+#[cfg(test)]
+mod tests;
+
+use super::{App, bearer};
+use crate::{
+    Error, Result, id, identity, now,
+    remote::{self, Deployment},
+    text,
+};
+use axum::{
+    Json,
+    extract::{Path as ApiPath, State as ApiState},
+    http::HeaderMap,
+};
+use channel::{Frame, Key};
+pub(super) use pump::run;
+use serde::Deserialize;
+use serde_json::{Value, json};
+pub(super) use sessions::activity;
+use sessions::{Activity, Grant};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use tokio::sync::{Mutex, Notify};
+
+const MAX_DEVICES: usize = 8;
+const PAIR_MS: i64 = 5 * 60 * 1000;
+
+pub(super) struct Remote {
+    path: PathBuf,
+    state: Mutex<State>,
+    changed: Notify,
+}
+
+#[derive(Default)]
+struct State {
+    deployment: Option<Deployment>,
+    connected: bool,
+    issue: Option<&'static str>,
+    invite: Option<(Key, i64)>,
+    devices: HashMap<String, Device>,
+    activity: HashMap<String, Activity>,
+    generation: u64,
+    awake_until: i64,
+}
+
+struct Device {
+    key: Key,
+    name: String,
+    check: String,
+    expires: i64,
+    last_seen: i64,
+    grants: Vec<Grant>,
+    revision: String,
+}
+
+impl Remote {
+    pub fn new(home: &Path) -> Self {
+        let path = home.join("remote.json");
+        let mut state = State::default();
+        match fs::read(&path) {
+            Ok(bytes) => {
+                state.deployment = serde_json::from_slice::<Deployment>(&bytes)
+                    .ok()
+                    .filter(Deployment::valid);
+                if state.deployment.is_none() {
+                    state.issue = Some("Invalid remote.json. Remote access is off.");
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => state.issue = Some("Cannot read remote.json. Remote access is off."),
+        }
+        Self {
+            path,
+            state: Mutex::new(state),
+            changed: Notify::new(),
+        }
+    }
+
+    fn save(&self, deployment: &Deployment) -> Result<()> {
+        let persist = || -> anyhow::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
+            serde_json::to_writer(&mut file, deployment)?;
+            file.as_file().sync_all()?;
+            file.persist(&self.path)?;
+            Ok(())
+        };
+        persist().map_err(|_| Error::bad("Cannot save Remote settings in the workspace"))
+    }
+
+    pub async fn sharing(&self, connection: &str) -> bool {
+        self.state.lock().await.sharing(connection)
+    }
+
+    pub async fn sweep(&self) {
+        let mut state = self.state.lock().await;
+        state.expire();
+        state.activity.retain(|_, a| a.updated > now() - 90000);
+    }
+}
+
+impl State {
+    fn enabled(&self) -> bool {
+        self.deployment.as_ref().is_some_and(|d| d.enabled)
+    }
+
+    fn expire(&mut self) {
+        let ts = now();
+        self.devices.retain(|_, d| d.expires > ts);
+        if self.invite.as_ref().is_some_and(|(_, until)| *until <= ts) {
+            self.invite = None;
+        }
+    }
+
+    fn pair(&mut self, frame: &Frame) -> Option<Value> {
+        let (invite, _) = self.invite.as_ref().filter(|(k, _)| k.id == frame.id)?;
+        let request = invite.open(frame)?;
+        let name = text(&request, "name", 64).ok()?;
+        let key = Key::decode(request["key"].as_str()?)?;
+        if request["op"] != "pair"
+            || name.chars().any(char::is_control)
+            || key.id == invite.id
+            || self.devices.contains_key(&key.id)
+            || self.devices.len() >= MAX_DEVICES
+        {
+            return None;
+        }
+        let check = channel::check();
+        let result = invite.respond(frame, &json!({"ok":true,"check":check}))?;
+        self.invite = None;
+        self.devices.insert(
+            key.id.clone(),
+            Device {
+                key,
+                name: name.into(),
+                check,
+                expires: now() + PAIR_MS,
+                last_seen: now(),
+                grants: Vec::new(),
+                revision: id(),
+            },
+        );
+        Some(result)
+    }
+
+    async fn exchange(&mut self, app: &App, frame: &Frame) -> Option<Value> {
+        self.expire();
+        if !self.devices.contains_key(&frame.id) {
+            return self.pair(frame);
+        }
+        let device = self.devices.get_mut(&frame.id)?;
+        let request = device.key.open(frame)?;
+        device.last_seen = now();
+        let result = match device.request(app, &self.activity, &request).await {
+            Ok(v) => v,
+            Err(e) if e.0.is_client_error() => {
+                json!({"error":"Not sent. Refresh the session and check its permissions."})
+            }
+            Err(_) => return None,
+        };
+        device.key.respond(frame, &result)
+    }
+
+    async fn status(&self, app: &App) -> Result<Value> {
+        let deployment = self.deployment.as_ref();
+        let sessions = if self.enabled() {
+            sessions::live(app)
+                .await?
+                .into_iter()
+                .filter(|s| self.activity.contains_key(&s.session))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let devices:Vec<_>=self.devices.values().map(|d|json!({"id":d.key.id,"name":d.name,"pending":d.grants.is_empty(),"check":d.check,"expires":d.expires,"lastSeen":d.last_seen,"grants":d.grants})).collect();
+        Ok(
+            json!({"enabled":self.enabled(),"connected":self.connected,"space":deployment.map(|d|&d.space),"sha":deployment.map(|d|&d.sha),"url":deployment.map(|d|format!("https://huggingface.co/spaces/{}",d.space)),"issue":self.issue,"devices":devices,"sessions":sessions,"inviteExpires":self.invite.as_ref().map(|i|i.1)}),
+        )
+    }
+
+    async fn approve(&mut self, app: &App, body: &Value) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Permission {
+            session: String,
+            steer: bool,
+        }
+        let permissions: Vec<Permission> = serde_json::from_value(body["grants"].clone())?;
+        if !(1..=4).contains(&permissions.len()) {
+            return Err(Error::bad("Choose one to four live sessions"));
+        }
+        let mut live = sessions::live(app).await?;
+        let mut grants = Vec::new();
+        for p in permissions {
+            let index = live
+                .iter()
+                .position(|s| s.session == p.session && self.activity.contains_key(&s.session))
+                .ok_or_else(|| Error::conflict("Session changed. Review access again."))?;
+            grants.push(Grant::new(live.swap_remove(index), p.steer));
+        }
+        let device = self
+            .devices
+            .get_mut(text(body, "id", 32)?)
+            .filter(|d| d.grants.is_empty() && d.expires > now())
+            .ok_or_else(|| Error::conflict("Approval is no longer pending"))?;
+        device.grants = grants;
+        device.expires = now() + 86400000;
+        Ok(())
+    }
+}
+
+pub(super) async fn control(
+    ApiState(app): ApiState<App>,
+    headers: HeaderMap,
+    ApiPath(action): ApiPath<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    identity::authenticate(&app.pool, &app.owner_hash, bearer(&headers)?)
+        .await?
+        .require_owner()?;
+    let remote = &app.remote;
+    let mut state = remote.state.lock().await;
+    state.expire();
+    match action.as_str() {
+        "status" => {
+            if state.enabled() {
+                if !state.awake() {
+                    remote.changed.notify_one()
+                }
+                state.awake_until = now() + 45000;
+            }
+            return state.status(&app).await.map(Json);
+        }
+        "setup" => {
+            let deployment = Deployment {
+                space: text(&body, "space", 193)?.into(),
+                sha: text(&body, "sha", 64)?.into(),
+                enabled: true,
+            };
+            if state.deployment.as_ref().is_some_and(|d| {
+                d.enabled || d.sha != deployment.sha || d.space != deployment.space
+            }) {
+                return Err(Error::conflict(
+                    "Disable or remove the current Remote Space first",
+                ));
+            }
+            let generation = state.generation;
+            drop(state);
+            let http =
+                remote::client().map_err(|_| Error::bad("Cannot initialize HF connection"))?;
+            deployment.verify(&http, true).await.map_err(|_| {
+                Error::bad(
+                    "Cannot verify the private Space, bundled release and service user's HF login",
+                )
+            })?;
+            state = remote.state.lock().await;
+            if generation != state.generation {
+                return Err(Error::conflict("Remote settings changed"));
+            }
+            remote.save(&deployment)?;
+            state.deployment = Some(deployment);
+            state.issue = None;
+            state.generation += 1;
+            state.awake_until = now() + 45000;
+            remote.changed.notify_one();
+        }
+        "disable" => {
+            state.generation += 1;
+            state.devices.clear();
+            state.invite = None;
+            state.issue = None;
+            state.connected = false;
+            remote.changed.notify_one();
+            if let Some(deployment) = state.deployment.as_mut() {
+                deployment.enabled = false;
+                remote.save(deployment)?;
+            }
+        }
+        "forget" => {
+            if !state
+                .deployment
+                .as_ref()
+                .is_some_and(|d| !d.enabled && d.space == body["space"] && d.sha == body["sha"])
+            {
+                return Err(Error::conflict("Remote settings changed"));
+            }
+            fs::remove_file(&remote.path)
+                .map_err(|_| Error::bad("Cannot remove Remote settings"))?;
+            state.deployment = None;
+            state.generation += 1;
+        }
+        "cancel" => state.invite = None,
+        "revoke" => {
+            state.devices.remove(text(&body, "id", 32)?);
+        }
+        _ if !state.connected || !state.enabled() => {
+            return Err(Error::conflict("Wait for the private Space to connect"));
+        }
+        "invite" => {
+            if state.devices.len() >= MAX_DEVICES
+                || state.devices.values().any(|d| d.grants.is_empty())
+            {
+                return Err(Error::conflict(
+                    "Review existing browsers before pairing another",
+                ));
+            }
+            let (code, key) = Key::invite();
+            let expires = now() + PAIR_MS;
+            state.invite = Some((key, expires));
+            return Ok(Json(json!({"code":code,"expires":expires})));
+        }
+        "approve" => state.approve(&app, &body).await?,
+        _ => return Err(Error::missing("Unknown Remote operation")),
+    }
+    Ok(Json(json!({"ok":true})))
+}
