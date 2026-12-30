@@ -194,7 +194,9 @@ async fn update(client: &Client) -> Result<()> {
     let info = hub.space(&pin.space).await?;
     let current = info["sha"].as_str().unwrap();
     println!("Private Space: {HUB}/spaces/{}", pin.space);
-    println!("This ends all pairings and enables Remote after verification.");
+    println!(
+        "Remote will resume after verification. Approved browsers keep their access and expiry."
+    );
     if current == pin.sha {
         println!("Upload the bundled Remote app only, based on {current}.");
         confirm("Update Remote?", "yes")?;
@@ -212,23 +214,24 @@ async fn update(client: &Client) -> Result<()> {
         State::load(client).await? == state,
         "Remote settings changed"
     );
+    let mut setup = json!({"space":pin.space,"previous":pin.sha});
     if state.enabled {
-        client.remote("disable", json!({})).await?;
+        let paused = client.remote("prepare-update", json!(pin)).await?;
+        setup["update"] = paused["update"]
+            .as_str()
+            .context("Remote did not pause for update")?
+            .into();
     }
-    let disabled = State::load(client).await?;
-    ensure!(
-        !disabled.enabled && disabled.pin == state.pin,
-        "Remote settings changed"
-    );
     let sha = if current == pin.sha {
         hub.update(pin).await?
     } else {
         current.to_owned()
     };
     println!("Checking {sha} against the running service.");
-    client.remote("setup",json!({"space":pin.space,"previous":pin.sha,"sha":sha})).await
+    setup["sha"] = sha.into();
+    client.remote("setup",setup).await
         .context("Check the service version and HF build, then retry `agora remote update` to verify the upload")?;
-    println!("Remote enabled. Refresh the Space and pair again.");
+    println!("Remote enabled. Refresh the Space in the same browser.");
     Ok(())
 }
 

@@ -767,7 +767,7 @@ function applyQuestion(next) {
 $('question').addEventListener('submit', async event => {
   event.preventDefault();
   if (!question || answering || sending || document.hidden || $('ask').hidden || !canAnswer(question)) return;
-  if (view.expires <= Date.now()) return denied();
+  if (view.expires !== null && view.expires <= Date.now()) return denied();
   const data = Object.create(null);
   for (const field of question.fields) {
     const value = field.read();
@@ -874,7 +874,8 @@ function render() {
   if (view && question && !canAnswer(question)) hideQuestion();
   renderMetrics(current?.metrics);
   $('workspace').hidden = !view;
-  $('expires').textContent = view ? `Access expires ${time.format(view.expires)}` : '';
+  $('expires').textContent = !view ? '' : view.expires === null ? 'Paired until revoked' : `Access expires ${time.format(view.expires)}`;
+  if (info.open) $('info-expiry').textContent = $('expires').textContent;
   $('chooser').hidden = detail;
   if (detail || !view) search.value = '';
   $('detail').hidden = !detail;
@@ -973,7 +974,7 @@ function applyView(result, started, target, before) {
     pending();
   } else {
     if (result.unchanged !== true) {
-      if (!Array.isArray(result.sessions) || !Number.isFinite(result.expires)) throw new Error('Invalid view');
+      if (!Array.isArray(result.sessions) || (result.expires !== null && !Number.isFinite(result.expires))) throw new Error('Invalid view');
       view = {sessions: result.sessions, expires: result.expires, revision: result.revision};
       fullAt = started;
       for (const s of view.sessions) {
@@ -987,16 +988,21 @@ function applyView(result, started, target, before) {
         }
       }
     } else if (!view || !fullAt) throw new Error('Missing view');
-    const remaining = view.expires - Date.now();
-    if (remaining <= 0) return denied();
+    if (view.expires !== null && view.expires <= Date.now()) return denied();
     if (result.unchanged !== true) {
       clearTimeout(expiryTimer);
-      scheduleExpiry(remaining);
+      if (view.expires !== null) scheduleExpiry(view.expires - Date.now());
     }
     $('pending').hidden = true;
     $('check').textContent = '';
     connection('Connected', true);
-    if (result.unchanged !== true) render();
+    if (result.unchanged !== true) {
+      if (location.hash && !view.sessions.some(s => location.hash === '#' + route(s))) {
+        history.replaceState(null, '', location.pathname + location.search);
+        syncLink();
+      }
+      render();
+    }
     else if (current) {
       updateDuration();
       if (current.metrics) metric('elapsed', elapsed(current.metrics.startedAt));
@@ -1044,7 +1050,7 @@ $('draft').oninput = () => {
 $('composer').onsubmit = async event => {
   event.preventDefault();
   if (!current || sending || document.hidden || $('send').disabled) return;
-  if (view.expires <= Date.now()) return denied();
+  if (view.expires !== null && view.expires <= Date.now()) return denied();
   if (Date.now() - fullAt >= 30000) {
     fullAt = 0;
     controls();

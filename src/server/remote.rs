@@ -54,6 +54,7 @@ struct State {
     activity: HashMap<String, Activity>,
     read: Option<history::Read>,
     generation: u64,
+    update: Option<String>,
     awake_until: i64,
 }
 
@@ -61,10 +62,16 @@ struct Device {
     key: Key,
     name: String,
     check: String,
-    expires: i64,
+    expires: Option<i64>,
     last_seen: i64,
     grants: Vec<Grant>,
     revision: String,
+}
+
+impl Device {
+    fn active(&self, at: i64) -> bool {
+        self.expires.is_none_or(|until| until > at)
+    }
 }
 
 impl Remote {
@@ -123,7 +130,7 @@ impl State {
 
     fn expire(&mut self) {
         let ts = now();
-        self.devices.retain(|_, d| d.expires > ts);
+        self.devices.retain(|_, d| d.active(ts));
         if self.invite.as_ref().is_some_and(|(_, until)| *until <= ts) {
             self.invite = None;
         }
@@ -151,7 +158,7 @@ impl State {
                 key,
                 name: name.into(),
                 check,
-                expires: now() + PAIR_MS,
+                expires: Some(now() + PAIR_MS),
                 last_seen: now(),
                 grants: Vec::new(),
                 revision: id(),
@@ -180,7 +187,7 @@ impl State {
         )
     }
 
-    async fn approve(&mut self, app: &App, body: &Value) -> Result<()> {
+    async fn approve(&mut self, app: &App, body: &Value, replace: bool) -> Result<()> {
         #[derive(Deserialize)]
         struct Permission {
             session: String,
@@ -188,12 +195,18 @@ impl State {
             #[serde(default)]
             history: bool,
         }
+        let persistent = match body.get("persistent") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            _ => return Err(Error::bad("Invalid pairing duration")),
+        };
         let hours = match body.get("hours") {
             None => 24,
-            Some(value) => value
+            Some(value) if !persistent && !replace => value
                 .as_i64()
                 .filter(|hours| matches!(hours, 1 | 24 | 168 | 720))
                 .ok_or_else(|| Error::bad("Choose 1 hour, 24 hours, 7 days or 30 days"))?,
+            _ => return Err(Error::bad("Conflicting pairing duration")),
         };
         let permissions: Vec<Permission> = serde_json::from_value(body["grants"].clone())?;
         if !(1..=4).contains(&permissions.len()) {
@@ -218,19 +231,41 @@ impl State {
         let device = self
             .devices
             .get_mut(device_id)
-            .filter(|d| d.grants.is_empty() && d.expires > now())
-            .ok_or_else(|| Error::conflict("Approval is no longer pending"))?;
-        let pending_until = device.expires;
-        device.grants = grants;
-        device.expires = now() + hours * 3_600_000;
+            .filter(|d| d.grants.is_empty() != replace && d.active(now()))
+            .ok_or_else(|| Error::conflict("Browser access changed. Review access again."))?;
+        let previous_expiry = device.expires;
+        if persistent {
+            device.expires = None;
+        } else if !replace {
+            device.expires = Some(now() + hours * 3_600_000);
+        }
+        for grant in &mut grants {
+            if let Some(old) = device.grant(&grant.session.session) {
+                grant.link.clone_from(&old.link);
+            }
+        }
+        let previous = std::mem::replace(&mut device.grants, grants);
         if let Err(error) = app
             .remote
             .save(self.deployment.as_ref().unwrap(), self.devices.values())
         {
             let device = self.devices.get_mut(device_id).unwrap();
-            device.grants.clear();
-            device.expires = pending_until;
+            device.grants = previous;
+            device.expires = previous_expiry;
             return Err(error);
+        }
+        let device = self.devices.get_mut(device_id).unwrap();
+        for old in previous {
+            if let Some(grant) = device.grant(&old.session.session)
+                && grant.history == old.history
+                && grant.steer == old.steer
+            {
+                *grant = old;
+            }
+        }
+        device.revision = id();
+        if self.read.as_ref().is_some_and(|r| r.device == device_id) {
+            self.read = None;
         }
         Ok(())
     }
@@ -258,17 +293,42 @@ pub(super) async fn control(
             }
             return state.status(&app).await.map(Json);
         }
+        "prepare-update" => {
+            if !state
+                .deployment
+                .as_ref()
+                .is_some_and(|d| d.enabled && body["space"] == d.space && body["sha"] == d.sha)
+            {
+                return Err(Error::conflict("Remote settings changed"));
+            }
+            let update = id();
+            state.update = Some(update.clone());
+            state.generation += 1;
+            state.connected = false;
+            state.issue = Some("Updating Remote. Run `agora remote update` again if interrupted.");
+            state.read = None;
+            state.invite = None;
+            state.devices.retain(|_, d| !d.grants.is_empty());
+            remote.changed.notify_one();
+            return Ok(Json(json!({"ok":true,"update":update})));
+        }
         "setup" => {
             let deployment = Deployment {
                 space: text(&body, "space", 193)?.into(),
                 sha: text(&body, "sha", 64)?.into(),
                 enabled: true,
             };
-            if state.deployment.as_ref().is_some_and(|d| {
-                d.enabled
-                    || d.space != deployment.space
-                    || (d.sha != deployment.sha && body["previous"] != d.sha)
-            }) || (state.deployment.is_none() && !body["previous"].is_null())
+            let updating = state
+                .update
+                .as_ref()
+                .is_some_and(|token| body["update"] == *token);
+            if (body.get("update").is_some() && !updating)
+                || state.deployment.as_ref().is_some_and(|d| {
+                    (d.enabled && !updating)
+                        || d.space != deployment.space
+                        || ((updating || d.sha != deployment.sha) && body["previous"] != d.sha)
+                })
+                || (state.deployment.is_none() && !body["previous"].is_null())
             {
                 return Err(Error::conflict(
                     "Disable or remove the current Remote Space first",
@@ -287,7 +347,9 @@ pub(super) async fn control(
             if generation != state.generation {
                 return Err(Error::conflict("Remote settings changed"));
             }
-            remote.save(&deployment, std::iter::empty())?;
+            state.expire();
+            remote.save(&deployment, state.devices.values())?;
+            state.update = None;
             state.deployment = Some(deployment);
             state.issue = None;
             state.generation += 1;
@@ -303,6 +365,7 @@ pub(super) async fn control(
             }
             state.generation += 1;
             state.devices.clear();
+            state.update = None;
             state.invite = None;
             state.issue = None;
             state.connected = false;
@@ -343,7 +406,7 @@ pub(super) async fn control(
             let browser = state
                 .devices
                 .get_mut(device)
-                .filter(|d| d.expires > now())
+                .filter(|d| d.active(now()))
                 .ok_or_else(|| Error::conflict("Browser access ended"))?;
             let grant = browser
                 .grant(session)
@@ -401,7 +464,7 @@ pub(super) async fn control(
             state.invite = Some((key, expires));
             return Ok(Json(json!({"code":code,"expires":expires})));
         }
-        "approve" => state.approve(&app, &body).await?,
+        "approve" | "replace" => state.approve(&app, &body, action == "replace").await?,
         _ => return Err(Error::missing("Unknown Remote operation")),
     }
     Ok(Json(json!({"ok":true})))

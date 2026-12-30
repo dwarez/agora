@@ -124,7 +124,10 @@ impl Client {
 
     pub(super) async fn remote(&self, action: &str, body: Value) -> Result<Value> {
         ensure!(
-            matches!(action, "setup" | "status" | "disable" | "forget"),
+            matches!(
+                action,
+                "setup" | "prepare-update" | "status" | "disable" | "forget"
+            ),
             "unknown Remote operation"
         );
         let token = self.token.as_deref().context("missing owner credential")?;

@@ -32,7 +32,7 @@ impl State {
     fn allowed(&self, device: &str, session: &str) -> bool {
         self.devices
             .get(device)
-            .filter(|d| d.expires > now())
+            .filter(|d| d.active(now()))
             .is_some_and(|d| {
                 d.grants
                     .iter()

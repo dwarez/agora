@@ -234,7 +234,7 @@ export type RemoteDevice = {
   name: string;
   check: string;
   pending: boolean;
-  expires: number;
+  expires: number | null;
   lastSeen: number;
   grants: (RemoteGrant & { name: string; title: string })[];
 };
@@ -252,7 +252,7 @@ type RemoteStatus = {
 export type RemoteInvite = { code: string; expires: number };
 export type RemoteCommand =
   | { action: 'invite' | 'cancel' | 'disable' }
-  | { action: 'approve'; id: string; hours: number; grants: RemoteGrant[] }
+  | { action: 'approve' | 'replace'; id: string; hours?: number; persistent?: boolean; grants: RemoteGrant[] }
   | { action: 'history'; id: string; session: string; history: boolean }
   | { action: 'revoke'; id: string };
 

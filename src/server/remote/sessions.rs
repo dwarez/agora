@@ -74,8 +74,6 @@ struct Receipt {
 #[derive(Serialize)]
 pub(super) struct Grant {
     pub(super) link: String,
-    #[serde(skip)]
-    pub(super) restoring: bool,
     #[serde(flatten)]
     pub(super) session: Session,
     pub(super) steer: bool,
@@ -103,7 +101,6 @@ impl Grant {
             steer,
             history,
             link: id(),
-            restoring: false,
             question: None,
             turn: None,
             connected: true,
@@ -115,7 +112,7 @@ impl Grant {
     }
 
     fn resume(&mut self, live: &Session) -> bool {
-        if !self.restoring
+        if self.session.session == live.session
             || self.session.actor != live.actor
             || self.session.thread != live.thread
             || self.session.launch != live.launch
@@ -124,7 +121,10 @@ impl Grant {
             return false;
         }
         self.session = live.clone();
-        self.restoring = false;
+        self.ticket = None;
+        self.question = None;
+        self.turn = None;
+        self.receipts.clear();
         self.connected = true;
         true
     }
@@ -317,7 +317,7 @@ impl Device {
 impl State {
     pub fn sharing(&self, connection: &str) -> bool {
         self.devices.values().any(|d| {
-            d.expires > now()
+            d.active(now())
                 && d.grants
                     .iter()
                     .any(|g| !g.history && g.session.session == connection)
@@ -378,7 +378,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
         && remote.devices.values().any(|d| {
             d.grants
                 .iter()
-                .any(|g| g.restoring && g.session.actor == actor.id)
+                .any(|g| g.session.actor == actor.id && g.session.session != conn)
         })
         && let Some(live) = live(app).await?.into_iter().find(|s| s.session == conn)
     {
@@ -417,7 +417,7 @@ pub(in crate::server) async fn activity(app: &App, actor: &Actor, body: &Value) 
     }) || !body["reply"].is_null();
     let turn = (sharing && body["turnStart"] == true).then(id);
     if sharing || changed {
-        for device in remote.devices.values_mut().filter(|d| d.expires > now()) {
+        for device in remote.devices.values_mut().filter(|d| d.active(now())) {
             if let Some(grant) = device.grant(conn) {
                 if state != "waiting" {
                     grant.question = None;

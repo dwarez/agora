@@ -34,10 +34,13 @@ function Pairing({ url, invite }: { url: string; invite: RemoteInvite }) {
 
 type Controls = { device: RemoteDevice; busy: boolean; run: (command: RemoteCommand) => void };
 
-function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: RemoteSession[]; ready: boolean }) {
+function Access({ device, busy, run, sessions, ready, cancel }: Controls & { sessions: RemoteSession[]; ready: boolean; cancel?: () => void }) {
   const [verified, setVerified] = useState(false);
-  const [hours, setHours] = useState(24);
-  const [selection, setSelection] = useState(() => new Map<string, { steer: boolean; history: boolean }>());
+  const [duration, setDuration] = useState(device.pending ? '24' : 'keep');
+  const [selection, setSelection] = useState(() => new Map(
+    device.grants.filter(g => sessions.some(s => s.session === g.session))
+      .map(({session, steer, history}) => [session, {steer, history}] as const)
+  ));
   const threads = useMemo(() => {
     const groups = new Map<string, RemoteSession[]>();
     for (const item of sessions) {
@@ -55,17 +58,17 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
   }
   const changed = Array.from(selection).some(([id, access]) => !sessions.some(item =>
     item.session === id && (!access.history || item.historyAvailable)));
-  const canApprove = ready && !busy && verified && /^\d{6}$/.test(device.check) && selection.size > 0 && !changed;
-  return <section className="stack panel pad" data-device={device.id} aria-label="Pairing request">
+  const canApprove = ready && !busy && (!device.pending || (verified && /^\d{6}$/.test(device.check))) && selection.size > 0 && !changed;
+  return <section className="stack panel pad" data-device={device.id} aria-label={device.pending ? 'Pairing request' : 'Edit browser access'}>
     <div className="row between">
-      <h2>Pair <bdi>{device.name}</bdi>?</h2>
-      <span className="meta">Request expires <Time at={device.expires} /></span>
+      <h2>{device.pending ? 'Pair' : 'Access for'} <bdi>{device.name}</bdi>{device.pending && '?'}</h2>
+      {device.pending && device.expires !== null && <span className="meta">Request expires <Time at={device.expires} /></span>}
     </div>
-    <label className="choice">
+    {device.pending ? <label className="choice">
       <input type="checkbox" data-testid="remote-confirm" checked={verified} disabled={busy}
         onChange={event => setVerified(event.target.checked)} />
       <span>I see <code className="remote-check" data-testid="remote-check">{device.check}</code> on the other screen. Reject the request if the digits don’t match.</span>
-    </label>
+    </label> : <p>Saving replaces this browser’s shared sessions. Disconnected sessions will be removed.</p>}
     <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes earlier and new prompts and answers, even from before you linked omp. <strong>New answers only</strong> starts empty and never shows your terminal prompts. Both can contain secrets.</p>
     {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> locally and reload a linked omp session.</p>}
     {threads.map(([thread, items]) => <section key={thread} className="stack" data-thread={thread}>
@@ -82,13 +85,13 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
           </div>
           {access?.history && access.steer && <p className="hint">This browser can also list available models, switch providers and compact context. Your provider may charge for this.</p>}
           <div className="row" role="radiogroup" aria-label={`Share ${name}`}>
-            <label className="choice"><input type="radio" name={session} data-testid="remote-history"
+            <label className="choice"><input type="radio" name={`${device.id}-${session}`} data-testid="remote-history"
               disabled={disabled || !historyAvailable} checked={access?.history === true}
               onChange={() => select(session, true)} />Conversation</label>
-            <label className="choice"><input type="radio" name={session} data-testid="remote-view"
+            <label className="choice"><input type="radio" name={`${device.id}-${session}`} data-testid="remote-view"
               disabled={disabled} checked={access?.history === false}
               onChange={() => select(session, false)} />New answers only</label>
-            <label className="choice"><input type="radio" name={session} disabled={busy} checked={!access}
+            <label className="choice"><input type="radio" name={`${device.id}-${session}`} disabled={busy} checked={!access}
               onChange={() => select(session)} />Don’t share</label>
           </div>
           {!historyAvailable && <span className="hint">Run agora omp-install and /reload in omp to share the conversation.</span>}
@@ -100,36 +103,47 @@ function Pending({ device, busy, run, sessions, ready }: Controls & { sessions: 
     </div>}
     <div className="row">
       <label className="row">Browser access
-        <select className="compact" data-testid="remote-duration" disabled={busy} value={hours}
-          onChange={event => setHours(Number(event.target.value))}>
-          <option value={1}>1 hour</option>
-          <option value={24}>24 hours</option>
-          <option value={168}>7 days</option>
-          <option value={720}>30 days</option>
+        <select className="compact" data-testid="remote-duration" disabled={busy || device.expires === null} value={duration}
+          onChange={event => setDuration(event.target.value)}>
+          {device.pending ? <>
+            <option value={1}>1 hour</option>
+            <option value={24}>24 hours</option>
+            <option value={168}>7 days</option>
+            <option value={720}>30 days</option>
+          </> : <option value="keep">{device.expires === null ? 'Until revoked' : 'Keep current expiry'}</option>}
+          {device.expires !== null && <option value="persistent">Until revoked</option>}
         </select>
       </label>
-      <span className="hint">Starts on approval and survives service restarts for the same running omp sessions.</span>
+      <span className="hint">{duration === 'persistent' || device.expires === null
+        ? 'Only use on a trusted device. Anyone using this browser can reconnect until you revoke it.'
+        : 'The same browser reconnects automatically until access expires.'}</span>
     </div>
     <p>Shared sessions include cost, time and token usage. Choose Conversation and Allow steering to answer the agent’s questions from this browser.</p>
     <p className="notice warning">Steering can start turns, use the agent’s tools and file permissions, and incur provider costs outside Agora’s budget. Tool approvals and plan reviews stay local.</p>
     <div className="row actions">
-      <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>
+      {cancel ? <button disabled={busy} onClick={cancel}>Cancel</button> :
+        <button data-testid="remote-reject" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Reject</button>}
       <button className="primary" data-testid="remote-approve" disabled={!canApprove} onClick={() => run({
-        action: 'approve', id: device.id, hours, grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
-      })}>Approve browser</button>
+        action: device.pending ? 'approve' : 'replace', id: device.id,
+        hours: device.pending && duration !== 'persistent' ? Number(duration) : undefined,
+        persistent: duration === 'persistent', grants: Array.from(selection, ([session, access]) => ({ session, ...access })),
+      })}>{device.pending ? 'Approve browser' : 'Save access'}</button>
     </div>
   </section>;
 }
 
-function Browser({ device, busy, run, sessions }: Controls & { sessions: RemoteSession[] }) {
+function Browser({ device, busy, run, sessions, edit }: Controls & { sessions: RemoteSession[]; edit: () => void }) {
   return <article className="stack panel pad" data-device={device.id}>
     <div className="row between">
       <strong><bdi>{device.name}</bdi></strong>
-      <button className="danger" data-testid="remote-revoke" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Revoke</button>
+      <div className="row">
+        <button data-testid="remote-edit" disabled={busy} onClick={edit}>Edit access</button>
+        <button className="danger" data-testid="remote-revoke" disabled={busy} onClick={() => run({ action: 'revoke', id: device.id })}>Revoke</button>
+      </div>
     </div>
     <div className="row meta">
       <span>Last seen {device.lastSeen ? <Time at={device.lastSeen} /> : 'never'}</span>
-      <span>Expires <Time at={device.expires} /></span>
+      <span>{device.expires === null ? 'Until revoked' : <>Expires <Time at={device.expires} /></>}</span>
     </div>
     {device.grants.map(grant => {
       const session = sessions.find(s => s.session === grant.session);
@@ -160,6 +174,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
   });
   const { data } = status;
   const [invite, setInvite] = useState<(RemoteInvite & { url: string })>();
+  const [editing, setEditing] = useState<string>();
   const url = data?.space && /^[\w-]+\/[\w.-]+$/.test(data.space) && data.url === `https://huggingface.co/spaces/${data.space}`
     ? data.url : null;
   const ready = !!url && !status.error && !!data?.connected && !data.issue;
@@ -170,6 +185,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
     mutationFn: (input: RemoteCommand) => api.remote(input),
     onSuccess: (result, input) => {
       if (result && url) setInvite({ ...result, url });
+      if (input.action === 'replace' || input.action === 'disable') setEditing(undefined);
       if (input.action === 'cancel' || input.action === 'disable') setInvite(undefined);
     },
     onSettled: async () => { await status.refetch(); },
@@ -201,7 +217,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       </div>
       <p>Keep this computer awake and online. Hugging Face can see traffic metadata. Only pair with a Space you trust: it serves the app and could read or act on what you share if modified.</p>
       {full && <p className="warning">Eight browsers paired. Revoke one before pairing another.</p>}
-      {pending.map(device => <Pending key={`${device.id}:${device.check}`} device={device} sessions={data.sessions}
+      {pending.map(device => <Access key={`${device.id}:${device.check}`} device={device} sessions={data.sessions}
         ready={ready && !full} busy={busy} run={command.mutate} />)}
       {!pending.length && <>
         {invite && ready && invite.url === url && <Pairing url={url} invite={invite} />}
@@ -214,8 +230,10 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       </>}
       <h2>Paired browsers</h2>
       {!paired.length && <p>No paired browsers.</p>}
-      {paired.map(device => <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} />)}
-      <p>Pairings are encrypted on this computer until expiry. Restarting Agora restores access only to the same running omp sessions. Revoking a browser or turning off Remote blocks future access but can’t undo work already started.</p>
+      {paired.map(device => editing === device.id
+        ? <Access key={device.id} device={device} sessions={data.sessions} busy={busy} ready={ready} run={command.mutate} cancel={() => setEditing(undefined)} />
+        : <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} edit={() => setEditing(device.id)} />)}
+      <p>Pairings are encrypted on this computer. The same browser reconnects after a restart. If omp was closed, use Edit access to share its new session without pairing again. Revoking access can’t undo work already started.</p>
       <div className="row between">
         <span className="hint">Turn off access for all browsers without stopping local work.</span>
         <button className="danger" disabled={busy} data-testid="remote-disable" onClick={() => command.mutate({ action: 'disable' })}>Disable Remote</button>

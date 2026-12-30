@@ -11,6 +11,7 @@ use tokio::time::{self, Duration, Instant};
 impl State {
     pub(super) fn awake(&self) -> bool {
         self.enabled()
+            && self.update.is_none()
             && (self.awake_until > now() || self.invite.is_some() || !self.devices.is_empty())
     }
 }

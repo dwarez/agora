@@ -70,6 +70,9 @@ async function pair(agent, steer, history, hours) {
       await control('approve',{...grant,hours:invalid},400);
     }
     await request('remote/approve',grant,agent.token,403);
+    await control('approve',{...grant,persistent:true},400);
+    await control('approve',{...grant,hours:undefined,persistent:'yes'},400);
+    await control('replace',{...grant,hours:undefined},409);
   }
   if (!history) {
     await control('approve', {id: device.id, grants:[{session:agent.connection,steer,history:true}]}, 409);
@@ -274,9 +277,9 @@ async function restartFlow() {
   assert.notEqual(current.ticket,first.ticket);
   const query = {op:'view',conversation:{session:current.session}};
   const read = kept.phone(query);
-  const {request} = await resumed.invoke('remote_history',{wait:true});
+  const {request:historyRequest} = await resumed.invoke('remote_history',{wait:true});
   const page = {messages:[entry('a','assistant','Back online')],revision:'a',more:false};
-  await resumed.invoke('remote_history',{id:request.id,page});
+  await resumed.invoke('remote_history',{id:historyRequest.id,page});
   assert.equal((await read).conversation.messages[0].text,'Back online');
   const readonly = await limited.phone(query);
   assert.equal(readonly.sessions[0].history,false);
@@ -296,6 +299,32 @@ async function restartFlow() {
   assert.equal(stale.sessions[0].ticket,null);
   assert.equal(stale.conversation,undefined);
   assert.deepEqual(stale.sessions[0].receipts,[]);
+  const swap = {id:kept.id,grants:[{session:replacement.connection,steer:false,history:false}]};
+  await request('remote/replace',swap,agent.token,403);
+  await control('replace',{...swap,grants:[{...swap.grants[0],session:current.session}]},409);
+  await control('replace',swap);
+  const updated = await kept.phone({op:'view',since:stale.revision});
+  assert.equal(updated.expires,before.expires);
+  assert.equal(updated.sessions[0].session,replacement.connection);
+  assert.equal(updated.sessions[0].ticket,null);
+  assert.notEqual(updated.sessions[0].link,first.link);
+  await control('replace',{...swap,persistent:true});
+  const permanent = await kept.phone({op:'view',since:updated.revision});
+  assert.equal(permanent.expires,null);
+  assert.equal(permanent.sessions[0].link,updated.sessions[0].link);
+  await restart();
+  const rebooted = await kept.phone({op:'view'});
+  assert.equal(rebooted.expires,null);
+  assert.equal(rebooted.sessions[0].link,updated.sessions[0].link);
+  const pin = {space:'trial/remote',sha:'a'.repeat(40)};
+  await control('prepare-update',{...pin,sha:'b'.repeat(40)},409);
+  const {update} = await control('prepare-update',pin);
+  assert.equal((await control('status')).connected,false);
+  await control('setup',{...pin,previous:pin.sha,update:'stale'},409);
+  await control('setup',{...pin,previous:pin.sha,update,space:'trial/other'},409);
+  await control('revoke',{id:kept.id});
+  await restart();
+  await kept.phone({op:'view'},403);
 }
 
 const markdown = [
@@ -324,6 +353,55 @@ async function checkMarkdown(phone, container) {
   assert.equal(await body.locator('a').getAttribute('href'),'https://example.org/docs');
   assert.equal(await body.locator('a').getAttribute('rel'),'noopener noreferrer');
   assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function persistentBrowser() {
+  const {chromium} = await import('playwright-core');
+  const open = () => chromium.launchPersistentContext(`${home}/browser-profile`,{
+    executablePath:process.env.AGORA_TEST_CHROME,viewport:{width:375,height:720},isMobile:true,hasTouch:true,
+  });
+  const agent = await session('Daily','Reader');
+  await agent.activity('idle',{history:true});
+  const {code} = await control('invite');
+  let context = await open();
+  try {
+    let phone = await context.newPage();
+    phone.setDefaultTimeout(10500);
+    await phone.goto(`${space}/#pair=${code}`);
+    await phone.locator('#name').fill('Personal phone');
+    await phone.locator('#pair').click();
+    await phone.locator('#check').waitFor();
+    const [device] = (await control('status')).devices;
+    assert.equal(device.check,await phone.locator('#check').innerText());
+    await control('approve',{id:device.id,persistent:true,grants:[{session:agent.connection,steer:true,history:false}]});
+    await phone.locator('.session').click();
+    await phone.locator('#draft').waitFor();
+    const link = phone.url();
+    await context.close();
+    await restart();
+    const live = await agent.connect();
+    await live.activity('idle',{history:true});
+    context = await open();
+    phone = await context.newPage();
+    phone.setDefaultTimeout(10500);
+    await phone.goto(link);
+    await phone.locator('#draft').waitFor();
+    await phone.locator('#settings').click();
+    assert.equal(await phone.locator('#info-expiry').innerText(),'Paired until revoked');
+    await phone.locator('#close-info').click();
+    await live.invoke('disconnect',{});
+    const awake = await agent.connect();
+    await awake.activity('working',{history:true});
+    await phone.locator('#state').filter({hasText:'Running'}).waitFor();
+    await phone.locator('#draft').fill('After restart');
+    await phone.locator('#send').click();
+    await phone.locator('.receipt[data-status=\"open\"]').waitFor();
+    assert.deepEqual((await awake.invoke('inbox',{kind:'steer'})).messages.map(m=>m.body),['After restart']);
+    await control('revoke',{id:device.id});
+    await restart();
+    await phone.reload();
+    await phone.getByText('Access ended').waitFor();
+  } finally { await context.close(); }
 }
 
 async function browserFlow(agent, withHistory = false) {
@@ -544,6 +622,15 @@ async function browserFlow(agent, withHistory = false) {
       await local('revoke').click();
       return;
     }
+    await local('edit').click();
+    assert.equal(await local('duration').inputValue(),'keep');
+    await local('duration').selectOption('persistent');
+    await local('approve').click();
+    await desktop.getByText('Until revoked',{exact:true}).waitFor();
+    await phone.reload();
+    await phone.locator('#settings').click();
+    await phone.locator('#info-expiry').filter({hasText:'Paired until revoked'}).waitFor();
+    await phone.locator('#close-info').click();
     await phone.locator('#draft').fill('Inspect the queue');
     await phone.locator('#send').click();
     await phone.locator('.receipt[data-status="open"]').waitFor();
@@ -666,6 +753,7 @@ try {
     await browserAgent.invoke('heartbeat',{});
     await browserAgent.activity('idle',{history:true,metrics,actions:initialModel});
     await browserFlow(browserAgent,true);
+    await persistentBrowser();
   }
   await restartFlow();
   await control('disable');

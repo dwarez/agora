@@ -21,7 +21,7 @@ struct Settings {
 struct Approval {
     key: [u8; 32],
     name: String,
-    expires: i64,
+    expires: Option<i64>,
     last_seen: i64,
     grants: Vec<Permission>,
 }
@@ -77,7 +77,6 @@ impl From<Approval> for Device {
                     let mut grant = Grant::new(p.session, p.steer, p.history);
                     grant.link = p.link;
                     grant.connected = false;
-                    grant.restoring = true;
                     grant
                 })
                 .collect(),
@@ -119,7 +118,10 @@ impl Storage {
                 .open_in_place(nonce, aad, ciphertext)
                 .map_err(|_| anyhow!("Invalid pairing data"))?;
             let approvals: Vec<Approval> = serde_json::from_slice(plaintext)?;
-            for saved in approvals.into_iter().filter(|a| a.expires > now()) {
+            for saved in approvals
+                .into_iter()
+                .filter(|a| a.expires.is_none_or(|until| until > now()))
+            {
                 let device = Device::from(saved);
                 state.devices.insert(device.key.id.clone(), device);
             }
@@ -135,7 +137,7 @@ impl Storage {
         devices: impl Iterator<Item = &'a Device>,
     ) -> Result<()> {
         let approvals: Vec<_> = devices
-            .filter(|d| !d.grants.is_empty() && d.expires > now())
+            .filter(|d| !d.grants.is_empty() && d.active(now()))
             .map(Approval::from)
             .collect();
         let pairings = if approvals.is_empty() {
