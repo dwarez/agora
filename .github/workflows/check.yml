@@ -120,7 +120,7 @@ jobs:
           cargo fmt --check
           bun test ./adapters/omp/model.test.ts ./adapters/omp/measure.test.ts ./web/notes.test.ts ./web/sts.test.ts
       - name: Build dashboard and release CLI through the private-default source installer
-        run: node tests/installer.mjs
+        run: bash tests/installer.sh
       - name: Lint, test and build
         run: |
           cargo clippy --locked --all-targets -- -D warnings

@@ -15,7 +15,7 @@ A thread can connect an interactive [omp session](adapters/omp/README.md), a [Mo
 ```sh
 git clone git@github.com:dwarez/agora.git
 cd agora
-node scripts/install.mjs
+bash install.sh
 ```
 
 The installer builds the dashboard and release CLI from the checkout and installs `~/.local/bin/agora`. It asks separately about [private Hugging Face transfers and a one-time install report](docs/CLI.md#source-installer). Both default to no on first install. It does not edit your shell profile or start a service.
