@@ -28,7 +28,7 @@ Move a milestone forward when its evidence exists. If a later feature solves an 
 
 ## Personal memory in everyday use
 
-A fresh session should recover the current decision and its source, follow the owner's rules, record a correction and leave a usable journal for the next day. Report missing evidence, unexpected context, conflicting revisions or lost entries when they occur. The following comparisons are optional for anyone evaluating a migration, not gates for the local preview.
+A fresh session should recover the current decision and its source, follow the owner's rules, record a correction and leave a usable journal for the next day. Report missing evidence, unexpected context, conflicting revisions or lost entries when they occur. The following comparisons are optional for anyone evaluating a migration, not gates for v0.1.
 
 1. Measure context and cost before changing defaults. Compare full and lean routing on the same tasks, including retrieval, repeated turns and cache hits. Target 1,000 to 2,000 initial memory tokens including personal rules.
 2. Separate policy from data before importing notes. Keep private memory out of shared threads. Preserve source revisions and show what would change before writing.
@@ -61,7 +61,7 @@ A fresh session should recover the current decision and its source, follow the o
 
 ### M1.1 Agora Remote
 
-[Remote](REMOTE.md) is in the preview. Users can follow a local Pi or omp session from a paired browser, read shared history, answer questions, steer a turn, rename the session, switch models and compact context. [Phone notifications](REMOTE.md#phone-notifications) are optional. Setup on iPhone still requires a Home Screen app and a code exchange.
+With [Remote](REMOTE.md), users can follow a local Pi or omp session from a paired browser, read shared history, answer questions, steer a turn, rename the session, switch models and compact context. [Phone notifications](REMOTE.md#phone-notifications) are optional. Setup on iPhone still requires a Home Screen app and a code exchange.
 
 **Release checks**
 

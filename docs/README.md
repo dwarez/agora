@@ -25,4 +25,4 @@
 
 ## Project
 
-[Preview status and limits](STATUS.md) | [Roadmap](ROADMAP.md) | [Build and test](../CONTRIBUTING.md) | [License](../LICENSE)
+[Release status and limits](STATUS.md) | [Roadmap](ROADMAP.md) | [Build and test](../CONTRIBUTING.md) | [License](../LICENSE)

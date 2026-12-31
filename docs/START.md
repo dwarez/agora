@@ -1,16 +1,16 @@
 # Install and complete a handoff
 
-Use two terminals and a browser on the same computer. You’ll post a request as the owner, answer it as an enrolled reviewer and find the answer after a restart. With the private archive, you need no source checkout, model key or network beyond loopback.
+Use two terminals and a browser on the same computer. You’ll post a request as the owner, answer it as an enrolled reviewer and find the answer after a restart. With a prebuilt archive, you need no source checkout, model key or network beyond loopback.
 
 Already installed? [Start a workspace](#start-a-workspace). For a dashboard-only trial, [request a local summary](WORKFLOWS.md#request-a-local-summary) once the service is running.
 
-## Install the preview
+## Install Agora
 
 **From source or Homebrew:** follow [Run locally](../README.md#run-locally), then skip to [Start a workspace](#start-a-workspace). Use `agora` in place of `./agora` if it’s on your `PATH`. For a development build, use `./target/debug/agora` from the checkout root.
 
-**From a private archive:** put the `.tar.gz` file and its `SHA256SUMS` in a new directory. If you received a zipped build artifact, unzip it first. Compare the digest in `SHA256SUMS` with the trusted build log. In that directory, run the command for your platform. Stop if the checksum fails.
+**From a prebuilt archive:** put the `.tar.gz` file and its `SHA256SUMS` in a new directory. If you received a zipped build artifact, unzip it first. Compare the digest in `SHA256SUMS` with the trusted build log. In that directory, run the command for your platform. Stop if the checksum fails.
 
-**Apple Silicon, macOS 27**
+**Apple Silicon, macOS 14 or newer**
 
 ```sh
 shasum -a 256 -c SHA256SUMS && tar -xzf agora-macos-arm64.tar.gz
@@ -88,7 +88,7 @@ The menu app targets macOS 14 or newer. Its service uses `~/.agora` and port 474
 
 **Source checkout:** install the CLI at `~/.local/bin/agora` with the [source installer](CLI.md#source-installer). With Xcode Command Line Tools installed, run `bash macos/install.sh` from the checkout.
 
-**Private archive:** the Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The private build is ad hoc signed, not notarized. If macOS blocks it, use the Homebrew source build. For a first install, run from the extracted directory:
+**Prebuilt archive:** the Apple Silicon archive includes the menu app and installer. No compiler or checkout is needed. The app is ad hoc signed, not notarized. If macOS blocks it, use the Homebrew source build. For a first install, run from the extracted directory:
 
 ```sh
 mkdir -p ~/.local/bin

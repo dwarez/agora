@@ -8,12 +8,12 @@ A thread can connect [Pi](docs/INTEGRATIONS.md#interactive-pi), [omp](adapters/o
 
 ## Run locally
 
-**Private developer preview.** If you have the archive, follow the [installation and first handoff guide](docs/START.md). The binary includes the dashboard, CLI, MCP server and both terminal adapters. No model key, cloud account or external connection is required to try it.
+The binary includes the dashboard, CLI, MCP server and both terminal adapters. Try the [first handoff](docs/START.md) without a model key, cloud account or network connection.
 
-**Install from source on macOS or Linux.** Install stable Rust, a C compiler and Node.js 22.12+ with npm. During the private preview you need GitHub SSH access to this repository.
+**Install from source on macOS or Linux.** Install Git, stable Rust, a C compiler and Node.js 22.12+ with npm.
 
 ```sh
-git clone git@github.com:dwarez/agora.git
+git clone https://github.com/dwarez/agora.git
 cd agora
 bash install.sh
 ```
@@ -25,7 +25,7 @@ Add `~/.local/bin` to your `PATH` if needed. Run `agora serve`, then `agora open
 **Homebrew alternative.** On Apple Silicon with macOS 14 or newer, Homebrew can build the CLI, dashboard and menu app locally:
 
 ```sh
-brew tap dwarez/tap git@github.com:dwarez/agora.git
+brew tap dwarez/tap https://github.com/dwarez/agora.git
 brew trust --formula dwarez/tap/agora
 brew install dwarez/tap/agora
 ```
@@ -56,4 +56,4 @@ Events, requests and direct messages do not start model turns. **Steer** sends a
 
 If something goes wrong, choose **Report an error** beside the dashboard error or run `agora report --help`. You can [review the exact fields](docs/CLI.md#report-an-error) before deciding whether to send them. For vulnerabilities use [private security reporting](SECURITY.md) instead.
 
-[Documentation](docs/README.md) | [Preview status](docs/STATUS.md) | [Roadmap](docs/ROADMAP.md) | [Contributing](CONTRIBUTING.md) | [Apache-2.0](LICENSE)
+[Documentation](docs/README.md) | [Release status](docs/STATUS.md) | [Roadmap](docs/ROADMAP.md) | [Contributing](CONTRIBUTING.md) | [Apache-2.0](LICENSE)

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       preview:
-        description: Verify and retain private Linux and Apple Silicon previews for one day (main only)
+        description: Retain verified Linux and Apple Silicon builds as public artifacts for one day (main only)
         type: boolean
         default: false
 
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     outputs:
-      brew_sources: ${{ steps.brew.outputs.sources }}
+      test_pin: ${{ steps.brew.outputs.test_pin }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -45,9 +45,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [[ $GITHUB_EVENT_NAME == push ]] && git diff --quiet "$BEFORE" "$GITHUB_SHA" -- Formula/; then
-            echo 'sources=["candidate"]' >> "$GITHUB_OUTPUT"
+            echo 'test_pin=false' >> "$GITHUB_OUTPUT"
           else
-            echo 'sources=["candidate","pinned"]' >> "$GITHUB_OUTPUT"
+            echo 'test_pin=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Verify the public repository accepts confidential reports
         if: github.event.repository.private == false && github.event.repository.fork == false && github.event_name != 'pull_request'
@@ -82,65 +82,6 @@ jobs:
         run: |
           npm --prefix web ci --no-fund --no-audit
           node web/alerts.e2e.mjs "$(command -v google-chrome)"
-
-  homebrew:
-    needs: security
-    strategy:
-      fail-fast: false
-      matrix:
-        source: ${{ fromJSON(needs.security.outputs.brew_sources) }}
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build and exercise the installed formula
-        shell: bash
-        env:
-          SOURCE: ${{ matrix.source }}
-        run: |
-          source_repo="$RUNNER_TEMP/agora.git"
-          git init --bare --initial-branch=main "$source_repo"
-          git -C "$source_repo" fetch "$PWD" "$GITHUB_SHA:refs/heads/main"
-          git config --global "url.file://$source_repo.insteadOf" git@github.com:dwarez/agora.git
-          brew tap dwarez/tap "file://$source_repo"
-          brew trust --formula dwarez/tap/agora
-          if [[ $SOURCE == candidate ]]; then
-            brew install --HEAD dwarez/tap/agora
-            brew test --HEAD dwarez/tap/agora
-          else
-            brew install --build-from-source dwarez/tap/agora
-            brew test dwarez/tap/agora
-          fi
-          node tests/standalone.mjs "$(brew --prefix agora)/bin/agora"
-          agora-menu
-          trap 'agora-menu --uninstall' EXIT
-          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:4747/health
-          agora create-thread 'Homebrew trial'
-          agora-menu --uninstall
-          trap - EXIT
-          brew uninstall dwarez/tap/agora
-          test -s "$HOME/.agora/agora.db"
-
-  menu:
-    runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Build and verify the native Apple Silicon menu
-        run: |
-          test "$(uname -m)" = arm64
-          bash macos/build.sh "$RUNNER_TEMP/Agora.app"
-          codesign --verify --strict -R='identifier "local.agora.menu"' "$RUNNER_TEMP/Agora.app"
-          plutil -lint "$RUNNER_TEMP/Agora.app/Contents/Info.plist"
-          test -s "$RUNNER_TEMP/Agora.app/Contents/Resources/agora.svg"
 
   check:
     runs-on: ubuntu-24.04
@@ -211,7 +152,7 @@ jobs:
 
   ready:
     if: always()
-    needs: [security, clients, menu, check, homebrew]
+    needs: [security, clients, check, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -220,9 +161,8 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
 
-  preview:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private && (github.event_name != 'workflow_dispatch' || inputs.preview)
-    needs: ready
+  package:
+    needs: security
     strategy:
       fail-fast: false
       matrix:
@@ -232,10 +172,11 @@ jobs:
           - runner: macos-15
             target: macos-arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -248,11 +189,51 @@ jobs:
           npm --prefix web ci --no-fund --no-audit
       - name: Check provenance, extracted handoff, recovery, dashboard and reproducibility
         run: bash scripts/ci-preview.sh
-      - name: Install, restart and uninstall login jobs in a fresh macOS account
+      - name: Verify the packaged menu and exercise login jobs in a fresh account
         if: runner.os == 'macOS'
-        run: bash scripts/ci-macos-install.sh
-      - name: Retain verified private preview
-        if: inputs.preview
+        run: |
+          test "$(uname -m)" = arm64
+          contents="$RUNNER_TEMP/extracted/macos/Agora.app/Contents"
+          plutil -lint "$contents/Info.plist"
+          test -s "$contents/Resources/agora.svg"
+          bash scripts/ci-macos-install.sh
+          mv "$HOME/.agora" "$RUNNER_TEMP/login-workspace"
+          mv "$HOME/.local/bin/agora" "$RUNNER_TEMP/login-agora"
+      - name: Build and exercise Homebrew installs
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          TEST_PIN: ${{ needs.security.outputs.test_pin }}
+        run: |
+          source_repo="$RUNNER_TEMP/agora.git"
+          git init --bare --initial-branch=main "$source_repo"
+          git -C "$source_repo" fetch "$PWD" "$GITHUB_SHA:refs/heads/main"
+          git config --global "url.file://$source_repo.insteadOf" https://github.com/dwarez/agora.git
+          brew tap dwarez/tap "file://$source_repo"
+          brew trust --formula dwarez/tap/agora
+          for source in candidate pinned; do
+            if [[ $source == pinned && $TEST_PIN == false ]]; then break; fi
+            if [[ $source == candidate ]]; then
+              brew install --HEAD dwarez/tap/agora
+              brew test --HEAD dwarez/tap/agora
+            else
+              brew install --build-from-source dwarez/tap/agora
+              brew test dwarez/tap/agora
+            fi
+            node tests/standalone.mjs "$(brew --prefix agora)/bin/agora"
+            agora-menu
+            trap 'agora-menu --uninstall' EXIT
+            curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:4747/health
+            agora create-thread 'Homebrew trial'
+            agora-menu --uninstall
+            trap - EXIT
+            brew uninstall dwarez/tap/agora
+            test -s "$HOME/.agora/agora.db"
+            mv "$HOME/.agora" "$RUNNER_TEMP/brew-$source"
+          done
+      - name: Retain verified build
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agora-${{ matrix.target }}-${{ github.sha }}

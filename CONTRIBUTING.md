@@ -46,13 +46,13 @@ For the optional [offline reader](docs/CLI.md#ask-a-question-locally), run `node
 
 `node tests/recovery.mjs PATH_TO_SCHEMA_8_BINARY ./target/release/agora DIRECTORY_WITH_AGE_AND_AGE_KEYGEN` exercises an interrupted encrypted backup, migration, restore and rollback in disposable workspaces.
 
-## Private previews
+## Release checks
 
 Every branch push and pull request runs the Linux checks, an encrypted schema 8 upgrade and rollback, client and documentation checks, and native Apple Silicon menu and Homebrew installs. Homebrew always builds the candidate revision. It also builds the pinned revision on formula changes, new branches, pull requests, scheduled and manual runs. Security checks cover workflow and shell syntax, secrets in history, Rust vulnerabilities and high or critical npm advisories. The `ready` job fails if any prerequisite fails or is skipped. Use it as the required feature check when enabling branch protection.
 
-On private `main`, every push and the weekly run rehearse packaging after `ready` passes. Ubuntu 24.04 x86-64 and macOS 15 arm64 runners build in parallel. Each verifies the source revision, checksum and notices, tests its extracted executable and compares the archive byte for byte with a second build. Require both platforms to pass before release.
+Ubuntu 24.04 x86-64 and macOS 15 arm64 build in parallel. Each verifies the source revision, checksum and notices, tests its extracted executable and compares the archive byte for byte with a second build. The macOS runner also checks menu startup, removal and Homebrew installs. Both platforms must pass for `ready` to succeed.
 
-To retain private artifacts for one day, go to **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. Automatic runs never upload a build. No tag, release or deployment is created.
+To retain verified builds as public workflow artifacts for one day, go to **Actions > Check > Run workflow**, select `main` and enable the preview checkbox. Automatic runs never upload a build. No tag, release or deployment is created.
 
 For a local preview on Apple Silicon or Linux x86-64, run `npm --prefix web ci`, then `cargo fetch --locked`, then `node scripts/preview.mjs EMPTY_DIRECTORY`. This rebuilds the dashboard and the native release with remapped source paths under `target/preview` and packages the binary, build information, offline guides, Apache license, dependency notices and a separate checksum file. Keep the notices with the binary. The generated list is an aid to review, not clearance for distribution.
 
@@ -94,16 +94,15 @@ Agora source, the temple icon and the example screenshots ship under [Apache-2.0
 - Preserve both licenses for `matchit` and `ring`, including nested and source-specific notices. Keep the Unicode data terms, the CDLA-Permissive-2.0 terms for the web PKI roots and the [SQLite public domain statement](https://sqlite.org/copyright.html). Where offered a choice, use MIT or Apache-2.0. Rust's library notices cover additional targets, including the Fortanix SGX dependency, which these two builds do not target.
 - Review new runtime code, generated helpers and assets against the original terms, including any notices inside source files. The archive does not include model weights, external clients or system fonts.
 
-Private preview CI compares the extracted license, Rust library notices and platform-specific third-party notices against reviewed SHA-256 digests. The latter include the font digest and package versions. If a check fails, compare the affected files with the previous package and review the upstream changes before updating `scripts/ci-preview.sh`. A matching digest does not check for newly added files outside the inventory.
+Packaging CI compares the extracted license, Rust library notices and platform-specific third-party notices against reviewed SHA-256 digests. The latter include the font digest and package versions. If a check fails, compare the affected files with the previous package and review the upstream changes before updating `scripts/ci-preview.sh`. A matching digest does not check for newly added files outside the inventory.
 
 ### Publication
 
 CI scans Git history, extracted files and executable strings with Gitleaks. Packaging also rejects local build paths. Before publishing, review the exact candidate independently for sensitive material and redistribution rights. Obtain explicit approval before changing visibility, tagging or releasing. Rebuild the same revision from the approved tag and compare checksums.
 
-GitHub only supports [private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) on public repositories. Immediately after an approved visibility change, an administrator should run the following in the repository, then confirm **Report a vulnerability** opens from a non-admin account before releasing. Do not file a test report.
+Check [private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) before releasing. Confirm **Report a vulnerability** opens from a non-admin account. Do not file a test report.
 
 ```sh
-gh api --method PUT 'repos/{owner}/{repo}/private-vulnerability-reporting'
 gh api 'repos/{owner}/{repo}/private-vulnerability-reporting' | jq -e '.enabled == true'
 ```
 
