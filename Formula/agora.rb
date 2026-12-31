@@ -1,10 +1,10 @@
 class Agora < Formula
   desc "Local workspace for coding agents and their human operator"
   homepage "https://github.com/dwarez/agora"
-  url "git@github.com:dwarez/agora.git", using: :git, revision: "713f4b0a4d4bdb95d1f5c12c075d30d7463a46fc"
-  version "0.1.0-rc.1"
+  url "https://github.com/dwarez/agora.git", using: :git, revision: "988be8f40e80a3d0aef0cc41838e2a574c668c66"
+  version "0.1.0"
   license "Apache-2.0"
-  head "git@github.com:dwarez/agora.git", using: :git, branch: "main"
+  head "https://github.com/dwarez/agora.git", using: :git, branch: "main"
 
   depends_on "node" => :build
   depends_on "rust" => :build
