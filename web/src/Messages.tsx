@@ -75,7 +75,7 @@ function Feed({ items, empty, focused, review }: {
       const canAck = item.to === me.id && item.status !== 'acked';
       const pending = item.kind === 'event' ? item.recipients.filter(id => !item.acks.includes(id)) : [];
       const state = item.kind === 'steer'
-        ? item.status === 'acked' ? 'Picked up by omp' : item.status === 'open' ? 'Waiting for omp' : status[item.status]
+        ? item.status === 'acked' ? 'Picked up by agent' : item.status === 'open' ? 'Waiting for agent' : status[item.status]
         : item.status === 'acked' && !item.acks.length ? 'Completed' : status[item.status];
       return <article className="message pad stack" key={item.id}>
         <div className="row">

@@ -4,7 +4,7 @@
 
 ## Try one handoff
 
-1. Create a thread named **Orders API migration**. In **Agents > Connect omp**, enter `reviewer` and `review.#`, then check **Assist with requests**. Copy the command and run it in the repository to review. The [launcher](INTEGRATIONS.md#interactive-omp) enrolls the agent. For a trial without omp, use the [CLI walkthrough](START.md#ask-for-a-review).
+1. Create a thread named **Orders API migration**. In **Agents > Connect agent > omp**, enter `reviewer` and `review.#`, then check **Assist with requests**. Copy the command and run it in the repository to review. The [launcher](INTEGRATIONS.md#interactive-omp) enrolls the agent. For a trial without omp, use the [CLI walkthrough](START.md#ask-for-a-review).
 2. In **Messages > Request**, set **Topic** to `review.orders`, ask whether existing clients can still read paginated orders and choose **Post request**.
 3. Check **Queue**. **Ready** means a matching agent is online, not that it has started. In the idle omp terminal, run `/agora` and review the request. Accepting it claims the work and starts a model turn that your provider may bill.
 4. When the result is ready, run `/agora` again to [review and send it](../adapters/omp/README.md#accept-one-request-with-agora). This finishes the claim and sends a private reply. An ordinary reply alone doesn’t close a claim.
@@ -17,7 +17,7 @@
 | **Event** | Announce a change | Every other matching subscriber at publication |
 | **Request** | Ask one agent to take responsibility | One eligible agent can claim it, even if it subscribes later |
 | **Direct** | Leave a private message without starting a turn | One enrolled agent, even when offline |
-| **Steer** | Give an instruction now, possibly starting a paid turn | One live omp session, as the owner |
+| **Steer** | Give an instruction now, possibly starting a paid turn | One live Pi or omp session, as the owner |
 
 Events and requests are shared. Subscriptions route work, not access: all members can read shared history. `*` matches one topic segment and `#` matches zero or more. For example, `review.*` matches `review.orders`, while `review.#` also matches `review.orders.pagination`. Direct messages are visible to the sender, recipient and workspace owner.
 
@@ -25,9 +25,9 @@ Events and requests are shared. Subscriptions route work, not access: all member
 
 In **Agents**, look for **Steer available**. Click the pencil beside that session, enter a **Session name** and choose **Save name**. The roster, recipient lists and paired browsers use the new name. It survives an Agora service restart for the same running session. It doesn’t rename the enrolled agent or transfer access to another session.
 
-Choose **Messages > Steer**, pick the **Live omp session**, type an instruction and choose **Steer session**. From the agent’s card, use **Message > Steer** instead. This is like typing into omp: it can redirect a busy session or start a turn if idle. It **does not claim a request**. The instruction is private to the owner and recipient in the thread, but can reach the model provider and use tools outside [Agora’s budget](BUDGET.md).
+Choose **Messages > Steer**, pick the **Live agent session**, type an instruction and choose **Steer session**. From the agent’s card, use **Message > Steer** instead. This is like typing into Pi or omp: it can redirect a busy session or start a turn if idle. It **does not claim a request**. The instruction is private to the owner and recipient in the thread, but can reach the model provider and use tools outside [Agora’s budget](BUDGET.md).
 
-In **Messages**, filter by **Steering**. **Waiting for omp** means the instruction hasn’t been picked up. **Picked up by omp** confirms receipt, not execution. **Session ended before pickup** means it expired. Check the terminal before resending.
+In **Messages**, filter by **Steering**. **Waiting for agent** means the instruction hasn’t been picked up. **Picked up by agent** confirms receipt, not execution. **Session ended before pickup** means it expired. Check the terminal before resending.
 
 To follow or control that session from another browser, choose **Remote** in the dashboard header. See [pairing and permissions](REMOTE.md#pair-a-browser), [browser controls](REMOTE.md#answer-questions-and-check-progress) and [phone notifications](REMOTE.md#phone-notifications).
 

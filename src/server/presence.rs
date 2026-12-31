@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Presence {
-    sessions: BTreeMap<String, Instant>,
+    sessions: BTreeMap<(String, &'static str), Instant>,
 }
 
 #[derive(Deserialize)]
@@ -17,14 +17,21 @@ struct Heartbeat {
 
 impl Presence {
     pub(super) fn update(&mut self, body: Value, now: Instant) -> Result<()> {
+        let harness = match body.get("harness") {
+            None => "omp",
+            Some(h) if h == "omp" => "omp",
+            Some(h) if h == "pi" => "pi",
+            _ => return Err(Error::bad("Expected omp or pi")),
+        };
         let Heartbeat { id, active } = serde_json::from_value(body)?;
         if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(Error::bad("id must be 32 lowercase hexadecimal digits"));
         }
+        let key = (id, harness);
         if active {
-            self.sessions.insert(id, now + Duration::from_secs(45));
+            self.sessions.insert(key, now + Duration::from_secs(45));
         } else {
-            self.sessions.remove(&id);
+            self.sessions.remove(&key);
         }
         Ok(())
     }
@@ -39,7 +46,7 @@ impl Presence {
         Value::Array(
             self.sessions
                 .keys()
-                .map(|id| Value::String(format!("omp-{}", &id[..8])))
+                .map(|(id, harness)| Value::String(format!("{harness}-{}", &id[..8])))
                 .collect(),
         )
     }

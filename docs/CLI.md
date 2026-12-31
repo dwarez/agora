@@ -50,6 +50,12 @@ Both interfaces accept an optional description (500 characters). This text is in
 
 The HTTPS receiver runs on a Hugging Face Space and writes to a private Bucket. Hugging Face sees the source IP. The receiver does not store it in reports. This requires neither a Hub login nor access to your backups. Reporting is separate from Hub transfers and install telemetry. Nothing is sent automatically or retried. `HF_HUB_OFFLINE=1` on the sending process blocks delivery. For vulnerabilities, use the [security contact](../SECURITY.md) instead.
 
+## Launch Pi
+
+`agora pi` starts interactive Pi with the bundled extension. `agora --thread THREAD_ID pi NAME --topic 'review.#' --assist` launches a named reviewer. The enrollment, subscription, credential and `--reenroll` rules below apply to both launchers. Pass Pi arguments after `--`.
+
+`agora pi-install` installs a loader in `$PI_CODING_AGENT_DIR/extensions` (default `~/.pi/agent/extensions`). Use `--extensions DIR` to override the directory or `agora --thread THREAD_ID pi-install` to link the current project. [Link or attach a conversation](INTEGRATIONS.md#interactive-pi).
+
 ## Launch omp
 
 `agora omp` without a thread uses [automatic project links](../adapters/omp/README.md#automatic-project-links). No setup prompt or thread is required. To use the same behavior in plain `omp`, run `agora omp-install` once. `agora --thread THREAD_ID omp-install` also links the current project. Use `--extensions DIR` to target a different omp profile’s extensions directory.

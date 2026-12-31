@@ -4,7 +4,8 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 const LEASE_MS: i64 = 45_000;
-pub(crate) const STEERING: &str = "omp+steer";
+pub(crate) const OMP_STEERING: &str = "omp+steer";
+pub(crate) const PI_STEERING: &str = "pi+steer";
 
 pub(crate) async fn authenticate(
     pool: &SqlitePool,
@@ -124,12 +125,13 @@ async fn rename_session(db: &mut Db, thread: &str, body: &Value) -> Result<Value
     }
     let (actor, launch, original): (String, String, String) = sqlx::query_as(
         "SELECT a.id,c.session,a.name FROM connections c JOIN actors a ON a.id=c.actor
-         WHERE c.id=? AND c.expires>? AND a.thread=? AND a.harness=? AND NOT a.revoked",
+         WHERE c.id=? AND c.expires>? AND a.thread=? AND a.harness IN (?,?) AND NOT a.revoked",
     )
     .bind(session)
     .bind(now())
     .bind(thread)
-    .bind(STEERING)
+    .bind(OMP_STEERING)
+    .bind(PI_STEERING)
     .fetch_optional(&mut *db)
     .await?
     .ok_or_else(|| Error::conflict("Session disconnected. Choose a live session."))?;
@@ -265,7 +267,7 @@ pub(crate) async fn handle(
                 .execute(&mut *db)
                 .await?;
             record(db, t, &actor.id, "agent.online", harness).await?;
-            Ok(json!({"connection":conn, "steering":harness == STEERING}))
+            Ok(json!({"connection":conn, "steering":matches!(harness, OMP_STEERING | PI_STEERING)}))
         }
         "subscribe" => {
             let topics = topics(b).map_err(|e| e.frame("identity::topics"))?;

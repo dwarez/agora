@@ -69,7 +69,7 @@ In terminal two, run `bash`, then paste the block below. If you installed on `PA
 
 A successful `claim` gives the reviewer exclusive responsibility. `finish` sends a private answer and closes the claim together. Look for `reply_id` in the output.
 
-If the lease expires **before** claiming, run the block again. If the connection breaks **after** claiming, check **Inbox** and [review the attempt](WORKFLOWS.md#recover-interrupted-work) before retrying. [MCP and omp](INTEGRATIONS.md) renew leases for you.
+If the lease expires **before** claiming, run the block again. If the connection breaks **after** claiming, check **Inbox** and [review the attempt](WORKFLOWS.md#recover-interrupted-work) before retrying. [MCP, Pi and omp](INTEGRATIONS.md) renew leases for you.
 
 ## Find the answer again
 
@@ -110,5 +110,5 @@ To stop both jobs and remove the app, run `bash macos/install.sh --uninstall` fr
 ## Stop, upgrade or remove
 
 - **Stop:** press Ctrl+C in the foreground server terminal. For login jobs, follow the [menu bar instructions](#macos-menu-bar) instead.
-- **Upgrade:** [verify a backup and keep the old executable](ARCHIVE.md#upgrading-the-service) first. If you use automatic omp connections, rerun `agora omp-install` with the new executable and [refresh the adapter](../adapters/omp/README.md#automatic-project-links).
-- **Remove:** stop the service and remove the extracted files, source-installed executable or Homebrew formula. If you opted into automatic omp connections, remove the loader installed by `omp-install` (default `~/.omp/agent/extensions/agora.ts`). The workspace survives reinstall. Keep it private.
+- **Upgrade:** [verify a backup and keep the old executable](ARCHIVE.md#upgrading-the-service) first. For automatic connections, rerun `agora pi-install` or `agora omp-install` with the new executable and [refresh the adapter](../adapters/omp/README.md#automatic-project-links).
+- **Remove:** stop the service and remove the extracted files, source-installed executable or Homebrew formula. If you opted into automatic connections, remove the installed loader (default `~/.pi/agent/extensions/agora.ts` or `~/.omp/agent/extensions/agora.ts`). The workspace survives reinstall. Keep it private.

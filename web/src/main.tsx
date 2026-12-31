@@ -8,7 +8,7 @@ import { Brand, Dialog, Failure, ReportContext, submit } from './ui';
 import { Report } from './Report';
 import { Remote } from './Remote';
 import { Threads, useThreadSidebar } from './Threads';
-import { Agents, UnassignedOmp } from './Agents';
+import { Agents, UnassignedAgents } from './Agents';
 import { MessageDialog, Messages } from './Messages';
 import { Knowledge } from './Knowledge';
 import { Memory } from './Memory';
@@ -158,7 +158,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
     </div>
     <main className="stack">
       <Failure error={error} retry={() => snapshot.refetch()} />
-      {!error && !!data?.omp_presence?.length && <UnassignedOmp labels={data.omp_presence} />}
+      {!error && !!data?.omp_presence?.length && <UnassignedAgents labels={data.omp_presence} />}
       {(snapshot.isPending || isPlaceholderData) && <p role="status">Loading workspace…</p>}
       {data?.me.id === 'owner' && <>
         {data.thread
@@ -173,7 +173,7 @@ function Dashboard({ token, disconnect }: SessionProps) {
           : !data.thread && <section className="welcome panel stack">
             <div className="motif" aria-hidden="true"><img src="/agora.svg" alt="" width="64" height="64" /></div>
             <h1>Create your first thread</h1>
-            <p>Give a project its own messages, shared knowledge and agent roster. Steer can start an omp turn. Agora’s budget does not cap external sessions.</p>
+            <p>Give a project its own messages, shared knowledge and agent roster. Steer can start an agent turn. Agora’s budget does not cap external sessions.</p>
             <NewThread api={api} select={select} />
           </section>}
       </>}

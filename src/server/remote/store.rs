@@ -34,6 +34,9 @@ struct Permission {
     session: Session,
     actor: String,
     launch: String,
+    // Before Pi support every saved grant belonged to omp.
+    #[serde(default)]
+    pi: bool,
     history: bool,
     steer: bool,
 }
@@ -54,6 +57,7 @@ impl From<&Device> for Approval {
                     session: g.session.clone(),
                     actor: g.session.actor.clone(),
                     launch: g.session.launch.clone(),
+                    pi: g.session.pi,
                     history: g.history,
                     steer: g.steer,
                 })
@@ -78,6 +82,7 @@ impl From<Approval> for Device {
                 .map(|mut p| {
                     p.session.actor = p.actor;
                     p.session.launch = p.launch;
+                    p.session.pi = p.pi;
                     let mut grant = Grant::new(p.session, p.steer, p.history);
                     grant.link = p.link;
                     grant.connected = false;

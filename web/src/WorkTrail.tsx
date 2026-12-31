@@ -39,7 +39,7 @@ export function WorkTrail({ id, back }: { id: string; back: () => void }) {
           <div className="prose">{item.preview}</div>
           <div className="row meta">
             <span className={item.status === 'uncertain' ? 'warning' : ''}>
-              {item.status !== 'acked' ? item.status : item.kind === 'steer' ? 'Picked up by omp' : 'Closed'}
+              {item.status !== 'acked' ? item.status : item.kind === 'steer' ? 'Picked up by agent' : 'Closed'}
             </span>
             {item.claimed_by && <span>{name(item.claimed_by)}, attempt {item.attempt}</span>}
             <span className="grow" />

@@ -6,11 +6,16 @@ use clap::Parser;
 
 #[test]
 fn descendant_environment_has_no_credentials_or_memory_pointers() {
+    check_descendant("omp");
+    check_descendant("pi");
+}
+
+fn check_descendant(program: &str) {
     let cli = Cli::try_parse_from([
         "agora",
         "--thread",
         "review",
-        "omp",
+        program,
         "builder",
         "--topic",
         "build.#",
@@ -19,16 +24,18 @@ fn descendant_environment_has_no_credentials_or_memory_pointers() {
         "a b; $(echo not-a-command)",
     ])
     .unwrap();
-    let crate::cli::Command::Omp(launch) = cli.command else {
-        unreachable!()
+    let (harness, launch) = match cli.command {
+        crate::cli::Command::Omp(launch) => (Harness::Omp, launch),
+        crate::cli::Command::Pi(launch) => (Harness::Pi, launch),
+        _ => unreachable!(),
     };
-    assert!(extension(Some(Path::new("./index.ts"))).is_err());
-    let bundle = extension(None).unwrap();
-    let path = bundle.path().canonicalize().unwrap().join("launch.ts");
+    assert!(extension(harness, Some(Path::new("./index.ts"))).is_err());
+    let bundle = extension(harness, None).unwrap();
+    let path = bundle.root.join("launch.ts");
     let command = launch
         .command(&bundle, "http://127.0.0.1:4747", "review", "ag_scoped")
         .unwrap();
-    assert_eq!(command.get_program(), "omp");
+    assert_eq!(command.get_program(), program);
     assert!(command.get_args().eq([
         OsStr::new("-e"),
         path.as_os_str(),
@@ -50,7 +57,7 @@ fn descendant_environment_has_no_credentials_or_memory_pointers() {
     ] {
         assert_eq!(env[OsStr::new(key)], None);
     }
-    let config = bundle.path().join("launch.json");
+    let config = bundle.root.join("launch.json");
     drop(bundle);
     assert!(!path.exists() && !config.exists());
 }

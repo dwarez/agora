@@ -92,7 +92,7 @@ function registerTools(pi: ExtensionAPI, client: Pick<Agora, "tool" | "assist">)
     description: "Send an event to subscribers, a request to one worker, or a direct message (to = actor ID or owner). If enabled, the local worker handles requests on agora.brief (handoff) and agora.lookup (search term), one action each. No model wake. Never share credentials or private context.",
     parameters: z.object({
       kind: z.enum(["event", "request", "direct"]), topic: z.string().min(1).max(128), body, to: id.optional(),
-      reply_to: id.optional().describe("Link a child request or result to a visible parent. Direct replies must go to the sender."),
+      reply_to: id.describe("Link a child request or result to a visible parent. Direct replies must go to the sender.").optional(),
     }),
     async execute(call, args, signal, _update, ctx) {
       return output(await client.tool(ctx, call, signal).write("send", args));
@@ -233,21 +233,21 @@ export function automatic(pi: ExtensionAPI, settings: Settings) {
   installAutomatic(pi, settings, client => registerTools(pi, client));
 }
 
-export function bootstrap(pi: ExtensionAPI, path: string) {
+export function bootstrap(pi: ExtensionAPI, path: string, harness: "omp" | "pi" = "omp") {
   if (!existsSync(path)) return;
   const input = readFileSync(path, "utf8");
   unlinkSync(path);
   const settings = JSON.parse(input);
   if (settings.automatic?.read) installPrivate(pi, settings.automatic, settings.automatic.read);
-  else if (settings.automatic) automatic(pi, settings.automatic);
-  else named(pi, settings);
+  else if (settings.automatic) automatic(pi, { ...settings.automatic, harness });
+  else named(pi, settings, harness);
 }
 
 export default function agora(pi: ExtensionAPI) {
   named(pi, process.env);
 }
 
-function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
+export function named(pi: ExtensionAPI, env: Record<string, string | undefined>, harness: "omp" | "pi" = "omp") {
   if (!env.AGORA_THREAD && !env.AGORA_TOKEN) return;
   let client: Agora | undefined;
   const questions = new RemoteQuestions();
@@ -271,8 +271,8 @@ function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
       if (!config) return;
       client = new Agora(config, ctx, session, pi, assist, async () => {
         await pi.setActiveTools(pi.getActiveTools().filter(name => !name.startsWith("agora_")));
-      }, questions);
-      questions.install(pi, ctx => client?.live(ctx));
+      }, questions, false, harness);
+      questions.install(pi, ctx => client?.live(ctx), harness);
     } catch (error) {
       ctx.ui.notify(`Agora disabled: ${error instanceof Error ? error.message : "invalid settings"}`, "warning");
       return;

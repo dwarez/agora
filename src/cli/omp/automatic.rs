@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use super::{Client, Credential, Launch, Snapshot, Store, bundle, extension, projects};
+use super::{Client, Credential, Harness, Launch, Snapshot, Store, bundle, extension, projects};
 
 pub(in crate::cli) fn settings(home: &Path, url: &str) -> Result<Value> {
     ensure!(
@@ -22,7 +22,25 @@ pub(in crate::cli) fn settings(home: &Path, url: &str) -> Result<Value> {
     Ok(json!({"binary":env::current_exe()?,"home":home.canonicalize()?,"url":client.origin()}))
 }
 
+fn default_extensions(harness: Harness) -> Option<PathBuf> {
+    let dir = match harness {
+        Harness::Omp => env::home_dir()?.join(".omp/agent"),
+        Harness::Pi => match env::var_os("PI_CODING_AGENT_DIR").filter(|p| !p.is_empty()) {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                match path.strip_prefix("~") {
+                    Ok(rest) => env::home_dir()?.join(rest),
+                    Err(_) => path,
+                }
+            }
+            None => env::home_dir()?.join(".pi/agent"),
+        },
+    };
+    Some(dir.join("extensions"))
+}
+
 pub(in crate::cli) async fn install(
+    harness: Harness,
     home: &Path,
     url: &str,
     thread: Option<&str>,
@@ -30,12 +48,16 @@ pub(in crate::cli) async fn install(
 ) -> Result<()> {
     let settings = settings(home, url)?;
     let (_, owner) = Store::open(home)?;
+    let program = harness.program();
     let extensions = extensions
-        .or_else(|| env::home_dir().map(|p| p.join(".omp/agent/extensions")))
+        .or_else(|| default_extensions(harness))
         .context("provide --extensions")?;
     fs::create_dir_all(&extensions)?;
     let loader = extensions.join("agora.ts");
-    let marker = "// Installed by agora omp-install\n";
+    let marker = match harness {
+        Harness::Omp => "// Installed by agora omp-install\n",
+        Harness::Pi => "// Installed by agora pi-install\n",
+    };
     if loader.try_exists()? {
         ensure!(
             fs::read_to_string(&loader)?.starts_with(marker),
@@ -67,7 +89,7 @@ pub(in crate::cli) async fn install(
         bundle(stage.path())?;
         fs::rename(stage.path(), &adapter)?;
     }
-    let module = serde_json::to_string(&adapter.join("index.ts"))?;
+    let module = serde_json::to_string(&adapter.join(harness.module()))?;
     let mut temp = tempfile::NamedTempFile::new_in(&extensions)?;
     writeln!(
         temp,
@@ -79,24 +101,25 @@ pub(in crate::cli) async fn install(
         println!("Linked {} to {thread}", root.display());
     }
     println!(
-        "Installed {}. Run /reload in omp or start a new session. Use --no-agora to skip.",
+        "Installed {}. Run /reload in {program} or start a new session. Use --no-agora to skip.",
         loader.display()
     );
     Ok(())
 }
 
 impl Launch {
-    pub(in crate::cli) fn automatic(self, home: &Path, url: &str) -> Result<()> {
+    pub(super) fn automatic(self, harness: Harness, home: &Path, url: &str) -> Result<()> {
         ensure!(!self.reenroll, "--reenroll requires --thread");
         let mut config = settings(home, url)?;
         config["name"] = json!(self.name);
         config["topics"] = json!(self.topics);
-        let bundle = extension(self.extension.as_deref())?;
+        let program = harness.program();
+        let bundle = extension(harness, self.extension.as_deref())?;
         let status = super::command(&bundle, &json!({"automatic":config}))?
             .args(self.args)
             .status()
-            .context("cannot start omp")?;
-        ensure!(status.success(), "omp exited with {status}");
+            .with_context(|| format!("cannot start {program}"))?;
+        ensure!(status.success(), "{program} exited with {status}");
         Ok(())
     }
 }
@@ -105,11 +128,15 @@ impl Launch {
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Request {
     Start {
+        #[serde(default)]
+        harness: Harness,
         name: Option<String>,
         #[serde(default)]
         topics: Vec<String>,
     },
-    List,
+    List {
+        harness: Option<Harness>,
+    },
     Join {
         thread: String,
         #[serde(default)]
@@ -125,6 +152,7 @@ enum Request {
 
 struct Bridge<'a> {
     home: &'a Path,
+    harness: Harness,
     root: PathBuf,
     owner: Client,
     id: String,
@@ -137,7 +165,10 @@ struct Bridge<'a> {
 impl Bridge<'_> {
     async fn presence(&self, active: bool) -> Result<()> {
         self.owner
-            .request("omp_presence", json!({"id":self.id,"active":active}))
+            .request(
+                "omp_presence",
+                json!({"id":self.id,"active":active,"harness":self.harness.program()}),
+            )
             .await?;
         Ok(())
     }
@@ -157,7 +188,7 @@ impl Bridge<'_> {
             Some(name) => name.clone(),
             None => {
                 if self.slot.is_none() {
-                    self.slot = Some(slot(self.home, &self.root)?);
+                    self.slot = Some(slot(self.home, &self.root, self.harness)?);
                 }
                 self.slot.as_ref().unwrap().0.clone()
             }
@@ -171,7 +202,14 @@ impl Bridge<'_> {
             args: vec![],
         };
         let (credential, title) = launch
-            .credential(self.home, self.owner.origin(), &thread, None, true)
+            .credential(
+                self.harness,
+                self.home,
+                self.owner.origin(),
+                &thread,
+                None,
+                true,
+            )
             .await?;
         if remember {
             projects::bind(self.home, &self.root, Some(&thread))?;
@@ -186,7 +224,12 @@ impl Bridge<'_> {
 
     async fn request(&mut self, request: Request) -> Result<Value> {
         match request {
-            Request::Start { name, topics } => {
+            Request::Start {
+                harness,
+                name,
+                topics,
+            } => {
+                self.harness = harness;
                 self.name = name;
                 self.topics = topics;
                 if let Some(thread) = projects::lookup(self.home, &self.root)? {
@@ -194,7 +237,11 @@ impl Bridge<'_> {
                 }
                 self.private().await
             }
-            Request::List => {
+            Request::List { harness } => {
+                // A manual attach can open the bridge without an automatic start.
+                if let Some(harness) = harness {
+                    self.harness = harness;
+                }
                 let snapshot = self.owner.request("snapshot", json!({})).await?;
                 Ok(json!({"threads":snapshot["threads"],"project":self.root}))
             }
@@ -225,13 +272,14 @@ impl Bridge<'_> {
 
     async fn private(&self) -> Result<Value> {
         self.presence(true).await?;
-        Ok(json!({"private":true,"name":format!("omp-{}",&self.id[..8])}))
+        let name = format!("{}-{}", self.harness.program(), &self.id[..8]);
+        Ok(json!({"private":true,"name":name}))
     }
 }
 
-fn slot(home: &Path, root: &Path) -> Result<(String, fs::File)> {
+fn slot(home: &Path, root: &Path, harness: Harness) -> Result<(String, fs::File)> {
     let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    let base = format!("omp-{}", &format!("{digest:x}")[..12]);
+    let base = format!("{}-{}", harness.program(), &format!("{digest:x}")[..12]);
     for i in 1_u32.. {
         let name = if i == 1 {
             base.clone()
@@ -251,12 +299,32 @@ fn slot(home: &Path, root: &Path) -> Result<(String, fs::File)> {
     unreachable!()
 }
 
+#[cfg(test)]
+#[test]
+fn parallel_harnesses_keep_their_own_project_identity() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    fs::create_dir(root.join("omp"))?;
+    let (omp, _omp_lock) = slot(root, root, Harness::Omp)?;
+    let (pi, pi_lock) = slot(root, root, Harness::Pi)?;
+    assert_eq!(
+        pi.strip_prefix("pi-").unwrap(),
+        omp.strip_prefix("omp-").unwrap()
+    );
+    let (other, _other_lock) = slot(root, root, Harness::Pi)?;
+    assert_ne!(other, pi);
+    drop(pi_lock);
+    assert_eq!(slot(root, root, Harness::Pi)?.0, pi);
+    Ok(())
+}
+
 pub(in crate::cli) async fn bridge(home: &Path, url: &str) -> Result<()> {
     ensure!(env::var_os("AGORA_TOKEN").is_none(), "owner shell required");
     let (_, owner) = Store::open(home)?;
     let root = projects::root(&env::current_dir()?)?;
     let mut broker = Bridge {
         home,
+        harness: Harness::Omp,
         root,
         owner: Client::new(url)?.with_token(&owner)?,
         id: agora::id(),

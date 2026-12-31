@@ -302,9 +302,14 @@ export class RemoteQuestions {
   private active?: Active;
   private pending?: Pending;
 
-  install(pi: ExtensionAPI, active: Active) {
+  install(pi: ExtensionAPI, active: Active, harness: "omp" | "pi" = "omp") {
     if (this.active) {
       this.active = active;
+      return;
+    }
+    if (harness === "pi") {
+      this.active = active;
+      this.installPi(pi);
       return;
     }
     if (!pi.getActiveTools().includes("ask")) return;
@@ -357,6 +362,47 @@ export class RemoteQuestions {
       },
     });
     this.active = active;
+  }
+
+  private installPi(pi: ExtensionAPI) {
+    const z = pi.zod;
+    pi.registerTool({
+      name: "agora_ask", label: "Ask", approval: "read",
+      description: "Ask the user a question in the terminal or their paired browser. Omit choices for text input. Never request secrets or tool approvals.",
+      parameters: z.object({
+        question: z.string().min(1).max(1024),
+        choices: z.array(z.string().min(1).max(200)).min(2).max(16).optional(),
+      }),
+      execute: async (_id, {question: label, choices}, signal, _update, ctx) => {
+        signal?.throwIfAborted();
+        const connection = this.active?.(ctx);
+        if (!connection || !ctx.hasUI || this.pending) throw new Error("No available Agora dialog");
+        if (!clean(label) || !label.trim() || choices?.some(s => !clean(s) || !s.trim()) ||
+            (choices && new Set(choices).size !== choices.length)) throw new Error("Invalid question or choices");
+        const question: Question = {id:crypto.randomUUID(), fields:[{
+          name:"answer", label, type:choices ? "radio" : "text", required:true,
+          options:choices?.map(value => ({label:value, value})),
+        }]};
+        const dialog = new AbortController();
+        const options = {signal:signal ? AbortSignal.any([signal, dialog.signal]) : dialog.signal};
+        const remote = Promise.withResolvers<Data>();
+        const pending: Pending = {
+          question, connection,
+          live: () => !options.signal.aborted && this.active?.(ctx) === connection,
+          submit: remote.resolve,
+        };
+        this.pending = pending;
+        try {
+          const local = choices ? ctx.ui.select(label, choices, options) : ctx.ui.input(label, undefined, options);
+          const data = await Promise.race([remote.promise, local.then(answer => submitted(question, {answer}))]);
+          if (!data || !pending.live()) throw new Error("Question cancelled");
+          return result(question, data);
+        } finally {
+          if (this.pending === pending) this.pending = undefined;
+          dialog.abort();
+        }
+      },
+    });
   }
 
   current(connection: string): Question | undefined {

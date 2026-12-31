@@ -355,7 +355,7 @@ impl Run {
             .join(&profile)
             .join("agent");
         publish_rules(&dir, &rules)?;
-        let bundle = omp::extension(None)?;
+        let bundle = omp::extension(omp::Harness::Omp, None)?;
         let message = if context.as_object().unwrap().is_empty() {
             None
         } else {
@@ -393,7 +393,7 @@ impl Run {
             cmd.arg("--no-session");
         }
         if self.measure {
-            let path = bundle.path().canonicalize()?.join("measure.ts");
+            let path = bundle.root.join("measure.ts");
             fs::write(&path, include_str!("../../../adapters/omp/measure.ts"))?;
             cmd.arg("-e").arg(path);
         }

@@ -13,7 +13,7 @@ pub(super) struct Store(PathBuf);
 pub(super) struct Credential {
     pub token: String,
     // Keep an exclusive lock through startup and until the child exits. This also
-    // covers the gap before omp registers its session with the server.
+    // covers the gap before the agent registers its session with the server.
     _lock: File,
 }
 
@@ -45,7 +45,7 @@ fn read(path: &Path, lock: bool) -> Result<(File, String)> {
         );
     }
     if lock {
-        file.try_lock().context("omp identity already in use")?;
+        file.try_lock().context("agent identity already in use")?;
     }
     let mut token = String::new();
     (&file).take(4097).read_to_string(&mut token)?;
@@ -56,7 +56,7 @@ fn read(path: &Path, lock: bool) -> Result<(File, String)> {
 
 impl Store {
     pub fn open(home: &Path) -> Result<(Self, String)> {
-        ensure!(cfg!(unix), "private omp credential storage requires Unix");
+        ensure!(cfg!(unix), "private agent credential storage requires Unix");
         let home = home.components().as_path();
         ensure!(private(home)?.is_dir(), "expected a private Agora home");
         let (_, owner) = read(&home.join("owner.token"), false)

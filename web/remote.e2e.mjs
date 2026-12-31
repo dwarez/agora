@@ -21,12 +21,13 @@ async function request(path, data, token, status = 200) {
 }
 const control = (action, data = {}, status) => request(`remote/${action}`, data, owner, status);
 const call = (op, data, token = owner, status) => request(`api/${op}`, { nonce: crypto.randomUUID(), ...data }, token, status);
-async function session(title, name) {
+async function session(title, name, harness = 'omp+steer') {
   const { id: thread } = await call('create_thread', { title });
   const { token } = await call('enroll', { thread, name, topics: [] });
   const launch = crypto.randomUUID();
-  const connect = async (session = launch) => {
-    const { connection, history } = await call('register', { thread, session, harness: 'omp+steer' }, token);
+  const connect = async (session = launch, client = harness) => {
+    const { connection, history, steering } = await call('register', { thread, session, harness: client }, token);
+    assert.equal(steering, true);
     assert.equal(history, true);
     const invoke = (op, data, status) => call(op, { thread, connection, ...data }, token, status);
     let seq = 0;
@@ -361,7 +362,7 @@ async function notificationFlow() {
 }
 
 async function restartFlow() {
-  const agent = await session('Persistent project','Editor');
+  const agent = await session('Persistent project','Editor','pi+steer');
   await agent.activity('idle',{history:true});
   const kept = await pair(agent,true,true,168);
   const limited = await pair(agent,false,true);
@@ -423,6 +424,13 @@ async function restartFlow() {
   await control('revoke',{id:limited.id});
   await restart();
   await limited.phone({op:'view'},403);
+  // A different harness cannot inherit a grant even with the same actor and launch ID.
+  const other = await agent.connect(undefined,'omp+steer');
+  await other.activity('idle',{history:true});
+  const isolated = await kept.phone({op:'view'});
+  assert.equal(isolated.sessions[0].state,'disconnected');
+  assert.equal(isolated.sessions[0].ticket,null);
+  await other.invoke('disconnect',{});
   const replacement = await agent.connect(crypto.randomUUID());
   await replacement.activity('idle',{history:true});
   const stale = await kept.phone({op:'view',conversation:{session:replacement.connection}});
@@ -928,7 +936,7 @@ try {
   assert.equal(gone.state,'disconnected');
   assert.equal(gone.receipts[0].status,'expired');
   await control('revoke',{id:second.id});
-  const interactive = await session('Questions','Planner');
+  const interactive = await session('Questions','Planner','pi+steer');
   await questionsFlow(interactive,hidden);
   await actionFlow(interactive,hidden);
   if (process.env.AGORA_TEST_CHROME || process.env.AGORA_TEST_WEBKIT) {

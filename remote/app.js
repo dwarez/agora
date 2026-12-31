@@ -103,7 +103,7 @@ const states = {
   finished: 'Finished', disconnected: 'Disconnected', connected: 'Connected',
 };
 const statuses = {
-  sending: 'Sending…', open: 'Accepted locally', acked: 'Picked up by omp',
+  sending: 'Sending…', open: 'Accepted locally', acked: 'Picked up by agent',
   expired: 'Expired', uncertain: 'Delivery uncertain',
 };
 const time = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
@@ -295,7 +295,7 @@ $('rename-form').onsubmit = event => {
 };
 
 let selection, managing, catalog = [];
-const actionLabels = {switching:'Switching model…', compacting:'Compacting conversation…', switched:'Model switched.', compacted:'Conversation compacted.', failed:'No change confirmed. Check omp on your computer.'};
+const actionLabels = {switching:'Switching model…', compacting:'Compacting conversation…', switched:'Model switched.', compacted:'Conversation compacted.', failed:'No change confirmed. Check the agent on your computer.'};
 const actionBusy = () => ['switching','compacting'].includes(current?.actions?.status);
 
 function resetActions() {
@@ -315,7 +315,7 @@ function renderActions() {
   $('active-model').textContent = snapshot.model;
   const disabled = !idle || actionBusy() || !!managing || !!sending || !!answering || !canSteer();
   $('choose-model').disabled = $('compact').disabled = $('apply-action').disabled = $('more-models').disabled = disabled;
-  $('action-status').textContent = managing ? 'Contacting omp…' : !idle ? 'Available when the session is idle.' :
+  $('action-status').textContent = managing ? 'Contacting agent…' : !idle ? 'Available when the session is idle.' :
     selection || !$('picker').hidden ? '' : actionLabels[snapshot.status] || '';
 }
 
@@ -324,7 +324,7 @@ function reviewAction(model) {
   $('picker').hidden = true;
   $('action-title').textContent = model ? `Switch to ${model}?` : 'Compact this conversation?';
   $('action-warning').textContent = model ? 'Future turns can send this conversation to the selected provider. Pricing may change.' :
-    'omp will summarize earlier context. Some details may be lost and your provider may charge for the summary.';
+    'The agent will summarize earlier context. Some details may be lost and your provider may charge for the summary.';
   $('apply-action').textContent = model ? 'Switch model' : 'Compact';
   $('review-action').hidden = false;
   $('action-status').textContent = '';
@@ -392,8 +392,8 @@ function act(action) {
         filterModels();
       } else {
         $('action-status').textContent = reply.result === 'started' ? actionLabels[action.kind === 'switch' ? 'switching' : 'compacting'] :
-          reply.result === 'busy' ? 'Session changed or busy. Check omp and try again.' :
-          reply.result === 'unavailable' ? 'Model unavailable. Choose another model.' : 'Not confirmed. Check omp before trying again.';
+          reply.result === 'busy' ? 'Session changed or busy. Check the agent and try again.' :
+          reply.result === 'unavailable' ? 'Model unavailable. Choose another model.' : 'Not confirmed. Check the agent before trying again.';
       }
     }
   });

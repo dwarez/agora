@@ -8,7 +8,7 @@ import { CopyButton, Dialog, Failure, Time } from './ui';
 function Setup() {
   return <>
     <h2>Remote access is off</h2>
-    <p>To follow or steer live omp sessions from another browser, connect a private Docker Space in your personal Hugging Face account. Creating it requires a paid plan. CPU Basic has no hourly hardware charge.</p>
+    <p>To follow or steer live agent sessions from another browser, connect a private Docker Space in your personal Hugging Face account. Creating it requires a paid plan. CPU Basic has no hourly hardware charge.</p>
     <p>1. Install the current <code>hf</code> CLI and run <code>hf auth login</code> as the user running the local Agora service.</p>
     <p>2. In a terminal on this computer, run:</p>
     <div className="row"><code>agora remote setup</code><CopyButton label="setup command" value="agora remote setup" /></div>
@@ -69,8 +69,8 @@ function Access({ device, busy, run, sessions, ready, cancel }: Controls & { ses
         onChange={event => setVerified(event.target.checked)} />
       <span>I see <code className="remote-check" data-testid="remote-check">{device.check}</code> on the other screen. Reject the request if the digits don’t match.</span>
     </label> : <p>Saving replaces this browser’s shared sessions. Disconnected sessions will be removed.</p>}
-    <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes the current task label and earlier and new prompts and answers, even from before you linked omp. <strong>New answers only</strong> starts empty and never shows your terminal prompts or task labels. Both can contain secrets.</p>
-    {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> locally and reload a linked omp session.</p>}
+    <p>Choose what this browser can read in up to four sessions. <strong>Conversation</strong> includes the current task label and earlier and new prompts and answers, even from before you linked the agent. <strong>New answers only</strong> starts empty and never shows your terminal prompts or task labels. Both can contain secrets.</p>
+    {threads.length === 0 && <p className="notice">No linked sessions are reporting activity. Run <code>agora omp-install</code> or <code>agora pi-install</code> locally and reload a linked session.</p>}
     {threads.map(([thread, items]) => <section key={thread} className="stack" data-thread={thread}>
       <strong>{items[0].title}</strong>
       {items.map(({ session, name, historyAvailable }) => {
@@ -94,7 +94,7 @@ function Access({ device, busy, run, sessions, ready, cancel }: Controls & { ses
             <label className="choice"><input type="radio" name={`${device.id}-${session}`} disabled={busy} checked={!access}
               onChange={() => select(session)} />Don’t share</label>
           </div>
-          {!historyAvailable && <span className="hint">Run agora omp-install and /reload in omp to share the conversation.</span>}
+          {!historyAvailable && <span className="hint">Update the Agora extension and run /reload in the agent to share the conversation.</span>}
         </div>;
       })}
     </section>)}
@@ -161,7 +161,7 @@ function Browser({ device, busy, run, sessions, edit }: Controls & { sessions: R
             onClick={() => run({ action: 'history', id: device.id, session: grant.session, history: !grant.history })}>
             {grant.history ? 'Stop sharing history' : 'Share conversation'}
           </button>
-        </div> : <span className="hint">{session ? 'Update and reload omp for history.' : 'Session disconnected.'}</span>}
+        </div> : <span className="hint">{session ? 'Update the Agora extension and reload the agent for history.' : 'Session disconnected.'}</span>}
       </div>;
     })}
   </article>;
@@ -233,7 +233,7 @@ export function Remote({ api, close }: { api: Client; close: () => void }) {
       {paired.map(device => editing === device.id
         ? <Access key={device.id} device={device} sessions={data.sessions} busy={busy} ready={ready} run={command.mutate} cancel={() => setEditing(undefined)} />
         : <Browser key={device.id} device={device} sessions={data.sessions} busy={busy} run={command.mutate} edit={() => setEditing(device.id)} />)}
-      <p>Pairings are encrypted on this computer. The same browser reconnects after a restart. If omp was closed, use Edit access to share its new session without pairing again. Revoking access can’t undo work already started.</p>
+      <p>Pairings are encrypted on this computer. The same browser reconnects after a restart. If the agent was closed, use Edit access to share its new session without pairing again. Revoking access can’t undo work already started.</p>
       <div className="row between">
         <span className="hint">Turn off access for all browsers without stopping local work.</span>
         <button className="danger" disabled={busy} data-testid="remote-disable" onClick={() => command.mutate({ action: 'disable' })}>Disable Remote</button>

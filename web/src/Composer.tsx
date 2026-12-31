@@ -14,7 +14,7 @@ const hints = {
   event: 'Shared with the thread. Notify all matching subscribers.',
   request: 'Shared with the thread. One matching agent can claim the work.',
   direct: 'Private to you and the recipient. Waits in their inbox without starting a turn.',
-  steer: 'Private instruction. Redirect a running omp session or start a turn if idle. Provider costs may apply.',
+  steer: 'Private instruction. Redirect a running agent session or start a turn if idle. Provider costs may apply.',
 };
 
 export function Composer({ to, reply, done }: { to?: string; reply?: Message; done?: () => void }) {
@@ -33,7 +33,7 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
   const direct = kind === 'direct';
   const send = useCommand(() => {
     if (kind === 'steer') {
-      if (!selected) throw new Error('Choose a connected omp session.');
+      if (!selected) throw new Error('Choose a connected agent session.');
       return api.write('send', { thread, kind, session, to: selected.id, body: body.trim() });
     }
     return api.write('send', {
@@ -66,7 +66,7 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
           {targets.map(agent => <option value={agent.id} key={agent.id}>{agent.session_name ?? agent.name}{agent.online ? '' : ' (offline)'}</option>)}
         </select>
       </label>}
-      {steering ? <label>Live omp session
+      {steering ? <label>Live agent session
         <select required disabled={send.isPending || !sessions.length} value={selected ? session : ''}
           onChange={event => setSession(event.target.value)}>
           <option value="">{sessions.length ? 'Choose a session' : 'No connected session supports steering'}</option>
@@ -77,7 +77,7 @@ export function Composer({ to, reply, done }: { to?: string; reply?: Message; do
           disabled={send.isPending || !!reply} onChange={event => setTopic(event.target.value)} />
       </label>}
     </div>
-    {steering && !sessions.length && <span className="hint">Connect an updated omp session to this thread. After upgrading, restart omp.</span>}
+    {steering && !sessions.length && <span className="hint">Connect an agent that supports steering to this thread. After upgrading, restart the agent.</span>}
     <textarea data-focus aria-label="Message" rows={to ? 5 : 3} required maxLength={16384} value={body}
       disabled={send.isPending} placeholder={steering ? 'What should this session do now?' : reply ? 'Write a direct reply…' : kind === 'request' ? 'Describe the work to claim…' : 'Write a message…'}
       onChange={event => setBody(event.target.value)}

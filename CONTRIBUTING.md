@@ -64,7 +64,7 @@ tar -xzf agora-linux-x86_64.tar.gz
 ./agora serve
 ```
 
-Use `./agora open` in a second terminal. The dashboard and omp adapter are embedded. The external `omp`, `age` and `hf` programs are needed only for their respective integrations.
+Use `./agora open` in a second terminal. The dashboard and terminal adapters are embedded. The external `pi`, `omp`, `age` and `hf` programs are needed only for their respective integrations.
 
 Run `node web/install.e2e.mjs PREVIEW_DIRECTORY /path/to/chromium` with the directory containing the archive for your platform. It uses disposable homes, an empty CLI `PATH` and a temporary browser profile to exercise the first handoff, reinstall and recovery. The macOS login job trial runs only on a fresh GitHub-hosted runner. Neither check simulates a quarantined browser download or an independent human.
 

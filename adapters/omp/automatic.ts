@@ -8,6 +8,7 @@ import { configuration, eligible } from "./model";
 
 export type Settings = {
   binary: string; home: string; url: string; name?: string; topics?: string[];
+  harness?: "omp" | "pi";
   memory?: { seq: number; session: string; content: string };
 };
 type Directory = { threads: {id: string; title: string}[]; project: string };
@@ -24,7 +25,7 @@ function connect(settings: Settings, cwd: string) {
   return {
     close,
     async request<T>(args: object): Promise<T> {
-      if (!child.stdin.writable) throw new Error("Agora connection closed. Restart omp.");
+      if (!child.stdin.writable) throw new Error("Agora connection closed. Restart the session.");
       child.stdin.write(JSON.stringify(args) + "\n");
       const line = await reader.next();
       if (line.done) throw new Error("Agora unavailable. Check the installed binary and workspace.");
@@ -89,9 +90,9 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
       bridge?.close();
       bridge = undefined;
       await hideTools();
-    }, questions, manual);
+    }, questions, manual, settings.harness);
     if (!mounted) {
-      questions.install(pi, ctx => client?.live(ctx));
+      questions.install(pi, ctx => client?.live(ctx), settings.harness);
       mount({ get assist() { return current().assist; }, tool: (...args) => current().tool(...args) });
       mounted = true;
     } else if (suspended.length) {
@@ -119,7 +120,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
 
   async function start(ctx: ExtensionContext) {
     bridge ??= connect(settings, ctx.cwd);
-    const state = await bridge.request<State>({ op: "start", name: settings.name, topics: settings.topics });
+    const state = await bridge.request<State>({ op: "start", harness: settings.harness, name: settings.name, topics: settings.topics });
     await apply(state, ctx);
   }
 
@@ -176,7 +177,7 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
           return;
         }
         bridge ??= connect(settings, ctx.cwd);
-        const { threads, project } = await bridge.request<Directory>({ op: "list" });
+        const { threads, project } = await bridge.request<Directory>({ op: "list", harness: settings.harness });
         if (!ready()) return;
         const review = "Review pending requests";
         const create = "Create a new thread";

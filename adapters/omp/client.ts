@@ -318,7 +318,7 @@ export class RemoteActivity {
   }
 
   tool(id: string, name: string, active: boolean, intent?: string) {
-    if (name === "ask") return this.wait(`ask:${id}`, active);
+    if (name === "ask" || name === "agora_ask") return this.wait(`ask:${id}`, active);
     const previous = this.phase();
     if (active) this.tools.set(id, {phase: toolPhase(name), intent: taskLabel(intent)});
     else this.tools.delete(id);
@@ -512,7 +512,8 @@ export class Agora {
               private readonly bound: string, private readonly pi: ExtensionAPI, readonly assist: Assistance | undefined,
               private readonly disable: (client: Agora) => Promise<void>,
               private readonly questions: RemoteQuestions,
-              private readonly manual = false) {
+              private readonly manual = false,
+              private readonly harness: "omp" | "pi" = "omp") {
     this.launch = launchSession(config, bound);
     this.actions = new SessionActions(ctx, pi, () => { void this.activity?.report(); });
     const z = pi.zod;
@@ -640,7 +641,7 @@ export class Agora {
   private async inbox(): Promise<Inbox> {
     if (!this.connection) {
       const registration = await this.request("register", {
-        session: this.launch.id, harness: "omp+steer", nonce: this.registerNonce,
+        session: this.launch.id, harness: `${this.harness}+steer`, nonce: this.registerNonce,
       }, 1_000);
       this.connection = registration.connection;
       const { connection } = registration;
@@ -716,7 +717,7 @@ export class Agora {
             taken.actor !== "owner" || taken.status !== "acked") return;
         // An idle send can stay pending for the entire turn. Keep listening for steering during it.
         void this.pi.sendUserMessage(taken.body, { attribution: "user" }).catch(() => {
-          if (current()) this.ctx.ui.notify("Agora: omp could not run the steering message. Check the conversation before resending.", "warning");
+          if (current()) this.ctx.ui.notify("Agora: the agent could not run the steering message. Check the conversation before resending.", "warning");
         });
       }
     } catch (error) {

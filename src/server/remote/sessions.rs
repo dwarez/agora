@@ -11,6 +11,8 @@ pub(super) struct Session {
     pub(super) actor: String,
     #[serde(skip)]
     pub(super) launch: String,
+    #[serde(skip)]
+    pub(super) pi: bool,
     pub(super) name: String,
     thread: String,
     title: String,
@@ -24,11 +26,11 @@ pub(super) struct Session {
 }
 
 pub(super) async fn live(app: &App) -> Result<Vec<Session>> {
-    Ok(sqlx::query_as("SELECT c.id AS session,c.session AS launch,c.actor,coalesce(n.name,a.name) AS name,a.thread,t.title
+    Ok(sqlx::query_as("SELECT c.id AS session,c.session AS launch,c.actor,a.harness=?3 AS pi,coalesce(n.name,a.name) AS name,a.thread,t.title
         FROM connections c JOIN actors a ON c.actor=a.id JOIN threads t ON t.id=a.thread
         LEFT JOIN session_names n ON n.actor=c.actor AND n.launch=c.session
-        WHERE c.expires>? AND a.revoked=0 AND a.harness=? ORDER BY t.title,name")
-        .bind(now()).bind(identity::STEERING).fetch_all(&app.pool).await?)
+        WHERE c.expires>?1 AND a.revoked=0 AND a.harness IN (?2,?3) ORDER BY t.title,name")
+        .bind(now()).bind(identity::OMP_STEERING).bind(identity::PI_STEERING).fetch_all(&app.pool).await?)
 }
 
 #[derive(serde::Deserialize, Serialize, PartialEq)]
@@ -119,6 +121,7 @@ impl Grant {
             || self.session.actor != live.actor
             || self.session.thread != live.thread
             || self.session.launch != live.launch
+            || self.session.pi != live.pi
             || !uuid::Uuid::try_parse(&live.launch).is_ok_and(|id| id.get_version_num() == 4)
         {
             return false;
@@ -374,8 +377,9 @@ pub(super) async fn connection<'a>(app: &App, actor: &Actor, body: &'a Value) ->
     if actor.owner() || actor.thread.as_deref() != body["thread"].as_str() {
         return Err(Error::unauthorized());
     }
-    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections c JOIN actors a ON c.actor=a.id WHERE c.id=? AND c.actor=? AND c.expires>? AND a.harness=? AND a.revoked=0)")
-        .bind(conn).bind(&actor.id).bind(now()).bind(identity::STEERING).fetch_one(&app.pool).await?;
+    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections c JOIN actors a ON c.actor=a.id WHERE c.id=? AND c.actor=? AND c.expires>? AND a.harness IN (?,?) AND a.revoked=0)")
+        .bind(conn).bind(&actor.id).bind(now()).bind(identity::OMP_STEERING).bind(identity::PI_STEERING)
+        .fetch_one(&app.pool).await?;
     if !valid {
         return Err(Error::conflict("Session disconnected"));
     }

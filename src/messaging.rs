@@ -383,15 +383,16 @@ async fn steer(db: &mut Db, a: &Actor, t: &str, b: &Value) -> Result<String> {
         "INSERT INTO messages(id,thread,actor,kind,topic,body,recipient,created_at,status,connection)
          SELECT ?,a.thread,'owner','direct','agora.steer',?,a.id,?3,'open',c.id
          FROM connections c JOIN actors a ON a.id=c.actor
-         WHERE a.thread=?4 AND a.id=?5 AND c.id=?6 AND c.expires>?3 AND a.harness=?7 AND a.revoked=0
+         WHERE a.thread=?4 AND a.id=?5 AND c.id=?6 AND c.expires>?3 AND a.harness IN (?7,?8) AND a.revoked=0
            AND NOT EXISTS(SELECT 1 FROM local_workers WHERE actor=a.id)"
     )
     .bind(&key).bind(text(b,"body",16384)?).bind(now()).bind(t)
-    .bind(text(b,"to",64)?).bind(text(b,"session",64)?).bind(crate::identity::STEERING)
+    .bind(text(b,"to",64)?).bind(text(b,"session",64)?)
+    .bind(crate::identity::OMP_STEERING).bind(crate::identity::PI_STEERING)
     .execute(&mut *db).await?;
     if result.rows_affected() != 1 {
         return Err(Error::conflict(
-            "That omp session is no longer available. Select a connected session.",
+            "That agent session is no longer available. Select a connected session.",
         ));
     }
     record(db, t, &a.id, "message.direct", "Private message").await?;

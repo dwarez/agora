@@ -18,6 +18,30 @@ use super::Client;
 pub(super) use automatic::{bridge, install, settings};
 use store::{Credential, Store};
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Harness {
+    #[default]
+    Omp,
+    Pi,
+}
+
+impl Harness {
+    fn program(self) -> &'static str {
+        match self {
+            Self::Omp => "omp",
+            Self::Pi => "pi",
+        }
+    }
+
+    fn module(self) -> &'static str {
+        match self {
+            Self::Omp => "index.ts",
+            Self::Pi => "pi.ts",
+        }
+    }
+}
+
 #[derive(Args)]
 pub(super) struct Launch {
     /// Agent name, unique within this thread (automatic for a linked project)
@@ -34,8 +58,8 @@ pub(super) struct Launch {
     /// Override the built-in adapter with an absolute path to a trusted extension
     #[arg(long)]
     extension: Option<PathBuf>,
-    /// Extra arguments for omp, after --
-    #[arg(last = true, value_name = "OMP_ARGS")]
+    /// Extra arguments for the launched agent, after --
+    #[arg(last = true, value_name = "ARGS")]
     args: Vec<OsString>,
 }
 
@@ -121,25 +145,35 @@ impl Snapshot {
     }
 }
 
-pub(super) fn extension(path: Option<&Path>) -> Result<tempfile::TempDir> {
+pub(super) struct Extension {
+    pub(super) root: PathBuf,
+    harness: Harness,
+    _dir: tempfile::TempDir,
+}
+
+pub(super) fn extension(harness: Harness, path: Option<&Path>) -> Result<Extension> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = builder.prefix("agora-omp-").tempdir()?;
+    let prefix = match harness {
+        Harness::Omp => "agora-omp-",
+        Harness::Pi => "agora-pi-",
+    };
+    let dir = builder.prefix(prefix).tempdir()?;
     let root = dir.path().canonicalize()?;
     let module = if let Some(path) = path {
         ensure!(path.is_absolute(), "--extension requires an absolute path");
         let path = path
             .canonicalize()
             .context("cannot locate Agora extension")?;
-        ensure!(path.is_file(), "expected an omp extension file");
+        ensure!(path.is_file(), "expected an extension file");
         path
     } else {
         bundle(&root)?;
-        root.join("index.ts")
+        root.join(harness.module())
     };
     let module = serde_json::to_string(&module)?;
     let input = serde_json::to_string(&root.join("launch.json"))?;
@@ -149,13 +183,17 @@ pub(super) fn extension(path: Option<&Path>) -> Result<tempfile::TempDir> {
             "import {{ bootstrap }} from {module};\nexport default pi => bootstrap(pi, {input});\n"
         ),
     )?;
-    Ok(dir)
+    Ok(Extension {
+        root,
+        harness,
+        _dir: dir,
+    })
 }
 
-pub(super) fn command(dir: &tempfile::TempDir, config: &Value) -> Result<Command> {
-    let root = dir.path().canonicalize()?;
+pub(super) fn command(bundle: &Extension, config: &Value) -> Result<Command> {
+    let root = &bundle.root;
     std::fs::write(root.join("launch.json"), serde_json::to_vec(config)?)?;
-    let mut cmd = Command::new("omp");
+    let mut cmd = Command::new(bundle.harness.program());
     cmd.arg("-e").arg(root.join("launch.ts"));
     for key in [
         "AGORA_HOME",
@@ -179,6 +217,8 @@ const ADAPTER: &[(&str, &str)] = &[
         include_str!("../../adapters/omp/automatic.ts"),
     ),
     ("index.ts", include_str!("../../adapters/omp/index.ts")),
+    ("pi.ts", include_str!("../../adapters/omp/pi.ts")),
+    ("schema.ts", include_str!("../../adapters/omp/schema.ts")),
     ("client.ts", include_str!("../../adapters/omp/client.ts")),
     ("actions.ts", include_str!("../../adapters/omp/actions.ts")),
     (
@@ -213,13 +253,14 @@ fn agent_token(token: &str, owner: &str) -> Result<()> {
 impl Launch {
     async fn credential(
         &self,
+        harness: Harness,
         home: &Path,
         url: &str,
         thread: &str,
         nonce: Option<String>,
         automatic: bool,
     ) -> Result<(Credential, String)> {
-        let name = self.name.as_deref().unwrap_or("omp").trim();
+        let name = self.name.as_deref().unwrap_or(harness.program()).trim();
         ensure!(
             !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\']),
             "expected an agent name, not a path"
@@ -267,7 +308,7 @@ impl Launch {
         };
 
         // Agent and owner tokens have the same format. Check the actual principal
-        // and live lease again with the scoped credential before handing it to omp.
+        // and live lease again with the scoped credential before starting the agent.
         let agent = client.with_token(&credential.token)?;
         let state = Snapshot::get(&agent, thread).await?;
         let title = state
@@ -286,40 +327,47 @@ impl Launch {
 
     fn command(
         &self,
-        dir: &tempfile::TempDir,
+        bundle: &Extension,
         origin: &str,
         thread: &str,
         token: &str,
     ) -> Result<Command> {
         let config = json!({"AGORA_URL":origin,"AGORA_THREAD":thread,"AGORA_TOKEN":token,"AGORA_ASSIST": if self.assist {"1"} else {"0"}});
-        let mut cmd = command(dir, &config)?;
+        let mut cmd = command(bundle, &config)?;
         cmd.args(&self.args);
         Ok(cmd)
     }
 
     pub(super) async fn run(
         self,
+        harness: Harness,
         home: &Path,
         url: &str,
-        thread: &str,
+        thread: Option<&str>,
         nonce: Option<String>,
     ) -> Result<()> {
+        let Some(thread) = thread else {
+            return self.automatic(harness, home, url);
+        };
+        let program = harness.program();
         ensure!(
             env::var_os("AGORA_TOKEN").is_none(),
-            "launch omp from an owner shell with AGORA_TOKEN unset"
+            "launch {program} from an owner shell with AGORA_TOKEN unset"
         );
-        let bundle = extension(self.extension.as_deref())?;
-        let (credential, _) = self.credential(home, url, thread, nonce, false).await?;
+        let bundle = extension(harness, self.extension.as_deref())?;
+        let (credential, _) = self
+            .credential(harness, home, url, thread, nonce, false)
+            .await?;
         let mut command = self.command(
             &bundle,
             Client::new(url)?.origin(),
             thread,
             &credential.token,
         )?;
-        let status = command
-            .status()
-            .context("cannot start omp; check that it is installed on PATH")?;
-        ensure!(status.success(), "omp exited with {status}");
+        let status = command.status().with_context(|| {
+            format!("cannot start {program}; check that it is installed on PATH")
+        })?;
+        ensure!(status.success(), "{program} exited with {status}");
         Ok(())
     }
 }

@@ -6,16 +6,17 @@ import { Composer } from './Composer';
 import { Actions, CopyButton, Dialog, Empty, Failure, Header, submit, Time } from './ui';
 import { useCommand, useSpace } from './workspace';
 
-export function UnassignedOmp({ labels }: { labels: string[] }) {
-  return <section className="row meta presence" aria-label="Unassigned omp sessions">
-    <Terminal /><strong>Unassigned omp</strong>
+export function UnassignedAgents({ labels }: { labels: string[] }) {
+  return <section className="row meta presence" aria-label="Unassigned agent sessions">
+    <Terminal /><strong>Unassigned agents</strong>
     <span>{labels.join(', ')}</span>
-    <span>Private. No conversation shared. Run <code>/agora</code> in omp to join a thread.</span>
+    <span>Private. No conversation shared. Run <code>/agora</code> in the session to join a thread.</span>
   </section>;
 }
 
-function ConnectOmp({ close }: { close: () => void }) {
+function ConnectAgent({ close }: { close: () => void }) {
   const { thread, agents } = useSpace();
+  const [harness, setHarness] = useState('omp');
   const taken = useMemo(() => new Set(agents.map(agent => agent.name.toLowerCase())), [agents]);
   const [name, setName] = useState(() => {
     let candidate = 'reviewer';
@@ -30,9 +31,15 @@ function ConnectOmp({ close }: { close: () => void }) {
     : topic && (topic.startsWith('-') || !topic.split('.').every(part => /^(?:[a-zA-Z0-9_-]+|[#*])$/.test(part)))
       ? 'Use one topic pattern, like review.#, or leave it blank for direct messages only.'
     : !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(thread) ? 'This thread ID cannot be used in a shell command.' : '';
-  const command = `agora --url ${serviceUrl} --thread ${thread} omp ${name}${topic ? ` --topic '${topic}'` : ''}${assist ? ' --assist' : ''}`;
-  return <Dialog title="Connect omp" close={close}>
-    <p>Run in a trusted terminal with Agora on your PATH and AGORA_TOKEN unset. If you started the server with a custom home, set AGORA_HOME to that directory first. The launcher saves the new agent’s credential locally and starts omp.</p>
+  const command = `agora --url ${serviceUrl} --thread ${thread} ${harness} ${name}${topic ? ` --topic '${topic}'` : ''}${assist ? ' --assist' : ''}`;
+  return <Dialog title="Connect agent" close={close}>
+    <p>Run in a trusted terminal with Agora on your PATH and AGORA_TOKEN unset. If you started the server with a custom home, set AGORA_HOME to that directory first. The launcher saves the new agent’s credential locally and starts the agent.</p>
+    <label>Terminal agent
+      <select value={harness} onChange={event => setHarness(event.target.value)}>
+        <option value="omp">omp</option>
+        <option value="pi">Pi</option>
+      </select>
+    </label>
     <div className="fields">
       <label>New agent name
         <input data-focus maxLength={64} value={name} onChange={event => setName(event.target.value)} spellCheck={false} />
@@ -52,7 +59,7 @@ function ConnectOmp({ close }: { close: () => void }) {
         <CopyButton key={command} label="command" value={command} show />
       </div>
     </>}
-    <p className="notice">The agent can read shared thread history. Agora does not cap external omp spending.</p>
+    <p className="notice">The agent can read shared thread history. Agora does not cap external agent spending.</p>
   </Dialog>;
 }
 
@@ -172,18 +179,18 @@ export function Agents({ openBudget }: { openBudget: () => void }) {
   return <>
     <Header title="Agents">
       <div className="row">
-        <button onClick={() => setConnect(true)}><Terminal />Connect omp</button>
+        <button onClick={() => setConnect(true)}><Terminal />Connect agent</button>
         <EnrollButton />
       </div>
     </Header>
     {worker && <Assistant worker={worker} openBudget={openBudget} />}
     <h2>External agents</h2>
-    {!external.length && <Empty icon={Users} title="No external agents">Connect omp in one command or enroll a trusted agent manually.</Empty>}
+    {!external.length && <Empty icon={Users} title="No external agents">Connect omp or Pi in one command or enroll a trusted agent manually.</Empty>}
     <div className="cards">
       {external.map(agent => <section key={agent.id} className="panel pad stack">
         <Identity agent={agent} />
         <div className="row meta">
-          {agent.harness && <span>{agent.harness === 'omp+steer' ? 'omp' : agent.harness}</span>}
+          {agent.harness && <span>{agent.harness === 'omp+steer' ? 'omp' : agent.harness === 'pi+steer' ? 'Pi' : agent.harness}</span>}
           {agent.steering && <span>Steer available</span>}
           {agent.last_seen ? <span>Last seen <Time at={agent.last_seen} /></span> : 'Never connected'}
           <CopyButton label="agent ID" value={agent.id} />
@@ -197,7 +204,7 @@ export function Agents({ openBudget }: { openBudget: () => void }) {
         </div>}
       </section>)}
     </div>
-    {connect && <ConnectOmp close={() => setConnect(false)} />}
+    {connect && <ConnectAgent close={() => setConnect(false)} />}
     {revoke && <Revoke agent={revoke} close={() => setRevoke(undefined)} />}
     {target && <Dialog title={`Message ${target.session_name ?? target.name}`} close={() => setTarget(undefined)}>
       <Composer to={target.id} done={() => setTarget(undefined)} />

@@ -134,12 +134,13 @@ pub(crate) async fn snapshot(db: &mut Db, a: &Actor, thread: Option<&str>) -> Re
         out["worker"] = crate::worker::snapshot(db, a, t).await?;
         let agents:Vec<Agent>=sqlx::query_as("SELECT a.id,a.name,a.topics,a.last_seen,a.harness,a.revoked,
               w.actor IS NOT NULL AS local, coalesce(w.enabled,c.expires>?1,0) AS online,
-              CASE WHEN ?2 AND a.harness=?3 AND c.expires>?1 AND NOT a.revoked AND w.actor IS NULL THEN c.id END AS steering,
-              CASE WHEN ?2 AND a.harness=?3 AND c.expires>?1 AND NOT a.revoked THEN n.name END AS session_name
+              CASE WHEN ?2 AND a.harness IN (?3,?4) AND c.expires>?1 AND NOT a.revoked AND w.actor IS NULL THEN c.id END AS steering,
+              CASE WHEN ?2 AND a.harness IN (?3,?4) AND c.expires>?1 AND NOT a.revoked THEN n.name END AS session_name
               FROM actors a LEFT JOIN connections c ON a.id=c.actor LEFT JOIN local_workers w ON a.id=w.actor
               LEFT JOIN session_names n ON n.actor=a.id AND n.launch=c.session
-              WHERE a.thread=?4 ORDER BY a.name")
-            .bind(now()).bind(a.owner()).bind(crate::identity::STEERING).bind(t).fetch_all(&mut *db).await?;
+              WHERE a.thread=?5 ORDER BY a.name")
+            .bind(now()).bind(a.owner()).bind(crate::identity::OMP_STEERING).bind(crate::identity::PI_STEERING)
+            .bind(t).fetch_all(&mut *db).await?;
         out["agents"] = serde_json::to_value(agents)?;
         out["messages"] = serde_json::to_value(messaging::history(db, a, t, None).await?)?;
         out["uncertain"] = serde_json::to_value(messaging::uncertain(db, t).await?)?;

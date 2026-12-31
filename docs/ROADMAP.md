@@ -40,7 +40,7 @@ A fresh session should recover the current decision and its source, follow the o
 **Objective:** determine whether the handoff itself is useful before investing in more integrations.
 
 - Measure real work. Pick one recurring cross-repository review. Baseline comparable handoffs using the existing workflow, then run ten through Agora over at least five working days. Use existing results rather than launching new jobs. Include a correction, a blocked task, a switched session and a next-day retrieval by a fresh agent.
-- Assisted omp dispatch. Offer one exact request in an opted-in idle terminal. Show its origin and destination. Accepting should claim the work before starting it. Preserve an unsent draft and let people decline. Offer a reviewed result linked to the claim. A notification alone never sends a prompt.
+- Assisted Pi and omp dispatch. Offer one exact request in an opted-in idle terminal. Show its origin and destination. Accepting should claim the work before starting it. Preserve an unsent draft and let people decline. Offer a reviewed result linked to the claim. A notification alone never sends a prompt.
 - Use the existing handoff workflow as a baseline. Record timings and counts locally, not raw transcripts. Measure from opening the workspace to correctly identifying what to do next.
 
 **Proposed gate:** at least 8 of 10 independent recoveries without a manual relay, fewer manual relays than the baseline, and median catch-up under two minutes. Record the baseline and both denominators. Ten observations are an early product decision, not a population estimate. Any privacy breach, unexpected spend, silent loss or duplicate external effect blocks progress regardless of the median.
@@ -61,7 +61,7 @@ A fresh session should recover the current decision and its source, follow the o
 
 ### M1.1 Agora Remote
 
-[Remote](REMOTE.md) is in the preview. Users can follow a local omp session from a paired browser, read shared history, answer questions, steer a turn, rename the session, switch models and compact context. [Phone notifications](REMOTE.md#phone-notifications) are optional. Setup on iPhone still requires a Home Screen app and a code exchange.
+[Remote](REMOTE.md) is in the preview. Users can follow a local Pi or omp session from a paired browser, read shared history, answer questions, steer a turn, rename the session, switch models and compact context. [Phone notifications](REMOTE.md#phone-notifications) are optional. Setup on iPhone still requires a Home Screen app and a code exchange.
 
 **Release checks**
 

@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use client::Client;
 use commands::Operation;
+use omp::Harness;
 
 #[derive(Parser)]
 #[command(
@@ -59,6 +60,14 @@ enum Command {
     /// Enable automatic linking for plain omp. Supply --thread to link this project
     OmpInstall {
         /// Directory containing this profile's extensions (default: ~/.omp/agent/extensions)
+        #[arg(long)]
+        extensions: Option<PathBuf>,
+    },
+    /// Launch interactive Pi with a private, thread-scoped agent credential (owner)
+    Pi(omp::Launch),
+    /// Enable automatic linking for plain Pi. Supply --thread to link this project
+    PiInstall {
+        /// Extensions directory (default: $PI_CODING_AGENT_DIR/extensions or ~/.pi/agent/extensions)
         #[arg(long)]
         extensions: Option<PathBuf>,
     },
@@ -158,7 +167,7 @@ pub async fn run() -> Result<()> {
     } = Cli::parse();
     anyhow::ensure!(
         std::env::var_os("AGORA_LAUNCHED").is_none() || matches!(command, Command::Health),
-        "An omp child cannot use the owner CLI. Use the session's scoped Agora tools or a separate owner terminal."
+        "A launched agent cannot use the owner CLI. Use the session's scoped Agora tools or a separate owner terminal."
     );
     let home = home.or_else(|| std::env::home_dir().map(|dir| dir.join(".agora")));
     let workspace = || {
@@ -195,14 +204,34 @@ pub async fn run() -> Result<()> {
             mcp::serve(&client, &thread).await?;
         }
         Command::Omp(launch) => {
-            if let Some(thread) = thread.as_deref() {
-                launch.run(workspace()?, &url, thread, nonce).await?;
-            } else {
-                launch.automatic(workspace()?, &url)?;
-            }
+            launch
+                .run(Harness::Omp, workspace()?, &url, thread.as_deref(), nonce)
+                .await?;
+        }
+        Command::Pi(launch) => {
+            launch
+                .run(Harness::Pi, workspace()?, &url, thread.as_deref(), nonce)
+                .await?;
         }
         Command::OmpInstall { extensions } => {
-            omp::install(workspace()?, &url, thread.as_deref(), extensions).await?;
+            omp::install(
+                Harness::Omp,
+                workspace()?,
+                &url,
+                thread.as_deref(),
+                extensions,
+            )
+            .await?;
+        }
+        Command::PiInstall { extensions } => {
+            omp::install(
+                Harness::Pi,
+                workspace()?,
+                &url,
+                thread.as_deref(),
+                extensions,
+            )
+            .await?;
         }
         Command::OmpBridge => omp::bridge(workspace()?, &url).await?,
         Command::Operation(command) => {

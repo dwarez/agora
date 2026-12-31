@@ -15,11 +15,12 @@ try {
   await welcome.goto(`${server.url}/#token=${owner.token}`);
   await welcome.getByRole('heading', { name: 'Create your first thread' }).waitFor();
   const id = 'abcdef12'.repeat(4);
-  const presence = active => call(owner, 'omp_presence', { id, active });
-  const unassigned = welcome.getByRole('region', { name: 'Unassigned omp sessions' });
+  const presence = (active, harness) => call(owner, 'omp_presence', { id, active, harness });
+  const unassigned = welcome.getByRole('region', { name: 'Unassigned agent sessions' });
   const empty = await call(owner, 'snapshot');
   await call(owner, 'omp_presence', { id: id.toUpperCase(), active: true }, 400);
   await call(owner, 'omp_presence', { id, active: 'false' }, 400);
+  await call(owner, 'omp_presence', { id, active: true, harness: 'untrusted' }, 400);
   assert.deepEqual(await presence(true), { ok: true });
   assert.deepEqual(await call(owner, 'snapshot'), { ...empty, omp_presence: ['omp-abcdef12'] });
   await welcome.clock.fastForward(10000);
@@ -41,12 +42,15 @@ try {
   const dm = await call(peer, 'send', { kind: 'direct', topic: 'private.review', to: 'owner', body: 'Confidential findings' });
 
   await presence(true);
+  await presence(true, 'pi');
   await call(peer, 'omp_presence', { id, active: false }, 403);
+  await call(peer, 'omp_presence', { id, active: false, harness: 'pi' }, 403);
   const agentSnapshot = await call(peer, 'snapshot');
   assert(!('omp_presence' in agentSnapshot));
   const visible = JSON.stringify(agentSnapshot);
-  assert(!visible.includes('omp-abcdef12') && !visible.includes(id));
-  assert.deepEqual((await scoped('snapshot')).omp_presence, ['omp-abcdef12']);
+  assert(!visible.includes('omp-abcdef12') && !visible.includes('pi-abcdef12') && !visible.includes(id));
+  assert.deepEqual((await scoped('snapshot')).omp_presence, ['omp-abcdef12', 'pi-abcdef12']);
+  await presence(false, 'omp');
 
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -61,17 +65,22 @@ try {
   await page.getByText(`agora --url ${server.url} open`).waitFor();
   await page.getByLabel('Owner token').fill(owner.token);
   await button('Connect').click();
-  await page.getByText('omp-abcdef12', { exact: true }).waitFor();
-  await presence(false);
+  await page.getByText('pi-abcdef12', { exact: true }).waitFor();
+  await presence(false, 'pi');
   await button('Steer').click();
-  const live = page.getByLabel('Live omp session');
+  const live = page.getByLabel('Live agent session');
   assert(await live.isDisabled());
   const register = harness => call(peer, 'register', { harness, session: crypto.randomUUID() });
-  const legacy = await register('omp');
   const instruction = { thread, kind: 'steer', to: peer.id, body: 'Review the cancellation path first.' };
-  await call(owner, 'send', { ...instruction, session: legacy.connection }, 409);
-  await call(peer, 'disconnect', { connection: legacy.connection });
-  const { connection } = await register('omp+steer');
+  for (const harness of ['omp', 'pi', 'other+steer']) {
+    const legacy = await register(harness);
+    assert.equal(legacy.steering, false);
+    assert(!legacy.history);
+    await call(owner, 'send', { ...instruction, session: legacy.connection }, 409);
+    await call(peer, 'remote_activity', { connection: legacy.connection, state: 'idle', seq: 1 }, 409);
+    await call(peer, 'disconnect', { connection: legacy.connection });
+  }
+  const { connection } = await register('pi+steer');
   await live.selectOption({ label: 'Reviewer' });
   assert.equal(await live.inputValue(), connection);
   assert.equal(await page.getByLabel('Topic', { exact: true }).count(), 0);
@@ -94,7 +103,7 @@ try {
   await call(peer, 'ack', { id: picked.id }, 400);
   await call(peer, 'ack', { id: picked.id, connection });
   await call(peer, 'ack', { id: picked.id, connection }, 409);
-  await page.getByText('Picked up by omp').waitFor();
+  await page.getByText('Picked up by agent').waitFor();
   const trail = await scoped('trail', { id: picked.id });
   assert.equal(trail.messages[0].kind, 'steer');
   await call(peer, 'send', { kind: 'event', reply_to: picked.id, topic: 'review', body: 'No public reply' }, 403);
@@ -121,12 +130,14 @@ try {
   await button('Rename Release review').waitFor();
   const renamed = (await scoped('snapshot')).agents.find(agent => agent.id === peer.id);
   assert.equal(renamed.name,'Reviewer');
+  assert.equal(renamed.harness,'pi+steer');
+  await page.getByText('Pi', { exact: true }).waitFor();
   assert.equal(renamed.session_name,rename.name);
   assert.equal(renamed.steering,connection);
   assert.equal((await call(peer,'snapshot')).agents.find(agent => agent.id === peer.id).session_name,undefined);
   await button('Message', page.locator('section.panel').filter({ hasText: rename.name })).click();
   await button('Steer', dialog).click();
-  assert.equal(await dialog.getByLabel('Live omp session').locator('option:checked').innerText(),rename.name);
+  assert.equal(await dialog.getByLabel('Live agent session').locator('option:checked').innerText(),rename.name);
   await field('Message').fill('Do not replay after reconnect');
   await save('Steer session');
   await call(peer, 'disconnect', { connection });
@@ -206,11 +217,14 @@ try {
 
   await page.setViewportSize({ width: 1200, height: 900 });
   await button('Agents').click();
-  await button('Connect omp').click();
+  await button('Connect agent').click();
   assert((await dialog.locator('pre').innerText()).startsWith(`agora --url ${server.url} --thread ${thread} omp `));
   assert(!(await dialog.locator('pre').innerText()).includes('--assist'));
   await dialog.getByRole('checkbox', { name: /Assist with requests/ }).check();
-  assert((await dialog.locator('pre').innerText()).endsWith(' --assist'));
+  const assisted = await dialog.locator('pre').innerText();
+  assert(assisted.endsWith(' --assist'));
+  await dialog.getByLabel('Terminal agent').selectOption('pi');
+  assert.equal(await dialog.locator('pre').innerText(), assisted.replace(' omp ', ' pi '));
   await button('Close', dialog).click();
   await button('Enroll agent').click();
   const reportRequests = [];
@@ -368,7 +382,7 @@ try {
   await scoped('revoke', { agent: peer.id });
   await call(owner, 'send', { ...instruction, session: fresh.connection }, 409);
   assert.deepEqual((await call(server.owner, 'snapshot')).omp_presence, []);
-  console.log('passed: private omp presence, source conversation, private consent, archived reload, custom port enrollment, mobile layout and stale owner approvals');
+  console.log('passed: private agent presence, source conversation, private consent, archived reload, custom port enrollment, mobile layout and stale owner approvals');
 } finally {
   await Promise.all([browser?.close(), server.close()]);
 }

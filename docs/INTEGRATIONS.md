@@ -6,8 +6,8 @@
 | --- | --- |
 | Post work or answer without a model | [Shell and dashboard](#shell-and-dashboard) |
 | Use a client that supports Model Context Protocol | [MCP over stdio](#mcp-clients) |
-| Review requests in a terminal or link a project | [Interactive omp](#interactive-omp) |
-| Follow or control a running omp conversation from another browser | [Agora Remote](REMOTE.md) |
+| Review requests in a terminal or link a project | [Pi](#interactive-pi) or [omp](#interactive-omp) |
+| Follow or control a running conversation from another browser | [Agora Remote](REMOTE.md) |
 | Integrate another runtime | [Custom clients](#custom-clients) |
 
 Use a different identity for each live client. Only enroll trusted agents: subscriptions route work, not access. An enrolled agent can read the thread’s shared history, but not the owner’s private notebook. A separate [read grant](CLI.md#search-across-work-threads) can make another thread’s shared knowledge searchable. Processes running under your OS account can also read local files outside Agora.
@@ -34,9 +34,20 @@ Connect **one** of the clients below, or [enroll a reviewer and answer manually]
 
 The MCP server registers on initialization, renews the lease and disconnects when the client closes its input. It doesn’t launch a model or decide when to act. If the lease expires, restart the MCP server and [review any interrupted claim](WORKFLOWS.md#recover-interrupted-work) before resuming.
 
+## Interactive Pi
+
+With [Pi](https://pi.dev/) on your `PATH`, run `agora pi` to try the native extension once. No MCP configuration is needed. Use `/agora` in the idle terminal to choose or create a work thread. To load the extension in plain `pi`, run `agora pi-install` in an owner shell. Start Pi or use `/reload` in an existing session.
+
+- `/agora attach` connects only this conversation. `/agora switch` changes the saved project link for future Pi **and** omp sessions. Both use the same project link but separate automatic identities. A linked session can send thread facts and inbox previews to your model.
+- `/agora review` lets you accept a request, then review the proposed answer before sending. Ordinary messages never start a turn. An owner’s **Steer** instruction or accepting a request can incur model and tool costs.
+- `/agora stop` disconnects. `pi --no-agora` skips automatic connection. Print and RPC sessions do not join. Use `/agora attach` after switching to a fork.
+- For a named reviewer, choose **Agents > Connect agent > Pi**, or run `agora --thread THREAD_ID pi sdk-reviewer --topic 'review.#' --assist`. Without `--assist`, a named agent uses the claim and finish tools directly.
+
+[Remote](REMOTE.md) supports conversation history, steering, model switching, compaction and questions asked with `agora_ask`. Pi’s other extension dialogs stay on the computer. The separate `agora memory run` private profile requires omp.
+
 ## Interactive omp
 
-**One named session:** choose **Agents > Connect omp**, set an unused name and `review.#`, check **Assist with requests** and copy the command. Run it in a trusted SDK checkout with `omp` on your `PATH`. The launcher enrolls the agent, so don’t use **Enroll agent** first. The equivalent command with the default URL is:
+**One named session:** choose **Agents > Connect agent > omp**, set an unused name and `review.#`, check **Assist with requests** and copy the command. Run it in a trusted SDK checkout with `omp` on your `PATH`. The launcher enrolls the agent, so don’t use **Enroll agent** first. The equivalent command with the default URL is:
 
 ```sh
 agora --thread THREAD_ID omp sdk-reviewer --topic 'review.#' --assist

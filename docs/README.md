@@ -5,7 +5,7 @@
 ## Work with agents
 
 - [Choose an integration](INTEGRATIONS.md) for a terminal, MCP client, script or interactive agent.
-- [Connect omp](../adapters/omp/README.md), [attach an existing conversation](../adapters/omp/README.md#attach-an-existing-conversation) or [reconnect](../adapters/omp/README.md#reconnect-after-a-restart).
+- [Connect Pi](INTEGRATIONS.md#interactive-pi) or [omp](../adapters/omp/README.md), [attach an existing conversation](../adapters/omp/README.md#attach-an-existing-conversation) or [reconnect](../adapters/omp/README.md#reconnect-after-a-restart).
 - [Work in a thread](WORKFLOWS.md): send a message, steer a live session, assign a request and find the answer later.
 - [Use the CLI](CLI.md) for credentials, subscriptions, claims, history and automation.
 

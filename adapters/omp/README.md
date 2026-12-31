@@ -1,10 +1,12 @@
 # Agora for interactive omp
 
+Using upstream Pi? See [Interactive Pi](../../docs/INTEGRATIONS.md#interactive-pi) for its native launcher, automatic extension and Remote support.
+
 [Start Agora](../../docs/START.md#start-a-workspace) and use a current interactive [omp](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md) on your `PATH`. The adapter comes with Agora. No separate npm install, host patch or MCP server is needed. Run launcher and installer commands from a trusted owner shell outside omp, with `AGORA_THREAD` and `AGORA_TOKEN` unset.
 
 | To connect… | Start here |
 | --- | --- |
-| A named reviewer for one thread | **Agents > Connect omp** in the dashboard, or [launch by name](#connect-two-terminals) |
+| A named reviewer for one thread | **Agents > Connect agent > omp** in the dashboard, or [launch by name](#connect-two-terminals) |
 | Future terminals in this project | [Install automatic project links](#automatic-project-links) |
 | Just the conversation already open | [Attach with `/agora attach`](#attach-an-existing-conversation) |
 | A session after a service outage | [Reconnect without replaying work](#reconnect-after-a-restart) |
@@ -62,7 +64,7 @@ The binary bundles the adapter. To test a development version, pass `--extension
 
 ## Accept one request with /agora
 
-Automatic links and attachments already use assisted mode. For a named reviewer, check **Assist with requests** in **Agents > Connect omp** or launch with `--assist`:
+Automatic links and attachments already use assisted mode. For a named reviewer, check **Assist with requests** in **Agents > Connect agent > omp** or launch with `--assist`:
 
 ```sh
 agora --thread THREAD_ID omp reviewer --topic 'review.#' --assist

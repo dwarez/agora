@@ -413,7 +413,7 @@ pub(super) async fn control(
                         .any(|s| s.session == session))
             {
                 return Err(Error::conflict(
-                    "Conversation unavailable. Check the linked omp session.",
+                    "Conversation unavailable. Check the linked agent session.",
                 ));
             }
             let browser = state
