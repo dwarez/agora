@@ -475,9 +475,24 @@ export function installBriefings(pi: ExtensionAPI, connection: () => Agora | und
   pi.on("session_switch", clear);
 }
 
+const reloadKey = Symbol.for("agora.omp.reload");
+
+export function launchSession(config: Config, bound: string) {
+  const host: typeof globalThis & { [reloadKey]?: {origin: string; thread: string; bound: string; id: string} } = globalThis;
+  const previous = host[reloadKey];
+  delete host[reloadKey];
+  const {origin, thread} = config;
+  const id = previous && previous.bound === bound && previous.origin === origin && previous.thread === thread
+    ? previous.id : crypto.randomUUID();
+  return {
+    id,
+    handoff() { host[reloadKey] = {origin, thread, bound, id}; },
+  };
+}
+
 export class Agora {
   private readonly lifetime = new AbortController();
-  private readonly session = crypto.randomUUID();
+  private readonly launch: ReturnType<typeof launchSession>;
   private registerNonce = crypto.randomUUID();
   private connection?: string;
   private activity?: RemoteActivity;
@@ -498,6 +513,7 @@ export class Agora {
               private readonly disable: (client: Agora) => Promise<void>,
               private readonly questions: RemoteQuestions,
               private readonly manual = false) {
+    this.launch = launchSession(config, bound);
     this.actions = new SessionActions(ctx, pi, () => { void this.activity?.report(); });
     const z = pi.zod;
     const kind = z.enum(["direct", "event", "request", "steer"]);
@@ -624,7 +640,7 @@ export class Agora {
   private async inbox(): Promise<Inbox> {
     if (!this.connection) {
       const registration = await this.request("register", {
-        session: this.session, harness: "omp+steer", nonce: this.registerNonce,
+        session: this.launch.id, harness: "omp+steer", nonce: this.registerNonce,
       }, 1_000);
       this.connection = registration.connection;
       const { connection } = registration;
@@ -754,8 +770,9 @@ export class Agora {
     this.cancelTimer = () => this.ctx.clearTimer(timer);
   }
 
-  async close() {
+  async close(reload = false) {
     if (this.lifetime.signal.aborted) return;
+    if (reload && !this.manual && this.connection) this.launch.handoff();
     this.lifetime.abort();
     this.activity?.revoke();
     this.stopHistoryPoll();

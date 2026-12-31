@@ -101,14 +101,14 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
     await client.poll();
   }
 
-  async function close() {
+  async function close(reload = false) {
     lifetime.abort();
     session = undefined;
     const active = client;
     client = undefined;
     bridge?.close();
     bridge = undefined;
-    await active?.close();
+    await active?.close(reload);
   }
 
   function warn(ctx: ExtensionContext, error: unknown) {
@@ -214,5 +214,5 @@ export function installAutomatic(pi: ExtensionAPI, settings: Settings, mount: (c
   const detach = async () => { await Promise.all([close(), hideTools()]); };
   pi.on("session_branch", detach);
   pi.on("session_switch", detach);
-  pi.on("session_shutdown", close);
+  pi.on("session_shutdown", event => close(event.reason === "reload"));
 }

@@ -1,7 +1,22 @@
 import { expect, test } from "bun:test";
 import { Assistance } from "./assist";
-import { RemoteActivity, RemoteHistory, sessionMetrics, type BranchEntry, type BranchHeader, type BranchSource } from "./client";
+import { launchSession, RemoteActivity, RemoteHistory, sessionMetrics, type BranchEntry, type BranchHeader, type BranchSource } from "./client";
 import { briefing, configuration, eligible, inboxPage, leaseStatus, notifications, promptContext, reply, type Fact, type Message } from "./model";
+
+test("reload hands the launch to the same conversation once, never to another session or thread", () => {
+  const config = {origin:"http://127.0.0.1:4747", thread:"one", token:"test"};
+  const first = launchSession(config, "chat");
+  first.handoff();
+  expect(launchSession(config, "chat").id).toBe(first.id);
+  expect(launchSession(config, "chat").id).not.toBe(first.id);
+  first.handoff();
+  expect(launchSession(config, "fork").id).not.toBe(first.id);
+  expect(launchSession(config, "chat").id).not.toBe(first.id);
+  first.handoff();
+  expect(launchSession({...config, thread:"two"}, "chat").id).not.toBe(first.id);
+  first.handoff();
+  expect(launchSession({...config, origin:"http://localhost:5000"}, "chat").id).not.toBe(first.id);
+});
 
 const direct: Message = {
   id: "msg", actor: "owner", kind: "direct", topic: "review.api", status: "open", reply_to: null,

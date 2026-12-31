@@ -287,5 +287,5 @@ function named(pi: ExtensionAPI, env: Record<string, string | undefined>) {
   };
   pi.on("session_branch", detach);
   pi.on("session_switch", detach);
-  pi.on("session_shutdown", () => client?.close());
+  pi.on("session_shutdown", event => client?.close(event.reason === "reload"));
 }
